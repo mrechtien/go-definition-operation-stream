@@ -27,3 +27,6 @@ go.work.sum
 # binaries built from the src/ prototype
 /src/exstream
 /src/main
+
+# fsc binary built by make
+/bin/

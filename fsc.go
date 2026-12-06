@@ -5,12 +5,14 @@ import (
 	"github.com/posener/complete/v2"
 	"github.com/posener/complete/v2/predict"
 )
+
 var (
 	// Add variables to the program.
 	name      = flag.String("name", "", "")
 	something = flag.String("something", "", "")
 	nothing   = flag.String("nothing", "", "")
 )
+
 func main() {
 	// Create the complete command.
 	// Here we define completion values for each flag.
