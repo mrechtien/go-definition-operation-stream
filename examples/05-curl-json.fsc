@@ -1,0 +1,31 @@
+#
+# Data gathering over HTTP: which user has the most open todos?
+# Needs network access to jsonplaceholder.typicode.com.
+#
+#   fsc run examples/05-curl-json.fsc
+#   fsc run examples/05-curl-json.fsc -def users=10
+#
+
+defs:
+    api="https://jsonplaceholder.typicode.com"
+    users=3
+
+# GET a path below base and parse the JSON answer
+def: get; base; path
+    exec: curl -sf "$base$path"
+    fromjson
+
+map: 1..ctx.users
+flatten
+# params are expressions, one per line
+get: base = ctx.api
+    - path = "/todos?userId=" + str(it)
+# one item per todo
+flatten
+filter: !it.completed
+groupBy: it.userId
+# one item per user: {key: userId, value: [todos]}
+flatten
+map: {user: it.key, open: len(it.value)}
+max: it.open
+tojson

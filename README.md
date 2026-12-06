@@ -7,6 +7,8 @@
 
 > `InStream` is a combination of `instruction` and `stream`.
 
+> **Status:** a working implementation lives in this module: `.fsc` chains, run with `go run ./cmd/fsc run examples/01-basics.fsc`. See [docs/language.md](docs/language.md) for the language, scoping rules and architecture. The `src/` folder holds the earlier `.ist` prototype.
+
 While `In` references _instruction_, `stream` was initially influenced by the `Java` approach to implement streams for handling data in a fluent API, providing data generation, filtering, mapping and aggregation steps.
 
 - Based on the above the idea of this program is to define every action or decision as a instruction. 

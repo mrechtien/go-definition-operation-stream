@@ -1,0 +1,18 @@
+#
+# One chain: every line is a step, items flow from top to bottom.
+#
+#   fsc run examples/01-basics.fsc
+#
+
+# source: emit 1, 2, ..., 20
+range: 1..20
+# intermediate: keep multiples of 3
+filter: it % 3 == 0
+# print shows information without changing the stream
+print: "found " + str(it)
+# map changes the item: square it
+map: it * it
+# short-circuit: take 4 items, then stop the range
+limit: 4
+# terminal: 9 + 36 + 81 + 144 = 270
+sum

@@ -1,0 +1,354 @@
+// Package engine compiles a document against an operation registry into a
+// Program, and runs it.
+//
+// The borders data cannot cross:
+//
+//   - The top-level chain sees the document's constants (defs, overridable
+//     per run) in ctx.
+//   - Steps indented below a step form a sub-chain. It runs once per item
+//     that step emits and shares that item's ctx; values it sets in ctx stay
+//     inside. Its results continue down the outer chain with the ctx they
+//     had before entering it.
+//   - A declared operator (def) sees only the item's value and the params its
+//     caller passes, never the caller's ctx. Its results get the caller's ctx
+//     back.
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/mrechtien/fluent-shell-commands/eval"
+	"github.com/mrechtien/fluent-shell-commands/op"
+	"github.com/mrechtien/fluent-shell-commands/spec"
+	"github.com/mrechtien/fluent-shell-commands/stream"
+)
+
+// Engine compiles documents with a fixed set of operations.
+type Engine struct {
+	reg *op.Registry
+	env op.Env
+}
+
+// New returns an engine using the operations in reg.
+func New(reg *op.Registry, env op.Env) *Engine {
+	if env.Stdout == nil {
+		env.Stdout = os.Stdout
+	}
+	if env.Stderr == nil {
+		env.Stderr = os.Stderr
+	}
+	if len(env.Shell) == 0 {
+		env.Shell = []string{"sh", "-c"}
+	}
+	if env.LookupEnv == nil {
+		env.LookupEnv = os.LookupEnv
+	}
+	return &Engine{reg: reg, env: env}
+}
+
+// Program is a compiled document, ready to run.
+type Program struct {
+	consts    []spec.Const
+	lookupEnv func(string) (string, bool)
+	chain     stream.Stage
+}
+
+// LoadFile parses and compiles the document at path.
+func (e *Engine) LoadFile(path string) (*Program, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	p, err := e.Load(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return p, nil
+}
+
+// Load parses and compiles a document.
+func (e *Engine) Load(src string) (*Program, error) {
+	doc, err := spec.Parse(src)
+	if err != nil {
+		return nil, err
+	}
+	return e.Compile(doc)
+}
+
+// Compile turns a parsed document into a Program. Every step is built here,
+// so unknown commands and invalid arguments fail before anything runs.
+func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
+	c := &compiler{
+		reg:      e.reg,
+		env:      e.env,
+		defs:     map[string]*spec.Operator{},
+		compiled: map[string]stream.Stage{},
+		building: map[string]bool{},
+	}
+	for i := range doc.Operators {
+		d := &doc.Operators[i]
+		if _, clash := e.reg.Lookup(d.Name); clash {
+			return nil, fmt.Errorf("line %d: def %s has the name of a builtin operator", d.Line, d.Name)
+		}
+		if _, dup := c.defs[d.Name]; dup {
+			return nil, fmt.Errorf("line %d: def %s is defined twice", d.Line, d.Name)
+		}
+		c.defs[d.Name] = d
+	}
+	// Compile every def, also unused ones, so mistakes surface early.
+	for _, d := range doc.Operators {
+		if _, err := c.def(d.Name); err != nil {
+			return nil, err
+		}
+	}
+	chain, err := c.steps(doc.Steps)
+	if err != nil {
+		return nil, err
+	}
+	return &Program{consts: doc.Consts, lookupEnv: e.env.LookupEnv, chain: chain}, nil
+}
+
+// Stream returns the output of the document's chain. overrides replace
+// constants for this run; only declared constants can be overridden.
+func (p *Program) Stream(overrides map[string]any) (stream.Stream, error) {
+	declared := map[string]bool{}
+	for _, c := range p.consts {
+		declared[c.Name] = true
+	}
+	for _, k := range sortedKeys(overrides) {
+		if !declared[k] {
+			return nil, fmt.Errorf("unknown constant %q: declare it under defs: to make it settable", k)
+		}
+	}
+	scope := stream.Vars{}
+	for _, c := range p.consts {
+		v, overridden := overrides[c.Name]
+		if !overridden {
+			var err error
+			if v, err = p.constValue(c); err != nil {
+				return nil, err
+			}
+		}
+		scope = scope.With(c.Name, v)
+	}
+	// The seed is a single empty item: sources emit once for it.
+	out := p.chain(stream.Items(stream.Item{}))
+	return func(ctx context.Context, yield func(stream.Item) bool) error {
+		return out(eval.WithScope(ctx, scope), yield)
+	}, nil
+}
+
+// StepError locates a failure in the document.
+type StepError struct {
+	Line int
+	Op   string
+	Err  error
+}
+
+func (e *StepError) Error() string { return fmt.Sprintf("line %d: %s: %v", e.Line, e.Op, e.Err) }
+func (e *StepError) Unwrap() error { return e.Err }
+
+// constValue reads a constant: $NAME is the environment variable NAME, any
+// other text a literal.
+func (p *Program) constValue(c spec.Const) (any, error) {
+	if name, isEnv := strings.CutPrefix(c.Value, "$"); isEnv && eval.ValidName(name) {
+		v, ok := p.lookupEnv(name)
+		if !ok {
+			return nil, fmt.Errorf("line %d: defs: %s: environment variable %s is not set", c.Line, c.Name, name)
+		}
+		return eval.Literal(v), nil
+	}
+	return eval.Literal(c.Value), nil
+}
+
+type compiler struct {
+	reg      *op.Registry
+	env      op.Env
+	defs     map[string]*spec.Operator
+	compiled map[string]stream.Stage
+	building map[string]bool
+}
+
+// steps compiles a chain. A step's indented children run as a sub-chain per
+// item the step emits, unless the step is Nested and takes them as its body.
+func (c *compiler) steps(steps []spec.Step) (stream.Stage, error) {
+	stages := make([]stream.Stage, 0, len(steps))
+	for _, s := range steps {
+		st, nested, err := c.step(s)
+		if err != nil {
+			return nil, err
+		}
+		stages = append(stages, located(st, s))
+		if len(s.Children) > 0 && !nested {
+			sub, err := c.steps(s.Children)
+			if err != nil {
+				return nil, err
+			}
+			stages = append(stages, stream.Each(sub))
+		}
+	}
+	return stream.Pipe(stages...), nil
+}
+
+func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
+	if d, ok := c.defs[s.Op]; ok {
+		st, err := c.call(d, s)
+		return st, false, err
+	}
+	def, ok := c.reg.Lookup(s.Op)
+	if !ok {
+		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: errors.New("unknown operator")}
+	}
+	elements, err := elementsOf(s, def.Input)
+	if err != nil {
+		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+	}
+	st, err = def.Build(&arg{step: s, elements: elements, c: c}, c.env)
+	if err != nil {
+		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+	}
+	return st, def.Nested, nil
+}
+
+// def compiles the body of a def once, detecting cycles.
+func (c *compiler) def(name string) (stream.Stage, error) {
+	if st, ok := c.compiled[name]; ok {
+		return st, nil
+	}
+	if c.building[name] {
+		return nil, fmt.Errorf("def %s calls itself", name)
+	}
+	c.building[name] = true
+	defer delete(c.building, name)
+	st, err := c.steps(c.defs[name].Steps)
+	if err != nil {
+		return nil, fmt.Errorf("def %s: %w", name, err)
+	}
+	c.compiled[name] = st
+	return st, nil
+}
+
+// call builds the use of a def: per item, evaluate the params in the
+// caller's view, run the body with a ctx made of the params only, and hand
+// the results back with the caller's ctx.
+func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
+	fail := func(err error) (stream.Stage, error) { return nil, &StepError{Line: s.Line, Op: s.Op, Err: err} }
+
+	args, err := elementsOf(s, op.Expression)
+	if err != nil {
+		return fail(err)
+	}
+	params, err := bindParams(args, d)
+	if err != nil {
+		return fail(err)
+	}
+	body, err := c.def(d.Name)
+	if err != nil {
+		return fail(err)
+	}
+	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			scope := stream.Vars{}
+			for _, name := range d.Params {
+				v, err := params[name].Eval(ctx, it)
+				if err != nil {
+					return fmt.Errorf("param %s: %w", name, err)
+				}
+				scope = scope.With(name, v)
+			}
+			inner := eval.WithScope(ctx, scope)
+			return body(stream.Items(stream.Item{Value: it.Value}))(inner, func(out stream.Item) bool {
+				return yield(stream.Item{Value: out.Value, Vars: it.Vars})
+			})
+		}
+	}), nil
+}
+
+// elementsOf reads a step's values the way its operator's Input asks for.
+func elementsOf(s spec.Step, input op.Input) ([]string, error) {
+	var out []string
+	switch {
+	case input == op.Values:
+		inline, err := spec.SplitValues(s.Inline)
+		if err != nil {
+			return nil, err
+		}
+		out = inline
+	case s.Inline != "":
+		out = []string{s.Inline}
+	}
+	return append(out, s.Values...), nil
+}
+
+// bindParams reads the `name = expression` values of a def call, one per
+// value.
+func bindParams(args []string, d *spec.Operator) (map[string]*eval.Expr, error) {
+	declared := map[string]bool{}
+	for _, p := range d.Params {
+		declared[p] = true
+	}
+	out := map[string]*eval.Expr{}
+	for _, a := range args {
+		b, err := eval.ParseBinding(a)
+		if err != nil {
+			return nil, err
+		}
+		if !declared[b.Name] {
+			return nil, fmt.Errorf("def %s has no param %q", d.Name, b.Name)
+		}
+		out[b.Name] = b.Expr
+	}
+	for _, p := range d.Params {
+		if out[p] == nil {
+			return nil, fmt.Errorf("missing param %s = <expression> (params: %s)", p, strings.Join(d.Params, ", "))
+		}
+	}
+	return out, nil
+}
+
+// located tags runtime errors with the step they come from, unless an
+// upstream step already did.
+func located(st stream.Stage, s spec.Step) stream.Stage {
+	return func(in stream.Stream) stream.Stream {
+		out := st(in)
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			err := out(ctx, yield)
+			var located *StepError
+			if err == nil || errors.As(err, &located) || errors.Is(err, context.Canceled) {
+				return err
+			}
+			return &StepError{Line: s.Line, Op: s.Op, Err: err}
+		}
+	}
+}
+
+// arg is the op.Arg handed to operations.
+type arg struct {
+	step     spec.Step
+	elements []string
+	c        *compiler
+}
+
+func (a *arg) Elements() []string { return append([]string(nil), a.elements...) }
+func (a *arg) Pos() string        { return fmt.Sprintf("line %d", a.step.Line) }
+
+func (a *arg) Compile() (stream.Stage, error) {
+	if len(a.step.Children) == 0 {
+		return nil, errors.New("expects steps indented below it")
+	}
+	return a.c.steps(a.step.Children)
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

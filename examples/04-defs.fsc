@@ -1,0 +1,30 @@
+#
+# Reusable operators with def.
+#
+#   fsc run examples/04-defs.fsc
+#   fsc run examples/04-defs.fsc -def size=5
+#
+
+defs:
+    size=3
+
+# def: name; params. Inside, ctx holds only the params - nothing from the
+# caller leaks in. The caller's item arrives as `it`.
+def: times; factor
+    map: it * ctx.factor
+
+# defs can use other defs
+def: row; n
+    set: row = it
+    map: 1..ctx.n
+    flatten
+    times: factor = ctx.row
+    collect
+
+map: 1..ctx.size
+flatten
+set: row_no = it
+# the caller decides what the def sees
+row: n = ctx.size
+# ctx.row_no survived the call; ctx.row (set inside) did not leak out
+map: str(ctx.row_no) + ": " + join(map(it, str(#)), " ")

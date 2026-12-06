@@ -1,0 +1,162 @@
+// Command fsc runs fluent shell command chains described in .fsc files.
+//
+//	fsc run   <file> [-def name=value ...]
+//	fsc check <file>
+//	fsc ops
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/mrechtien/fluent-shell-commands/engine"
+	"github.com/mrechtien/fluent-shell-commands/eval"
+	"github.com/mrechtien/fluent-shell-commands/op"
+	"github.com/mrechtien/fluent-shell-commands/ops"
+	"github.com/mrechtien/fluent-shell-commands/stream"
+)
+
+const usage = `usage:
+  fsc run   <file> [-def name=value ...]   run the file's chain
+  fsc check <file>                         validate a file without running it
+  fsc ops                                  list the builtin operators
+`
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "fsc:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("missing command\n" + usage)
+	}
+	switch args[0] {
+	case "run":
+		return runCmd(args[1:], stdout, stderr)
+	case "check":
+		if len(args) != 2 {
+			return errors.New(usage)
+		}
+		if _, err := newEngine(args[1], stdout, stderr).LoadFile(args[1]); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "ok")
+		return nil
+	case "ops":
+		listOps(ops.Registry(), stdout)
+		return nil
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return nil
+	}
+	return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+}
+
+// newEngine returns an engine for the document at path. Commands and relative
+// file paths resolve against the document's directory, so a document behaves
+// the same wherever fsc is started.
+func newEngine(path string, stdout, stderr io.Writer) *engine.Engine {
+	return engine.New(ops.Registry(), op.Env{Stdout: stdout, Stderr: stderr, Dir: filepath.Dir(path)})
+}
+
+type varFlags map[string]any
+
+func (v varFlags) String() string { return "" }
+
+func (v varFlags) Set(s string) error {
+	name, value, err := eval.ParseLiteralBinding(s)
+	if err != nil {
+		return err
+	}
+	v[name] = value
+	return nil
+}
+
+func runCmd(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	vars := varFlags{}
+	fs.Var(vars, "def", "override a constant from defs:, name=value (repeatable)")
+	// accept flags before and after the file
+	var positional []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	if len(positional) != 1 {
+		return errors.New("expected exactly one file\n" + usage)
+	}
+	p, err := newEngine(positional[0], stdout, stderr).LoadFile(positional[0])
+	if err != nil {
+		return err
+	}
+	s, err := p.Stream(vars)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	out := bufio.NewWriter(stdout)
+	defer out.Flush()
+	var werr error
+	err = s(ctx, func(it stream.Item) bool {
+		if it.Value == nil {
+			return true
+		}
+		_, werr = fmt.Fprintln(out, eval.Text(it.Value))
+		if werr == nil {
+			werr = out.Flush() // stream output as it is produced
+		}
+		return werr == nil
+	})
+	if err != nil {
+		return err
+	}
+	return werr
+}
+
+func listOps(reg *op.Registry, w io.Writer) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	kind := op.Kind(-1)
+	for _, d := range reg.Defs() {
+		if d.Kind != kind {
+			kind = d.Kind
+			fmt.Fprintf(tw, "\n%s\n", strings.ToUpper(kind.String()))
+		}
+		var flags []string
+		if d.Usage != "" {
+			flags = append(flags, d.Input.String())
+		}
+		if d.Stateful {
+			flags = append(flags, "stateful")
+		}
+		if d.ShortCircuit {
+			flags = append(flags, "short-circuit")
+		}
+		tag := ""
+		if len(flags) > 0 {
+			tag = " [" + strings.Join(flags, ", ") + "]"
+		}
+		fmt.Fprintf(tw, "  %s: %s\t%s%s\n", d.Name, d.Usage, d.Doc, tag)
+	}
+	tw.Flush()
+}
