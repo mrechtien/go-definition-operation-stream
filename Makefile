@@ -1,18 +1,18 @@
-# Shortcuts for building, testing and trying fsc. Run `make` for the list.
+# Shortcuts for building, testing and trying sot. Run `make` for the list.
 #
 # Packages are those of this module (./...); the src/ prototype is a module
 # of its own and is not touched by these targets.
 
 GO      ?= go
 BIN     ?= bin
-FSC     := $(BIN)/fsc
-FILE    ?= examples/01-basics.fsc
+SOT     := $(BIN)/sot
+FILE    ?= examples/01-basics.sot
 ARGS    ?=
 COVER   ?= coverage.out
 
 # examples that run offline, and the one that needs the network
-EXAMPLES     := $(filter-out examples/05-curl-json.fsc,$(wildcard examples/*.fsc))
-NET_EXAMPLES := examples/05-curl-json.fsc
+EXAMPLES     := $(filter-out examples/05-curl-json.sot,$(wildcard examples/*.sot))
+NET_EXAMPLES := examples/05-curl-json.sot
 
 .DEFAULT_GOAL := help
 .PHONY: help build install run repl check-file ops examples examples-net test \
@@ -20,46 +20,46 @@ NET_EXAMPLES := examples/05-curl-json.fsc
 
 ## help: list the targets
 help:
-	@echo "usage: make <target> [FILE=examples/x.fsc] [ARGS='-def name=value']"
+	@echo "usage: make <target> [FILE=examples/x.sot] [ARGS='-def name=value']"
 	@echo
 	@awk 'sub(/^## /, "") { i = index($$0, ": "); printf "  %-13s %s\n", substr($$0, 1, i - 1), substr($$0, i + 2) }' $(MAKEFILE_LIST)
 
-## build: build the fsc binary into bin/
+## build: build the sot binary into bin/
 build:
-	$(GO) build -o $(FSC) ./cmd/fsc
+	$(GO) build -o $(SOT) ./cmd/sot
 
-## install: install fsc into GOBIN (or GOPATH/bin)
+## install: install sot into GOBIN (or GOPATH/bin)
 install:
-	$(GO) install ./cmd/fsc
+	$(GO) install ./cmd/sot
 
-## run: run FILE with ARGS, e.g. make run FILE=examples/02-shell.fsc ARGS='-def text="a b"'
+## run: run FILE with ARGS, e.g. make run FILE=examples/02-shell.sot ARGS='-def text="a b"'
 run:
-	$(GO) run ./cmd/fsc run $(FILE) $(ARGS)
+	$(GO) run ./cmd/sot run $(FILE) $(ARGS)
 
-## repl: build a chain line by line; make repl FILE=x.fsc starts from a file
+## repl: build a chain line by line; make repl FILE=x.sot starts from a file
 repl: build
-	$(FSC) repl $(if $(filter command line,$(origin FILE)),$(FILE))
+	$(SOT) repl $(if $(filter command line,$(origin FILE)),$(FILE))
 
 ## check-file: validate FILE without running it
 check-file:
-	$(GO) run ./cmd/fsc check $(FILE)
+	$(GO) run ./cmd/sot check $(FILE)
 
 ## ops: list the builtin operators
 ops:
-	@$(GO) run ./cmd/fsc ops
+	@$(GO) run ./cmd/sot ops
 
 ## examples: run every offline example
 examples: build
 	@for f in $(EXAMPLES); do \
 		echo "== $$f"; \
-		$(FSC) run $$f || exit 1; \
+		$(SOT) run $$f || exit 1; \
 	done
 
 ## examples-net: run the examples that need network access
 examples-net: build
 	@for f in $(NET_EXAMPLES); do \
 		echo "== $$f"; \
-		$(FSC) run $$f || exit 1; \
+		$(SOT) run $$f || exit 1; \
 	done
 
 ## test: run the tests

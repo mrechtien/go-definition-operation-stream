@@ -28,5 +28,5 @@ go.work.sum
 /src/exstream
 /src/main
 
-# fsc binary built by make
+# sot binary built by make
 /bin/

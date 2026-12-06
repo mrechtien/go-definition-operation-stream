@@ -1,4 +1,4 @@
-// Package spec reads the .fsc document format into plain data. It checks
+// Package spec reads the .sot document format into plain data. It checks
 // structure only; what a step means is decided by the engine and the
 // operators.
 //

@@ -1,8 +1,8 @@
 #
 # Reusable operators with def.
 #
-#   fsc run examples/04-defs.fsc
-#   fsc run examples/04-defs.fsc -def size=5
+#   sot run examples/04-defs.sot
+#   sot run examples/04-defs.sot -def size=5
 #
 
 defs:

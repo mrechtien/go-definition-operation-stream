@@ -1,17 +1,17 @@
-# fsc: language and architecture
+# sot: language and architecture
 
-`fsc` runs chains of operators written in `.fsc` files. Items flow through
-the chain as in a Java stream: initiating operators produce them,
-intermediate operators filter and map them, and terminal operators aggregate
-them. Shell commands are operators like any other, so existing tools (`curl`,
+`sot` (Streaming Operator Tasks) runs chains of operators written in `.sot`
+files. Items flow through the chain as in a Java stream: initiating operators
+produce them, intermediate operators filter and map them, and terminal operators
+aggregate them. Shell commands are operators like any other, so existing tools (`curl`,
 `jq`, database clients) plug straight into a chain.
 
 ```sh
-go run ./cmd/fsc run examples/01-basics.fsc
-go run ./cmd/fsc run examples/02-shell.fsc -def text="a b a"
-go run ./cmd/fsc check examples/05-curl-json.fsc   # validate only
-go run ./cmd/fsc repl                              # build a chain line by line
-go run ./cmd/fsc ops                               # list the operators
+go run ./cmd/sot run examples/01-basics.sot
+go run ./cmd/sot run examples/02-shell.sot -def text="a b a"
+go run ./cmd/sot check examples/05-curl-json.sot   # validate only
+go run ./cmd/sot repl                              # build a chain line by line
+go run ./cmd/sot ops                               # list the operators
 ```
 
 Whatever reaches the end of the chain is printed: strings as they are, other
@@ -47,7 +47,7 @@ responsibilities apart: data, code and shell lines never mix.
 | Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
 | Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
 
-`fsc ops` shows each operator's input. To compute something that an operator
+`sot ops` shows each operator's input. To compute something that an operator
 takes as a value, compute it with `map` first. For example, a range up to a
 constant:
 
@@ -114,7 +114,7 @@ def: name; param1; param2
 - `defs` declares constants. Each line indented below it is one `name=value`
   (the `- ` and single-line forms work too). `$NAME` reads the environment
   variable `NAME` when the run starts; an unset variable is an error.
-  `fsc run -def name=value` overrides a constant, and only declared names can
+  `sot run -def name=value` overrides a constant, and only declared names can
   be overridden.
 - `def` declares a reusable operator. Call it like a builtin, passing each
   param as an expression on its own line:
@@ -209,11 +209,11 @@ defs, but not themselves. A def can't take the name of a builtin.
 - **Failure:** a non-zero exit stops the run with an error naming the step's
   line.
 
-Commands and relative paths resolve against the `.fsc` file's directory.
+Commands and relative paths resolve against the `.sot` file's directory.
 
 ## Operators
 
-`fsc ops` prints the full list with value syntax.
+`sot ops` prints the full list with value syntax.
 
 | Kind | Operators |
 |---|---|
@@ -232,28 +232,28 @@ the values `set` added; the document's constants (in a def: its params) stay in
 
 ## Building a chain interactively
 
-`fsc repl [file]` builds a document line by line. Each line is checked
-against the lines above it, exactly as `fsc check` would check the whole
+`sot repl [file]` builds a document line by line. Each line is checked
+against the lines above it, exactly as `sot check` would check the whole
 file. A line that makes the document invalid is rejected and not added.
 After each accepted line, the chain runs on a sample, and every item is shown
 with what the chain put into its ctx:
 
 ```
-fsc> range: 1..3
+sot> range: 1..3
   = 1
   = 2
   = 3
-fsc> map: x
+sot> map: x
   error: line 2: map: "x": unknown name "x": use it or ctx.<name>
-fsc> set: sq = it * it
+sot> set: sq = it * it
   = 1    (ctx: sq=1)
   = 2    (ctx: sq=4)
   = 3    (ctx: sq=9)
-fsc> map: ctx.nope + 1
+sot> map: ctx.nope + 1
   error: line 3: map: "ctx.nope + 1": ctx has no "nope" (ctx: sq)
-fsc> :undo
+sot> :undo
   removed: map: ctx.nope + 1
-fsc> map: it + ctx.sq
+sot> map: it + ctx.sq
   = 2    (ctx: sq=1)
   = 6    (ctx: sq=4)
   = 12    (ctx: sq=9)
@@ -281,7 +281,7 @@ asking. It asks once per line, and a changed line asks again. A line's results
 are cached per input, so the next previews do not repeat the command.
 `:effects on` runs them without asking, and `:effects off` never runs them.
 `:run` runs the whole document for real, without sample or cache. When input
-is piped in (`fsc repl < lines.txt`), nothing is asked: previews stop before
+is piped in (`sot repl < lines.txt`), nothing is asked: previews stop before
 such an operator unless `:effects on` is given.
 
 ## Architecture
@@ -289,7 +289,7 @@ such an operator unless `:effects on` is given.
 Dependencies point one way, from the CLI down to the core:
 
 ```
-cmd/fsc ──> lang ──> engine ──> spec   (.fsc text -> document)
+cmd/sot ──> lang ──> engine ──> spec   (.sot text -> document)
    │                   │   └──> op     (extension contract) ──> stream
    └──> ops ───────────┴──────> eval   (expressions, values, it/ctx) ──> stream
 ```
@@ -299,11 +299,11 @@ cmd/fsc ──> lang ──> engine ──> spec   (.fsc text -> document)
 | `stream` | `Item`, immutable `Vars`, `Stream`, `Stage`, and the generic operations (`Map`, `Filter`, `FlatMap`, `Limit`, `Aggregate`, `Each`, ...) | Everything else |
 | `eval` | Expressions, `it`/`ctx`, scopes, reading literal values | The document syntax, operators |
 | `op` | `Def`, `Kind`, `Arg`, `Env`, `Registry` | The document syntax, the builtins |
-| `spec` | Parsing `.fsc` text into a tree of steps, structural checks | What operators mean, how their text is split |
+| `spec` | Parsing `.sot` text into a tree of steps, structural checks | What operators mean, how their text is split |
 | `engine` | Compiles a document against a registry, splits each operator's text by its input kind, resolves constants, enforces the scope borders, runs it | Specific operators |
 | `ops` | The builtin operators | The document syntax |
 | `lang` | Language services for building a document: line-by-line checks, previews with the effects policy and cache, completion and hints | Terminals, editors |
-| `cmd/fsc` | The command-line interface; `repl` is a readline front end to `lang` | |
+| `cmd/sot` | The command-line interface; `repl` is a readline front end to `lang` | |
 
 **Execution model.** A `Stream` is a function that pushes items to a callback
 and stops when the callback returns `false`. That's how short-circuiting works
@@ -346,7 +346,7 @@ reg.MustRegister(op.Def{
         }), nil
     },
 })
-prog, err := engine.New(reg, op.Env{}).LoadFile("chain.fsc")
+prog, err := engine.New(reg, op.Env{}).LoadFile("chain.sot")
 ```
 
 Set `Effects: true` on an operator that changes or reaches outside the

@@ -85,7 +85,7 @@ func TestReplAsksForEffects(t *testing.T) {
 
 func TestReplCommands(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, "chain.fsc")
+	file := filepath.Join(dir, "chain.sot")
 	r := newTestRepl(t)
 	out := drive(t, r,
 		"range: 1..10",
@@ -130,13 +130,13 @@ func TestReplCommands(t *testing.T) {
 
 func TestReplLoadOnStart(t *testing.T) {
 	var out bytes.Buffer
-	if _, err := newRepl(filepath.Join("..", "..", "examples", "01-basics.fsc"), &out, &bytes.Buffer{}); err != nil {
+	if _, err := newRepl(filepath.Join("..", "..", "examples", "01-basics.sot"), &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "  = 270") {
 		t.Errorf("load previews the example:\n%s", out.String())
 	}
-	if _, err := newRepl("no/such/file.fsc", &out, &out); err == nil {
+	if _, err := newRepl("no/such/file.sot", &out, &out); err == nil {
 		t.Error("a missing file was accepted")
 	}
 }

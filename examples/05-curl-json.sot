@@ -2,8 +2,8 @@
 # Data gathering over HTTP: which user has the most open todos?
 # Needs network access to jsonplaceholder.typicode.com.
 #
-#   fsc run examples/05-curl-json.fsc
-#   fsc run examples/05-curl-json.fsc -def users=10
+#   sot run examples/05-curl-json.sot
+#   sot run examples/05-curl-json.sot -def users=10
 #
 
 defs:

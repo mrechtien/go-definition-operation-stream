@@ -222,8 +222,8 @@ map: it + str(ctx.mine)
 }
 
 func TestConstants(t *testing.T) {
-	src := "defs:\n    home=$FSC_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [ctx.home, ctx.greeting, ctx.n + 1]\ntojson"
-	t.Setenv("FSC_TEST_HOME", "/home/x")
+	src := "defs:\n    home=$SOT_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [ctx.home, ctx.greeting, ctx.n + 1]\ntojson"
+	t.Setenv("SOT_TEST_HOME", "/home/x")
 	got, err := run(t, ops.Registry(), src, nil)
 	if want := `["/home/x","hi\tthere",3]`; err != nil || got != want {
 		t.Fatalf("got %q, %v; want %q", got, err, want)
@@ -231,8 +231,8 @@ func TestConstants(t *testing.T) {
 	if got, err := run(t, ops.Registry(), src, map[string]any{"home": "/override"}); err != nil || !strings.Contains(got, "/override") {
 		t.Fatalf("override: got %q, %v", got, err)
 	}
-	_, err = run(t, ops.Registry(), "defs: x=$FSC_TEST_UNSET_VARIABLE\nvalues: 1", nil)
-	if err == nil || !strings.Contains(err.Error(), "FSC_TEST_UNSET_VARIABLE is not set") {
+	_, err = run(t, ops.Registry(), "defs: x=$SOT_TEST_UNSET_VARIABLE\nvalues: 1", nil)
+	if err == nil || !strings.Contains(err.Error(), "SOT_TEST_UNSET_VARIABLE is not set") {
 		t.Fatalf("unset env: got %v", err)
 	}
 }

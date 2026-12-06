@@ -1,8 +1,8 @@
 #
 # Shell commands as sources and mappers.
 #
-#   fsc run examples/02-shell.fsc
-#   fsc run examples/02-shell.fsc -def text="to be or not to be"
+#   sot run examples/02-shell.sot
+#   sot run examples/02-shell.sot -def text="to be or not to be"
 #
 
 defs:

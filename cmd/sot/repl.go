@@ -63,7 +63,7 @@ func newRepl(path string, stdout, stderr io.Writer) (*repl, error) {
 }
 
 // session starts a session whose commands and relative paths resolve
-// against the directory of path, like fsc run does.
+// against the directory of path, like sot run does.
 func (r *repl) session(path string) *lang.Session {
 	dir := ""
 	if path != "" {
@@ -77,7 +77,7 @@ func (r *repl) prompt() string {
 	if r.s.Pending().Block > 0 {
 		return "...> "
 	}
-	return "fsc> "
+	return "sot> "
 }
 
 // handle handles one line and reports whether the session should end.
@@ -331,7 +331,7 @@ func interactive(r *repl) error {
 		answer, err := sh.Readline()
 		return err == nil && strings.EqualFold(strings.TrimSpace(answer), "y")
 	}
-	fmt.Fprintln(r.out, "fsc: type a chain line by line; Tab completes, :help lists the commands")
+	fmt.Fprintln(r.out, "sot: type a chain line by line; Tab completes, :help lists the commands")
 	for {
 		line, err := sh.Readline()
 		switch {

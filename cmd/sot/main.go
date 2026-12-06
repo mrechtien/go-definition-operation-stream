@@ -1,9 +1,10 @@
-// Command fsc runs fluent shell command chains described in .fsc files.
+// Command sot runs Streaming Operator Tasks: chains of operators, shell
+// commands among them, described in .sot files.
 //
-//	fsc run   <file> [-def name=value ...]
-//	fsc check <file>
-//	fsc repl  [file]
-//	fsc ops
+//	sot run   <file> [-def name=value ...]
+//	sot check <file>
+//	sot repl  [file]
+//	sot ops
 package main
 
 import (
@@ -27,16 +28,16 @@ import (
 )
 
 const usage = `usage:
-  fsc run   <file> [-def name=value ...]   run the file's chain
-  fsc check <file>                         validate a file without running it
-  fsc repl  [file]                         build a chain line by line, with
+  sot run   <file> [-def name=value ...]   run the file's chain
+  sot check <file>                         validate a file without running it
+  sot repl  [file]                         build a chain line by line, with
                                            completion and previews
-  fsc ops                                  list the builtin operators
+  sot ops                                  list the builtin operators
 `
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "fsc:", err)
+		fmt.Fprintln(os.Stderr, "sot:", err)
 		os.Exit(1)
 	}
 }
@@ -71,7 +72,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 // newEngine returns an engine for the document at path. Commands and relative
 // file paths resolve against the document's directory, so a document behaves
-// the same wherever fsc is started.
+// the same wherever sot is started.
 func newEngine(path string, stdout, stderr io.Writer) *engine.Engine {
 	return engine.New(ops.Registry(), op.Env{Stdout: stdout, Stderr: stderr, Dir: filepath.Dir(path)})
 }
