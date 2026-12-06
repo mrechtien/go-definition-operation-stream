@@ -52,7 +52,24 @@ type Document struct {
 	Consts    []Const
 	Operators []Operator
 	Steps     []Step
+	// EndsInDef names the operator declared by the last top-level line
+	// group, if it is a def; a line indented below the document's end goes
+	// into that def's body.
+	EndsInDef string
 }
+
+// Pending describes what a draft still lacks to be a complete document.
+type Pending struct {
+	// Block is the line where a """ value starts that is not closed yet,
+	// or 0.
+	Block int
+	// Defs are operator declarations without a body yet. They are left out
+	// of the document's Operators.
+	Defs []Operator
+}
+
+// Any reports whether something is pending.
+func (p Pending) Any() bool { return p.Block > 0 || len(p.Defs) > 0 }
 
 // Const is a constant declaration; Value is its raw text.
 type Const struct {
@@ -80,6 +97,8 @@ type Step struct {
 	// Children are the steps indented below this one.
 	Children []Step
 	Line     int
+	// Indent is the width of the step's indentation (a tab counts as 4).
+	Indent int
 }
 
 var word = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
@@ -101,8 +120,28 @@ type block struct {
 	lines []string
 }
 
-// Parse reads a document.
+// Parse reads a complete document.
 func Parse(src string) (*Document, error) {
+	doc, pending, err := ParseDraft(src)
+	switch {
+	case err != nil:
+		return nil, err
+	case pending.Block > 0:
+		return nil, fmt.Errorf(`line %d: """ is not closed`, pending.Block)
+	case len(pending.Defs) > 0:
+		d := pending.Defs[0]
+		return nil, fmt.Errorf("line %d: def %s has no operators indented below it", d.Line, d.Name)
+	case len(doc.Steps) == 0:
+		return nil, fmt.Errorf("the document has no operators to run")
+	}
+	return doc, nil
+}
+
+// ParseDraft reads a document that may still be being written: an open """
+// value or a def without body is reported as pending instead of failing,
+// and a document without steps is accepted. Anything else that is wrong is
+// an error, as with Parse.
+func ParseDraft(src string) (*Document, Pending, error) {
 	root := &node{indent: -1}
 	stack := []*node{root}
 	var last *node   // the step the next `- ` line belongs to
@@ -137,7 +176,7 @@ func Parse(src string) (*Document, error) {
 
 		if strings.HasPrefix(text, "-") {
 			if last == nil {
-				return nil, fmt.Errorf("line %d: a value line needs an operator above it", num)
+				return nil, Pending{}, fmt.Errorf("line %d: a value line needs an operator above it", num)
 			}
 			value := strings.TrimSpace(text[1:])
 			if value == blockQuote {
@@ -150,14 +189,14 @@ func Parse(src string) (*Document, error) {
 
 		step, opensBlock, err := parseOperator(text, num)
 		if err != nil {
-			return nil, err
+			return nil, Pending{}, err
 		}
 		for stack[len(stack)-1].indent >= indent {
 			stack = stack[:len(stack)-1]
 		}
 		parent := stack[len(stack)-1]
 		if len(parent.children) > 0 && parent.children[0].indent != indent {
-			return nil, fmt.Errorf("line %d: indentation does not match the lines above", num)
+			return nil, Pending{}, fmt.Errorf("line %d: indentation does not match the lines above", num)
 		}
 		n := &node{step: step, indent: indent}
 		parent.children = append(parent.children, n)
@@ -170,10 +209,13 @@ func Parse(src string) (*Document, error) {
 			consts = n
 		}
 	}
+	var pending Pending
 	if open != nil {
-		return nil, fmt.Errorf(`line %d: """ is not closed`, open.start)
+		pending.Block = open.start
 	}
-	return document(root.children)
+	doc, defs, err := document(root.children)
+	pending.Defs = defs
+	return doc, pending, err
 }
 
 // indentation measures leading whitespace; a tab counts as four spaces.
@@ -269,6 +311,7 @@ func steps(nodes []*node) []Step {
 	out := make([]Step, len(nodes))
 	for i, n := range nodes {
 		out[i] = n.step
+		out[i].Indent = n.indent
 		out[i].Children = steps(n.children)
 	}
 	return out
@@ -284,28 +327,30 @@ func values(s Step) ([]string, error) {
 	return append(inline, s.Values...), nil
 }
 
-func document(top []*node) (*Document, error) {
+func document(top []*node) (*Document, []Operator, error) {
 	doc := &Document{}
+	var pending []Operator
 	seen := map[string]bool{}
 	for _, n := range top {
 		s := n.step
+		doc.EndsInDef = ""
 		switch s.Op {
 		case KeywordConsts:
 			all, err := values(s)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			for _, a := range all {
 				name, value, ok := strings.Cut(a, "=")
 				name = strings.TrimSpace(name)
 				if !ok {
-					return nil, fmt.Errorf("line %d: defs: expected name=value, got %q", s.Line, a)
+					return nil, nil, fmt.Errorf("line %d: defs: expected name=value, got %q", s.Line, a)
 				}
 				if err := eval.CheckName(name); err != nil {
-					return nil, fmt.Errorf("line %d: defs: %w", s.Line, err)
+					return nil, nil, fmt.Errorf("line %d: defs: %w", s.Line, err)
 				}
 				if seen[name] {
-					return nil, fmt.Errorf("line %d: defs: %q is declared twice", s.Line, name)
+					return nil, nil, fmt.Errorf("line %d: defs: %q is declared twice", s.Line, name)
 				}
 				seen[name] = true
 				doc.Consts = append(doc.Consts, Const{Name: name, Value: strings.TrimSpace(value), Line: s.Line})
@@ -313,17 +358,19 @@ func document(top []*node) (*Document, error) {
 		case KeywordOperator:
 			o, err := parseOperatorDecl(n)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			doc.Operators = append(doc.Operators, o)
+			doc.EndsInDef = o.Name
+			if len(o.Steps) == 0 {
+				pending = append(pending, o)
+			} else {
+				doc.Operators = append(doc.Operators, o)
+			}
 		default:
 			doc.Steps = append(doc.Steps, steps([]*node{n})...)
 		}
 	}
-	if len(doc.Steps) == 0 {
-		return nil, fmt.Errorf("the document has no operators to run")
-	}
-	return doc, nil
+	return doc, pending, nil
 }
 
 func parseOperatorDecl(n *node) (Operator, error) {
@@ -349,9 +396,6 @@ func parseOperatorDecl(n *node) (Operator, error) {
 		}
 		seen[p] = true
 		o.Params = append(o.Params, p)
-	}
-	if len(o.Steps) == 0 {
-		return Operator{}, fmt.Errorf("line %d: def %s has no operators indented below it", s.Line, o.Name)
 	}
 	return o, nil
 }

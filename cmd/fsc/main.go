@@ -2,6 +2,7 @@
 //
 //	fsc run   <file> [-def name=value ...]
 //	fsc check <file>
+//	fsc repl  [file]
 //	fsc ops
 package main
 
@@ -28,6 +29,8 @@ import (
 const usage = `usage:
   fsc run   <file> [-def name=value ...]   run the file's chain
   fsc check <file>                         validate a file without running it
+  fsc repl  [file]                         build a chain line by line, with
+                                           completion and previews
   fsc ops                                  list the builtin operators
 `
 
@@ -54,6 +57,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintln(stdout, "ok")
 		return nil
+	case "repl":
+		return replCmd(args[1:], os.Stdin, stdout, stderr)
 	case "ops":
 		listOps(ops.Registry(), stdout)
 		return nil

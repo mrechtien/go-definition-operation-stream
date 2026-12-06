@@ -77,6 +77,12 @@ type Def struct {
 	// Stateful is set for operations that need more than the current item,
 	// such as sort or distinct.
 	Stateful bool
+	// Effects is set for operations that act on the world outside the
+	// stream, such as running a command. Tools that run a chain only to show
+	// it (previews, completion) ask before running such a step. An operation
+	// with effects must handle each item on its own, so its results can be
+	// cached per item.
+	Effects bool
 	// Input is how the text after the colon is read.
 	Input Input
 	// Nested is set for operations that take the steps indented below them

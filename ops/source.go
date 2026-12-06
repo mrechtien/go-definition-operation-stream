@@ -36,7 +36,7 @@ func sources() []op.Def {
 			Build: buildRead,
 		},
 		{
-			Name: "exec", Kind: op.Initiating, Input: op.Raw, Usage: "<shell line>",
+			Name: "exec", Kind: op.Initiating, Input: op.Raw, Effects: true, Usage: "<shell line>",
 			Doc:   "run a shell line per item and emit its stdout; the item is its stdin, `it` and ctx values are in its environment",
 			Build: buildExec,
 		},

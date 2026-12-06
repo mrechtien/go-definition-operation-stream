@@ -10,6 +10,7 @@ them. Shell commands are operators like any other, so existing tools (`curl`,
 go run ./cmd/fsc run examples/01-basics.fsc
 go run ./cmd/fsc run examples/02-shell.fsc -def text="a b a"
 go run ./cmd/fsc check examples/05-curl-json.fsc   # validate only
+go run ./cmd/fsc repl                              # build a chain line by line
 go run ./cmd/fsc ops                               # list the operators
 ```
 
@@ -229,14 +230,68 @@ result (`count`, then `map: it * 2`). Results computed from many items (`count`,
 the values `set` added; the document's constants (in a def: its params) stay in
 `ctx`. `first`, `min` and `max` keep the `ctx` of the item they pick.
 
+## Building a chain interactively
+
+`fsc repl [file]` builds a document line by line. Each line is checked
+against the lines above it, exactly as `fsc check` would check the whole
+file. A line that makes the document invalid is rejected and not added.
+After each accepted line, the chain runs on a sample, and every item is shown
+with what the chain put into its ctx:
+
+```
+fsc> range: 1..3
+  = 1
+  = 2
+  = 3
+fsc> map: x
+  error: line 2: map: "x": unknown name "x": use it or ctx.<name>
+fsc> set: sq = it * it
+  = 1    (ctx: sq=1)
+  = 2    (ctx: sq=4)
+  = 3    (ctx: sq=9)
+fsc> map: ctx.nope + 1
+  error: line 3: map: "ctx.nope + 1": ctx has no "nope" (ctx: sq)
+fsc> :undo
+  removed: map: ctx.nope + 1
+fsc> map: it + ctx.sq
+  = 2    (ctx: sq=1)
+  = 6    (ctx: sq=4)
+  = 12    (ctx: sq=9)
+```
+
+`map: x` is wrong whatever the data, so it is rejected. Whether ctx holds a
+name is known only when the chain runs, so `map: ctx.nope + 1` is kept and
+its preview shows the error.
+
+A line inside an open `"""` value is content (the prompt shows `...>`), and a
+`def:` waits for its body. Commands start with a colon: `:show`, `:undo`,
+`:preview [n]`, `:effects ask|on|off`, `:run`, `:save [file]`,
+`:load <file>`, `:clear`, `:ops`, `:help` and `:quit`.
+
+**Tab** completes what the language knows: operator names, def names, the
+keywords, def params, and the ctx names known at that point. Those are
+constants, the `set` names of the steps above in the same chain and the chains
+around it, and inside a def only its params and sets. Values and expressions
+are the user's own text, so for those Tab shows a hint instead: the
+operator's usage, that `it` is the item and `ctx.<name>` its context, and the
+ctx names known there.
+
+**Effects.** A preview never runs an operator with effects (`exec`) without
+asking. It asks once per line, and a changed line asks again. A line's results
+are cached per input, so the next previews do not repeat the command.
+`:effects on` runs them without asking, and `:effects off` never runs them.
+`:run` runs the whole document for real, without sample or cache. When input
+is piped in (`fsc repl < lines.txt`), nothing is asked: previews stop before
+such an operator unless `:effects on` is given.
+
 ## Architecture
 
 Dependencies point one way, from the CLI down to the core:
 
 ```
-cmd/fsc ──> engine ──> spec   (.fsc text -> document)
-   │          │   └──> op     (extension contract) ──> stream
-   └──> ops ──┴──────> eval   (expressions, values, it/ctx) ──> stream
+cmd/fsc ──> lang ──> engine ──> spec   (.fsc text -> document)
+   │                   │   └──> op     (extension contract) ──> stream
+   └──> ops ───────────┴──────> eval   (expressions, values, it/ctx) ──> stream
 ```
 
 | Package | Responsibility | Knows nothing about |
@@ -247,7 +302,8 @@ cmd/fsc ──> engine ──> spec   (.fsc text -> document)
 | `spec` | Parsing `.fsc` text into a tree of steps, structural checks | What operators mean, how their text is split |
 | `engine` | Compiles a document against a registry, splits each operator's text by its input kind, resolves constants, enforces the scope borders, runs it | Specific operators |
 | `ops` | The builtin operators | The document syntax |
-| `cmd/fsc` | The command-line interface | |
+| `lang` | Language services for building a document: line-by-line checks, previews with the effects policy and cache, completion and hints | Terminals, editors |
+| `cmd/fsc` | The command-line interface; `repl` is a readline front end to `lang` | |
 
 **Execution model.** A `Stream` is a function that pushes items to a callback
 and stops when the callback returns `false`. That's how short-circuiting works
@@ -292,6 +348,10 @@ reg.MustRegister(op.Def{
 })
 prog, err := engine.New(reg, op.Env{}).LoadFile("chain.fsc")
 ```
+
+Set `Effects: true` on an operator that changes or reaches outside the
+process (runs commands, writes files, calls the network): previews then ask
+before running it.
 
 An operator with `Nested: true` takes the steps indented below it as its own
 body, through `arg.Compile()`, instead of the default per-item sub-chain. That

@@ -30,8 +30,21 @@ import (
 
 // Engine compiles documents with a fixed set of operations.
 type Engine struct {
-	reg *op.Registry
-	env op.Env
+	reg  *op.Registry
+	env  op.Env
+	hook Hook
+}
+
+// Hook may wrap the stage built for a step of a builtin operation, e.g. to
+// observe, gate or cache it. It sees the operation and the step as written.
+type Hook func(def op.Def, step spec.Step, stage stream.Stage) stream.Stage
+
+// WithHook returns a copy of the engine that passes every built step
+// through h.
+func (e *Engine) WithHook(h Hook) *Engine {
+	c := *e
+	c.hook = h
+	return &c
 }
 
 // New returns an engine using the operations in reg.
@@ -86,6 +99,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	c := &compiler{
 		reg:      e.reg,
 		env:      e.env,
+		hook:     e.hook,
 		defs:     map[string]*spec.Operator{},
 		compiled: map[string]stream.Stage{},
 		building: map[string]bool{},
@@ -169,6 +183,7 @@ func (p *Program) constValue(c spec.Const) (any, error) {
 type compiler struct {
 	reg      *op.Registry
 	env      op.Env
+	hook     Hook
 	defs     map[string]*spec.Operator
 	compiled map[string]stream.Stage
 	building map[string]bool
@@ -211,6 +226,9 @@ func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 	st, err = def.Build(&arg{step: s, elements: elements, c: c}, c.env)
 	if err != nil {
 		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+	}
+	if c.hook != nil {
+		st = c.hook(def, s, st)
 	}
 	return st, def.Nested, nil
 }
