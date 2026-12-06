@@ -1,0 +1,46 @@
+#
+# iterating and mapping
+#
+###
+
+# short form 
+foreach: some-id: 1,2,3,4
+    exec: echo; '$arg0'
+        print: """
+            curl -X GET -... https://host:8989/<ctx.some-id>
+            """
+
+
+#
+#
+#
+foreach: 
+    - some-id: 1,2,3,4
+    - other: a,b,c,d
+
+#
+#
+#
+formap:
+    - key1;value1
+    - key2;value2
+    - key3;value3
+    # 
+    exec: echo; "$key0 = $value0"
+
+#
+#
+#
+def: 
+    map: map1
+        - key1;value1
+        - key2;value2
+def:   
+    map: map2
+        - key1;value3
+
+
+
+
+formap: map1; e1
+    lookupmap: map2: 

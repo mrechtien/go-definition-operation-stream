@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"strings"
 )
 
 func init() {
@@ -21,16 +20,14 @@ type PrintCmd struct {
 }
 
 func MakePrintCmd() instruction.Instruction {
-	return &PrintCmd{
+	return PrintCmd{
 		NewCmd(),
 	}
 }
 
-func (instruction *PrintCmd) Exec(event instruction.Event) {
-	for data := range instruction.Input {
-		fmt.Printf("%s\n", data)
-		instruction.Output <- data
-	}
+func (cmd *PrintCmd) Exec(event instruction.Event) instruction.Event {
+	fmt.Printf("%s\n", event.Data)
+	return event.Derive(event.Data)
 }
 
 type ExecCmd struct {
@@ -38,24 +35,25 @@ type ExecCmd struct {
 }
 
 func MakeExecCmd() instruction.Instruction {
-	return &ExecCmd{
+	return ExecCmd{
 		NewCmd(),
 	}
 }
 
-func (instruction *ExecCmd) Exec(event instruction.Event) {
-	command := exec.Command("bash", "-c", strings.Join(event.Data[0][:], ""))
+func (cmd *ExecCmd) Exec(event instruction.Event) instruction.Event {
+	// TODO use command from args
+	command := exec.Command("bash", "-c", cmd.Args[0].Arg+" "+string(event.Data))
 
 	cmdIn, _ := command.StdinPipe()
 	cmdOut, _ := command.StdoutPipe()
 	err := command.Start()
 	go func() {
-		_, err = cmdIn.Write(<-instruction.Input)
+		_, err = cmdIn.Write(event.Data)
 	}()
 
 	//_, err = cmdIn.Write(<-Input)
 	if err != nil {
-		return
+
 	}
 	err = cmdIn.Close()
 
@@ -63,7 +61,7 @@ func (instruction *ExecCmd) Exec(event instruction.Event) {
 
 	err = command.Wait()
 
-	instruction.Output <- grepBytes
+	return event.Derive(grepBytes)
 }
 
 type EchoCmd struct {
@@ -71,14 +69,12 @@ type EchoCmd struct {
 }
 
 func MakeEchoCmd() instruction.Instruction {
-	return &EchoCmd{
+	return EchoCmd{
 		NewCmd(),
 	}
 }
 
-func (cmd *EchoCmd) Exec(event *instruction.Event) {
-	for data := range input {
-		fmt.Printf("Print: %s\n", data)
-		output <- data
-	}
+func (cmd *EchoCmd) Exec(event instruction.Event) instruction.Event {
+	fmt.Printf("Print: %s\n", event.Data)
+	return event.Derive(event.Data)
 }

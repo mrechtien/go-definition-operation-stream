@@ -2,14 +2,13 @@
 ### Syntax options
 
 # one line: instruction & argument
-exec: curl http://getjson
+exec: curl http://getjson | jq
 
 # multi line: instruction & argument
 exec: """
-	curl http://getjson |
-	
+	curl http://getjson 
+	| jq
 """
-
 
 ##
 # case: retrieve json and unmarshall
@@ -35,9 +34,10 @@ range: 1...10
 
 
 
-range: 1...10
-	filter: ctx.XXX == 5
-	curl: http://hostname/users/100<ctx>
+# iterate over a range then filter and use matching items
+range: 1..10
+	filter: it % 2 == 0 || ctx.someSwitchToMakeItComplicated == 5
+	curl: http://hostname/users/100<it>
 
 # BAD: for: exec:
 

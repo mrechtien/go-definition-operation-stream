@@ -20,3 +20,10 @@
 # Go workspace file
 go.work
 go.work.sum
+
+# macOS Finder metadata
+.DS_Store
+
+# binaries built from the src/ prototype
+/src/exstream
+/src/main

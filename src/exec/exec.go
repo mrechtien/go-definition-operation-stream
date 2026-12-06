@@ -12,7 +12,7 @@ type ExecCmd struct {
 	cmd.Cmd
 }
 
-func (cmd *ExecCmd) Exec(arg *instruction.Arg) {
+func (cmd *ExecCmd) Exec(event instruction.Event) instruction.Event {
 
 	// TODO use args prefixed with delimiter to define delimiter
 	// e.g. ;curl;-x PUT -abc "ölkjölkj"
@@ -30,6 +30,7 @@ func (cmd *ExecCmd) Exec(arg *instruction.Arg) {
 	cmdIn, _ := command.StdinPipe()
 	cmdOut, _ := command.StdoutPipe()
 	err := command.Start()
+
 	//_, err = cmdIn.Write([]byte("hello grep\ngoodbye grep"))
 	if err != nil {
 		fmt.Printf("ERROR: Instruction failed with %s", err)
@@ -41,7 +42,7 @@ func (cmd *ExecCmd) Exec(arg *instruction.Arg) {
 	fmt.Printf("INFO: command output %s\n", string(outputBytes))
 
 	// potential splitting of output
-	cmd.Output <- outputBytes
+	return event.Derive(outputBytes)
 }
 
 func cmd1() {

@@ -1,6 +1,10 @@
 
 # What is InStream ... 
 
+<!--
+#readme
+-->
+
 > `InStream` is a combination of `instruction` and `stream`.
 
 While `In` references _instruction_, `stream` was initially influenced by the `Java` approach to implement streams for handling data in a fluent API, providing data generation, filtering, mapping and aggregation steps.

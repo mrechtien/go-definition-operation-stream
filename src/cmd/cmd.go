@@ -1,37 +1,46 @@
 package cmd
 
-import "exstream/instruction"
+import (
+	"exstream/instruction"
+)
 
 type Cmd struct {
-	instruction.Instruction
-	Input  <-chan []byte
-	Output chan<- []byte
+	Input  <-chan instruction.Event
+	Output chan<- instruction.Event
 	Args   []instruction.Arg
 }
 
-func (cmd *Cmd) Exec(event *instruction.Event) {
-
-	// TODO XXX
-
+func (cmd *Cmd) Setup(args ...instruction.Arg) {
+	cmd.Args = args
 }
 
-func (cmd *Cmd) ConnectInput(input <-chan []byte) {
+func (cmd *Cmd) Connect(input <-chan instruction.Event, output chan<- instruction.Event) {
 	cmd.Input = input
+	cmd.Output = output
 }
 
-func (cmd *Cmd) ConnectOutput(output chan<- []byte) {
-	cmd.Output = output
+func TriggerOnce(cmd Cmd, executable instruction.Executable) {
+	event := <-cmd.Input
+	cmd.Output <- executable.Exec(event)
+}
+
+func TriggerContinuous(cmd Cmd, executable instruction.Executable) {
+	for event := range cmd.Input {
+		cmd.Output <- executable.Exec(event)
+	}
 }
 
 func NewCmd() Cmd {
 	return Cmd{}
 }
 
-func XXX() {
-	var c instruction.Instruction
-	c = &Cmd{
-		Input:  make(<-chan []byte),
-		Output: make(chan<- []byte),
+func xxx() {
+	c := &Cmd{
+		Input:  make(<-chan instruction.Event),
+		Output: make(chan<- instruction.Event),
+		Args:   make([]instruction.Arg, 0),
 	}
-	c.Exec(instruction.NewEvent(nil, nil))
+	c.Connect(nil, nil)
+	c.Setup()
+	//c.Exec(Nil)
 }

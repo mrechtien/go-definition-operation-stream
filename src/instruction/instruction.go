@@ -13,42 +13,43 @@ func CreateInstruction(name string) Instruction {
 	if creator == nil {
 		panic(fmt.Sprintf("Unknown instruction: %s", name))
 	}
-	return creator.(func() Instruction)()
+	return creator.(func() *Instruction)()
 }
 
 type Executable interface {
-	Exec(event Event)
-}
-
-type Connectable interface {
-	ConnectInput(input <-chan Event)
-	ConnectOutput(output chan<- []Event)
+	Setup(args ...Arg)
+	Exec(event Event) Event
+	Connect(input <-chan Event, output chan<- Event)
 }
 
 type Instruction interface {
-	Executable
-	Connectable
 }
 
 type Arg struct {
-	arg string
+	Arg string
 }
 
-func NewArg(arg string) *Arg {
-	return &Arg{arg}
+func NewArg(arg string) Arg {
+	return Arg{arg}
 }
+
+// context needs to be derivable allowing evolution when
 
 type Context map[string]interface{}
 
-func NewContext() *Context {
-	return &Context{}
+func NewContext() Context {
+	return Context{}
 }
 
 type Event struct {
-	Ctx  Context
-	Data []string
+	Context Context
+	Data    []byte
 }
 
-func NewEvent(ctx Context, data []string) *Event {
-	return &Event{ctx, data}
+func NewEvent(context Context, data []byte) Event {
+	return Event{context, data}
+}
+
+func (event *Event) Derive(data []byte) Event {
+	return NewEvent(event.Context, data)
 }

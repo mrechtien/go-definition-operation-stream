@@ -1,7 +1,7 @@
 #
 # input from instruction
 #
-exec: ;echo;xxx
+exec: echo;xxx
     print: """
             curl -X GET -... https://host:8989/<ctx.some-id>
         """

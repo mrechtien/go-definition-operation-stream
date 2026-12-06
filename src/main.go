@@ -27,7 +27,7 @@ func run() {
 
 }
 
-func main() {
+func mainXX() {
 
 	run()
 

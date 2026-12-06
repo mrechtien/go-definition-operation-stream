@@ -11,17 +11,16 @@ exec: """
 #
 # input from instruction
 #
-exec: ;echo;xxx
-    -
+exec: echo; "xxx"
     map: """
-            curl -X GET -... https://host:8989/<ctx.some-id>
+            curl -X GET https://host:8989/$it
         """
         # comment
         print:
 #
 # fixed input values mapped to ctx.id
 #
-with: id
+with: id; values
     - 123
     - 13515
     - 333

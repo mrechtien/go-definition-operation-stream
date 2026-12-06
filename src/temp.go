@@ -20,7 +20,7 @@ func (c *ChildA) PingX() {
 	print("\nChildA\n")
 }
 
-func mainXXX() {
+func main() {
 	var p Iface
 
 	p = &ChildA{}

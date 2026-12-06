@@ -7,72 +7,75 @@ import (
 )
 
 func TestPrintCmd(t *testing.T) {
-	c := PrintCmd{}
+	inputEvent := instruction.NewEvent(instruction.NewContext(), []byte("test\n"))
 
-	input := make(chan []byte)
-	output := make(chan []byte)
-	c.ConnectInput(input)
-	c.ConnectOutput(output)
+	printCmd := &PrintCmd{}
 
-	dataIn := []byte("This is some data stream")
+	outputEvent := printCmd.Exec(inputEvent)
 
-	event := instruction.Event{
-		Ctx:  nil,
-		Data: [][]byte{dataIn},
-	}
-	go c.exec(&event)
-	go func() {
-		input <- dataIn
-	}()
-
-	dataOut := <-output
-
-	close(input)
-	close(output)
-	if bytes.Compare(dataIn, dataOut) != 0 {
-		t.Fatalf(`Data mismatch: %s != %s`, dataIn, dataOut)
+	if !bytes.Equal(inputEvent.Data, outputEvent.Data) {
+		t.Fatalf(`Data mismatch: %s != %s`, inputEvent.Data, outputEvent.Data)
 	}
 }
 
 func TestExecCmd(t *testing.T) {
-	dataIn := []byte("test\n")
-	c := ExecCmd{}
 
-	input := make(chan []byte)
-	output := make(chan []byte)
-	c.ConnectInput(input)
-	c.ConnectOutput(output)
+	eventIn := instruction.NewEvent(instruction.NewContext(), []byte("test\n"))
 
-	event := instruction.Event{
-		Ctx:  nil,
-		Data: [][]byte{[]byte("echo "), dataIn},
-	}
-	go c.exec(&event)
-	dataOut := <-output
+	execCmd := &ExecCmd{}
+	execCmd.Setup(instruction.NewArg("echo"))
 
-	close(input)
-	close(output)
-	if bytes.Compare(dataIn, dataOut) != 0 {
-		t.Fatalf(`Data mismatch: %s != %s`, dataIn, dataOut)
+	eventOut := execCmd.Exec(eventIn)
+
+	if !bytes.Equal(eventIn.Data, eventOut.Data) {
+		t.Fatalf(`Data mismatch: %s != %s`, eventIn.Data, eventOut.Data)
 	}
 }
 
+func TestPrintExecCmd(t *testing.T) {
+	inputEvent := instruction.NewEvent(instruction.NewContext(), []byte("test\n"))
+
+	execCmd := &ExecCmd{}
+	execCmd.Setup(instruction.NewArg("echo"))
+	printCmd := &PrintCmd{}
+
+	inputExec := make(chan instruction.Event)
+	outputExecInputPrint := make(chan instruction.Event)
+	outputPrint := make(chan instruction.Event)
+
+	execCmd.Connect(inputExec, outputExecInputPrint)
+	printCmd.Connect(outputExecInputPrint, outputPrint)
+
+	go TriggerContinuous(execCmd.Cmd, execCmd)
+	go TriggerContinuous(printCmd.Cmd, printCmd)
+	inputExec <- inputEvent
+	outputEvent := <-outputPrint
+
+	close(inputExec)
+	close(outputExecInputPrint)
+	close(outputPrint)
+
+	if !bytes.Equal(inputEvent.Data, outputEvent.Data) {
+		t.Fatalf(`Data mismatch: %s != %s`, inputEvent.Data, outputEvent.Data)
+	}
+}
+
+/*
 func TestExecCmdX(t *testing.T) {
 	dataIn := []byte("test\n")
 	execCmd := ExecCmd{}
 
-	input := make(chan []byte)
-	output := make(chan []byte)
+	input := make(<-chan *instruction.Event)
+	output := make(chan<- *instruction.Event)
 
-	printCmd := PrintCmd{}
-	printCmd.ConnectInput(execCmd.Input)
-	printCmd.ConnectOutput(output)
+	printCmd := &PrintCmd{}
+	printCmd.Connect(execCmd.Input, output)
 
-	execCmd.ConnectOutput(printCmd.Output)
+	execCmd.Connect(printCmd.Output)
 
-	event := instruction.Event{
+	arg := instruction.Arg{
 		Ctx:  nil,
-		Data: [][]byte{[]byte("echo "), dataIn},
+		Data: []string("echo "),
 	}
 
 	go execCmd.exec(&event)
@@ -84,3 +87,4 @@ func TestExecCmdX(t *testing.T) {
 		t.Fatalf(`Data mismatch: %s != %s`, dataIn, dataOut)
 	}
 }
+*/

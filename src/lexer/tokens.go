@@ -58,7 +58,7 @@ func TokenKindString(kind TokenKind) string {
 	case COLON:
 		return ":"
 	case INSTRUCTION:
-		return "instruction"
+		return "inst"
 	case ARGUMENT:
 		return "arg"
 	case ARGUMENT_BLOCK:
