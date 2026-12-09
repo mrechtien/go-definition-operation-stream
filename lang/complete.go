@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mrechtien/fluent-shell-commands/engine"
 	"github.com/mrechtien/fluent-shell-commands/eval"
 	"github.com/mrechtien/fluent-shell-commands/op"
 	"github.com/mrechtien/fluent-shell-commands/spec"
@@ -101,7 +102,7 @@ func (c completer) line(rest string) Completion {
 	return c.input(strings.TrimSpace(name), strings.TrimLeft(text, " "))
 }
 
-const constHint = `def: one name=value per line: a number (123, 1,234.5), "a string" in quotes, true or false, $ENV_VAR, JSON, or an operator line that computes it, such as exec: date +%Y`
+const constHint = `def: one name=value per line: a number (123, 1,234.5), "a string" in quotes ("{{def.a}}" puts a value in), true or false, $ENV_VAR, JSON, an expression such as def.a + 1, or an operator line that computes it, such as exec: date +%Y`
 
 // constLine completes a line of a def: block, name=value. The value may be
 // an operator line, which is completed like one in the chain.
@@ -111,12 +112,22 @@ func (c completer) constLine(text string) Completion {
 	if !ok || value == "" || strings.ContainsAny(value[:1], "\"0123456789+-.$[{") {
 		return Completion{Hint: constHint}
 	}
-	sub := c
-	sub.indent = 1 // no keywords: a value is not a declaration
-	out := sub.line(value)
-	if out.Hint == "" || strings.Contains(out.Hint, "is not an operator") {
-		out.Hint = constHint
+	if _, _, isOp, _ := spec.OperatorValue(value, 0); isOp {
+		sub := c
+		sub.indent = 1 // no keywords: a value is not a declaration
+		out := sub.line(value)
+		if out.Hint == "" || strings.Contains(out.Hint, "is not an operator") {
+			out.Hint = constHint
+		}
+		return out
 	}
+	// an expression, or an operator's name being typed
+	out := c.expression(value)
+	if operatorPrefix(value) {
+		out.Prefix = value
+		out.Candidates = append(out.Candidates, c.operatorsOnly(value).Candidates...)
+	}
+	out.Hint = or(out.Hint, constHint)
 	return out
 }
 
@@ -193,7 +204,7 @@ func (c completer) operators(prefix string) Completion {
 			add(spec.DefCall+o.Name, "declared op, no params", GroupOps)
 			continue
 		}
-		add(spec.DefCall+o.Name+": ", "declared op, params: "+strings.Join(o.Params, ", "), GroupOps)
+		add(spec.DefCall+o.Name+": ", "declared op, "+engine.ParamList(engine.OpParams(&o)), GroupOps)
 	}
 	if c.indent == 0 {
 		add(spec.KeywordConsts+":", "declare constants, one name=value per indented line", GroupKeywords)
@@ -221,7 +232,7 @@ func (c completer) input(name, text string) Completion {
 	if called, ok := spec.CalledDef(name); ok {
 		for _, o := range c.defs() {
 			if o.Name == called {
-				return c.call(o, text)
+				return c.named(spec.DefCall+o.Name, engine.OpParams(&o), text)
 			}
 		}
 		return Completion{Hint: fmt.Sprintf("no op %s is declared: declare it under ops: as %s: params", called, called)}
@@ -232,6 +243,8 @@ func (c completer) input(name, text string) Completion {
 	}
 	hint := usageHint(d)
 	switch d.Input {
+	case op.Named:
+		return c.named(name, d.Params, text)
 	case op.Expression:
 		if d.Usage == "" {
 			return Completion{Hint: name + " takes no values"}
@@ -257,26 +270,6 @@ func (c completer) input(name, text string) Completion {
 		return Completion{Hint: name + " takes no values"}
 	}
 	return Completion{Hint: hint + `; literal values, not expressions: "strings", numbers, true/false, JSON, separated by ; (compute values with map)`}
-}
-
-// call completes the `param = expression` values of a def call.
-func (c completer) call(o spec.Operator, text string) Completion {
-	hint := fmt.Sprintf("%s%s: <param> = <expr>, one per value line (params: %s)", spec.DefCall, o.Name, strings.Join(o.Params, ", "))
-	param, expr, ok := strings.Cut(text, "=")
-	if !ok {
-		var out Completion
-		out.Prefix = strings.TrimSpace(param)
-		for _, p := range o.Params {
-			if strings.HasPrefix(p, out.Prefix) {
-				out.Candidates = append(out.Candidates, Candidate{Value: p + " = ", Description: "param of " + o.Name, Group: GroupContext})
-			}
-		}
-		out.Hint = hint
-		return out
-	}
-	comp := c.expression(expr)
-	comp.Hint = or(comp.Hint, hint+"; "+c.exprSyntax())
-	return comp
 }
 
 // expression completes the names of an expression: it, ctx and defs, the

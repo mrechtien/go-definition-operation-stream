@@ -127,9 +127,9 @@ func (s *Session) Pending() spec.Pending {
 
 // check parses a draft and compiles everything that is complete.
 //
-// A document that reads constants or calls defs it does not declare is
-// accepted, so that a rename can be finished in later edits: Problems
-// reports them.
+// A document that reads constants or calls defs it does not declare, or
+// leaves out a required param, is accepted, so that a rename or a call
+// can be finished in later edits: Problems reports them.
 func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 	doc, pending, err := spec.ParseDraft(text)
 	if err != nil || pending.Block > 0 {
@@ -154,6 +154,9 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 	}
 	if _, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
 		err = nil
+	}
+	if _, missing := errors.AsType[*engine.MissingParamError](err); missing {
+		err = nil // the - lines below may still give it
 	}
 	return doc, pending, err
 }
@@ -194,6 +197,9 @@ func (s *Session) Problems() error {
 	}
 	if u, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
 		return u
+	}
+	if m, missing := errors.AsType[*engine.MissingParamError](err); missing {
+		return m
 	}
 	return nil
 }
@@ -346,12 +352,14 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 // fresh reports true (a run after repeatIf, which waits for something to
 // change), they run again and update the cache.
 func (s *Session) gate(policy Policy, fresh func() bool) engine.Hook {
-	return func(def op.Def, step spec.Step, stage stream.Stage) stream.Stage {
-		return s.gated(policy, fresh, def, step, stage)
+	return func(def op.Def, step spec.Step, readOnly bool, stage stream.Stage) stream.Stage {
+		return s.gated(policy, fresh, def, step, readOnly, stage)
 	}
 }
 
-func (s *Session) gated(policy Policy, fresh func() bool, def op.Def, step spec.Step, stage stream.Stage) stream.Stage {
+// gated runs a step with effects only if the policy allows; one that only
+// reads (readOnly) runs unless the policy denies effects.
+func (s *Session) gated(policy Policy, fresh func() bool, def op.Def, step spec.Step, readOnly bool, stage stream.Stage) stream.Stage {
 	if !def.Effects {
 		return stage
 	}
@@ -369,7 +377,7 @@ func (s *Session) gated(policy Policy, fresh func() bool, def op.Def, step spec.
 			key := stepKey + "\x00" + inputKey(ctx, it)
 			s.mu.Lock()
 			out, cached := s.memo[key]
-			allowed := s.allowed(policy, stepKey)
+			allowed := s.allowed(policy, stepKey) || (readOnly && policy != Deny)
 			s.mu.Unlock()
 			cached = cached && !fresh()
 			if !cached {

@@ -456,7 +456,7 @@ func TestValueLines(t *testing.T) {
 func TestPreviewRepeats(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "n")
 	count := `exec: n=$(cat '` + file + `' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '` + file + `'; echo $n`
-	s := newSession(t, `print: "run"`, count, "repeatIf: int(it) < 3; max=5")
+	s := newSession(t, `print: "run"`, count, "repeatIf: when = int(it) < 3; max = 5")
 	s.Effects = lang.Allow
 	pv, err := s.Preview(context.Background())
 	if err != nil || pv.Repeats != 2 || len(pv.Items) != 1 || eval.Text(pv.Items[0].Value) != "3" {
@@ -473,7 +473,7 @@ func TestPreviewRepeats(t *testing.T) {
 }
 
 func TestPreviewParallel(t *testing.T) {
-	s := newSession(t, "range: 1..40", "parallel: 4", "print", "map: it * 2", "merge", "sum")
+	s := newSession(t, "range: 1..40", "parallel: lanes = 4", "print", "map: it * 2", "gather", "sum")
 	pv, err := s.Preview(context.Background())
 	if err != nil || len(pv.Items) != 1 || eval.Text(pv.Items[0].Value) != "1640" || strings.Count(pv.Printed, "\n") != 40 {
 		t.Fatalf("got %+v, %v", pv, err)
@@ -743,8 +743,47 @@ func TestCompleteConstLines(t *testing.T) {
 	if got := candidates(complete(s, "    m=map: def.")); !reflect.DeepEqual(got, []string{"n"}) {
 		t.Errorf("the line's own completion: %v", got)
 	}
-	if got := candidates(complete(s, "    m=de")); len(got) != 0 {
-		t.Errorf("no keywords as a value: %v", got)
+	if got := candidates(complete(s, "    m=de")); !reflect.DeepEqual(got, []string{"def."}) {
+		t.Errorf("an expression, no keywords as a value: %v", got)
+	}
+	if got := candidates(complete(s, "    m=def.n + def.")); !reflect.DeepEqual(got, []string{"n"}) {
+		t.Errorf("an expression as the value: %v", got)
+	}
+}
+
+func TestCompleteNamedParams(t *testing.T) {
+	s := newSession(t, "ops:", "    wrap: s; pre = \"<\"", "        map: ctx.pre + ctx.s", "values: 1")
+	cases := []struct{ line, want string }{
+		{"http: ", "url = |method = |query = |headers = |body = |fail = |response = |timeout = |cookies = "},
+		{"http: u", "url = "},
+		{"http: url = \"x\"; ", "method = |query = |headers = |body = |fail = |response = |timeout = |cookies = "},
+		{"http: url = \"x\"; method = ", `"GET"|"HEAD"|"POST"|"PUT"|"PATCH"|"DELETE"|"OPTIONS"`},
+		{"http: url = \"x\"; method = \"p", `"POST"|"PUT"|"PATCH"`},
+		{"http: url = def.", ""},
+		{"http: url = \"x\"; body = rea", "read: "},
+		{"http: url = \"x\"; headers = merge: {a: 1}; ", "method = |query = |body = |fail = |response = |timeout = |cookies = "},
+		{"ops.wrap: ", "s = |pre = "},
+		{"ops.wrap: pre = \"[\"; ", "s = "},
+	}
+	for _, c := range cases {
+		got := strings.Join(candidates(complete(s, c.line)), "|")
+		if got != c.want {
+			t.Errorf("%q: got %q, want %q", c.line, got, c.want)
+		}
+	}
+	lines := newSession(t, "http:", "    - url = \"x\"")
+	if got := strings.Join(candidates(complete(lines, "    - me")), "|"); got != "method = " {
+		t.Errorf("on a - line: %q", got)
+	}
+	c := complete(s, "http: url = \"x\"; timeout = ")
+	if !strings.Contains(c.Hint, `timeout: a duration such as "30s" · default "30s"`) {
+		t.Errorf("the hint of a param: %q", c.Hint)
+	}
+	if c := complete(s, "http: verb = "); !strings.Contains(c.Hint, `http has no param "verb"`) {
+		t.Errorf("an unknown param: %q", c.Hint)
+	}
+	if c := complete(s, "ops.wrap: "); !strings.Contains(c.Hint, `params: s; pre = "<"`) {
+		t.Errorf("the hint of a call: %q", c.Hint)
 	}
 }
 

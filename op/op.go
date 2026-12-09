@@ -7,10 +7,13 @@
 package op
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -56,6 +59,10 @@ const (
 	Raw
 	// Expression: the text is a single expression, evaluated per item.
 	Expression
+	// Named: the values are the params the operator declares (Def.Params),
+	// each written name = value, separated by ; after the colon or one per
+	// `- ` line. A value is a literal, an expression or an operator line.
+	Named
 )
 
 func (in Input) String() string {
@@ -66,6 +73,8 @@ func (in Input) String() string {
 		return "raw"
 	case Expression:
 		return "expression"
+	case Named:
+		return "named"
 	}
 	return fmt.Sprintf("input(%d)", int(in))
 }
@@ -122,6 +131,13 @@ type Def struct {
 	// Until step closes the nearest block before it. Outside of a block,
 	// the Until step is an error.
 	Until string
+	// Params are the params of an operator with Input Named, in the order
+	// they are shown.
+	Params []Param
+	// ReadOnly, if set, reports whether a use of an operator with Effects
+	// only reads, such as an HTTP GET: previews run it without asking (and
+	// still cache its results).
+	ReadOnly func(arg Arg) bool
 	// Usage is the argument syntax, e.g. "<expr>" or "[n]".
 	Usage string
 	// Doc is a one-line description.
@@ -164,8 +180,100 @@ type RepeatError struct {
 
 func (e *RepeatError) Error() string { return e.At + ": repeat the chain" }
 
+// Type is the kind of value a param takes. Values of the wrong type are
+// refused when the document is checked if they are written as literals,
+// otherwise when they are worked out.
+type Type int
+
+const (
+	// Any value.
+	Any Type = iota
+	// Text is a string.
+	Text
+	// Number is an int or a float64.
+	Number
+	// Bool is true or false.
+	Bool
+	// Map is a map[string]any, such as {a: 1} or JSON.
+	Map
+	// List is a []any.
+	List
+	// Duration is a string such as "30s" or "1m30s"; the operator gets a
+	// time.Duration.
+	Duration
+)
+
+func (t Type) String() string {
+	switch t {
+	case Any:
+		return "any value"
+	case Text:
+		return "a string"
+	case Number:
+		return "a number"
+	case Bool:
+		return "true or false"
+	case Map:
+		return "a map"
+	case List:
+		return "a list"
+	case Duration:
+		return `a duration such as "30s"`
+	}
+	return fmt.Sprintf("type(%d)", int(t))
+}
+
+// Param is a param of an operator with Input Named.
+type Param struct {
+	Name string
+	Type Type
+	// Default is the value, as written in a document, used when the param
+	// is not given. A param without one is optional unless Required.
+	Default string
+	// Required params must be given.
+	Required bool
+	// Choices, if set, are the strings a Text param takes.
+	Choices []string
+	// Doc is a short description.
+	Doc string
+}
+
+// Describe describes the param for hints: its type or choices, whether it
+// is required or its default, and its doc.
+func (p Param) Describe() string {
+	parts := []string{p.Type.String()}
+	if len(p.Choices) > 0 {
+		parts[0] = "one of " + strings.Join(p.Choices, ", ")
+	}
+	switch {
+	case p.Required:
+		parts = append(parts, "required")
+	case p.Default != "":
+		parts = append(parts, "default "+p.Default)
+	}
+	if p.Doc != "" {
+		parts = append(parts, p.Doc)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// Value is the value of a param, worked out for each item.
+type Value interface {
+	// Eval works the value out for it.
+	Eval(ctx context.Context, it stream.Item) (any, error)
+	// Literal returns the value if it is written as a literal, known before
+	// anything runs.
+	Literal() (any, bool)
+	// String returns the value as written.
+	String() string
+}
+
 // Arg is an operation's argument as written in the document.
 type Arg interface {
+	// Params returns the params of an operator with Input Named: those
+	// given and those with a Default, checked against their Type. Optional
+	// params not given are absent.
+	Params() map[string]Value
 	// Elements returns the operator's values in order: the text after the
 	// colon (split at ; only for Input Values), then one per `- ` line or
 	// block.
@@ -254,4 +362,43 @@ func (r *Registry) Defs() []Def {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+// runKey is the context key of the data of a run.
+type runKey struct{}
+
+// run holds what operations keep for the length of a run.
+type run struct {
+	mu   sync.Mutex
+	data map[any]any
+}
+
+// WithRun returns a context for a run of a program: RunValue keeps values
+// for as long as it lasts. If ctx already belongs to a run, it is returned
+// as is. The engine starts one when it works out the constants, and keeps
+// it for the chain and its repeats.
+func WithRun(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(runKey{}).(*run); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, runKey{}, &run{data: map[any]any{}})
+}
+
+// RunValue returns the value kept under key for the current run, made by
+// create the first time it is asked for, such as the cookies the HTTP
+// requests of a run share. Use a key of a type of your own. Outside of a
+// run, it returns a new value each time.
+func RunValue(ctx context.Context, key any, create func() any) any {
+	r, ok := ctx.Value(runKey{}).(*run)
+	if !ok {
+		return create()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v, ok := r.data[key]
+	if !ok {
+		v = create()
+		r.data[key] = v
+	}
+	return v
 }

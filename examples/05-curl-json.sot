@@ -18,7 +18,7 @@ ops:
 
 map: 1..def.users
 flatten
-# params are expressions, one per line
+# params are name = <value>, separated by ; or one per - line
 ops.get: base = def.api
     - path = "/todos?userId=" + str(it)
 # one item per todo

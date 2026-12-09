@@ -167,6 +167,9 @@ func listOps(reg *op.Registry, w io.Writer) {
 			tag = " [" + strings.Join(flags, ", ") + "]"
 		}
 		fmt.Fprintf(tw, "  %s: %s\t%s%s\n", d.Name, d.Usage, d.Doc, tag)
+		for _, p := range d.Params {
+			fmt.Fprintf(tw, "      %s\t%s\n", p.Name, p.Describe())
+		}
 	}
 	tw.Flush()
 }

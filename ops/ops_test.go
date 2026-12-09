@@ -398,18 +398,19 @@ func TestRead(t *testing.T) {
 	text := write("text.txt", "a\nb\r\nc\n")
 	parts := write("parts.txt", "x;y;;z;")
 	paras := write("paras.txt", "p1 l1\np1 l2\n\np2\n")
-	eq := write("a=b.txt", "quoted paths are never options")
+	eq := write("a=b.txt", "a ; or = in a path")
 
 	cases := []struct{ name, src, want string }{
-		{"whole file", "read: " + text, "a\nb\r\nc\n"},
-		{"lines", "read: " + text + "; lines=true", "a|b|c"},
-		{"lines=false is the whole file", "read: " + text + "; lines=false", "a\nb\r\nc\n"},
-		{"separator", "read: " + parts + `; separator=";"`, "x|y||z"},
-		{"multi-byte separator", "read: " + paras + `; separator="\n\n"`, "p1 l1\np1 l2|p2\n"},
-		{"option as a value line", "read: " + parts + "\n    - separator=\";\"", "x|y||z"},
-		{"path from the item", "values: " + text + "; " + parts + "\nread: lines=true", "a|b|c|x;y;;z;"},
-		{"short-circuit", "read: " + text + "; lines=true\nlimit: 2", "a|b"},
-		{"quoted path with =", "read: " + eq, "quoted paths are never options"},
+		{"whole file", "read: path = " + text, "a\nb\r\nc\n"},
+		{"lines", "read: path = " + text + "; lines = true", "a|b|c"},
+		{"lines = false is the whole file", "read: path = " + text + "; lines = false", "a\nb\r\nc\n"},
+		{"separator", "read: path = " + parts + `; separator = ";"`, "x|y||z"},
+		{"multi-byte separator", "read: path = " + paras + `; separator = "\n\n"`, "p1 l1\np1 l2|p2\n"},
+		{"params on value lines", "read:\n    - path = " + parts + "\n    - separator = \";\"", "x|y||z"},
+		{"path from the item", "values: " + text + "; " + parts + "\nread: lines = true", "a|b|c|x;y;;z;"},
+		{"computed path", "def:\n    dir=" + strconv.Quote(dir) + "\nread: path = \"{{def.dir}}/text.txt\"; lines = true", "a|b|c"},
+		{"short-circuit", "read: path = " + text + "; lines = true\nlimit: 2", "a|b"},
+		{"quoted path with = and ;", "read: path = " + eq, "a ; or = in a path"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -424,13 +425,14 @@ func TestRead(t *testing.T) {
 	}
 
 	for src, want := range map[string]string{
-		"read: " + text + "; line=true":                      `unknown option "line" (options: lines, separator)`,
-		"read: " + text + `; lines=true; separator=","`:      "lines and separator exclude each other",
-		"read: " + text + "; lines=yes":                      "lines expects true or false",
-		"read: " + text + `; separator=""`:                   "separator expects a non-empty",
-		"read: " + text + "; lines=true; lines=false":        `option "lines" is given twice`,
-		"read: " + text + "; " + parts:                       "expects at most one path",
-		"read: " + strconv.Quote(filepath.Join(dir, "nope")): "no such file",
+		"read: path = " + text + "; line = true":                   `read has no param "line"`,
+		"read: path = " + text + `; lines = true; separator = ","`: "lines and separator exclude each other",
+		"read: path = " + text + `; lines = "yes"`:                 `param lines: expected true or false, got the string "yes"`,
+		"read: path = " + text + `; separator = ""`:                "param separator: expected a non-empty string",
+		"read: path = " + text + "; lines = true; lines = false":   "param lines is given twice",
+		"read: " + text: "expected <param> = <value>",
+		"read: path = " + strconv.Quote(filepath.Join(dir, "nope")): "no such file",
+		"read: lines = true": `expects path = "<file>", or an item that is the path`,
 	} {
 		if _, err := run(t, ops.Registry(), src, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v, want %q", src, err, want)

@@ -44,9 +44,10 @@ responsibilities apart: data, code and shell lines never mix.
 
 | Input | Operators | The text after the colon is |
 |---|---|---|
-| Values | `values`, `range`, `read`, `join`, `split`, `limit`, `skip`, `last`, `def` | a list of literal values, split at `;`. Values are never expressions. |
+| Values | `values`, `range`, `join`, `split`, `limit`, `skip`, `last`, `pause` | a list of literal values, split at `;`. Values are never expressions. |
 | Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
-| Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
+| Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. (`merge` and `concat` take several, split at `;`.) |
+| Named | `http`, `read`, `parallel`, `repeatIf`, calls of declared operators (`ops.<name>`) | params, `name = <value>`, split at `;` or one per `- ` line. See [Params](#params). |
 
 `sot ops` shows each operator's input. To compute something that an operator
 takes as a value, compute it with `map` first. For example, a range up to a
@@ -88,8 +89,9 @@ Values come in three forms:
 
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operators that take several values have `- ` lines: `values`, `read`, `set`,
-`fromjson`, `fromyaml`, `select` and calls of declared operators with
-params. `def:` and `ops:` are sections, not operators: they stand alone on
+`fromjson`, `fromyaml`, `select`, `merge`, `concat`, the operators that take
+params (`http`, `read`, `parallel`, `repeatIf`) and calls of declared
+operators with params. `def:` and `ops:` are sections, not operators: they stand alone on
 their line, with each declaration on its own line below them. An operator that takes one value (`map`, `filter`, `exec`, `limit`,
 ...) takes it after the colon, or as a block opened there (`exec: '''`); one
 that takes none (`count`, `flatten`, ...) has nothing after its colon. A
@@ -99,16 +101,15 @@ can be a space: `join: " "`. In data (`values`, `-def`), numbers,
 the text as written. Constants are stricter, see
 [Declarations](#declarations).
 
-**Options.** Some operators also take options among their values, written
-`name=value`, with the value read as data. A quoted value is never an option,
-and `sot ops` shows each operator's options in its usage:
+**Reading files.** `read` takes params (see [Params](#params)):
 
 ```
-read: "data.txt"                  # the whole file as one string
-read: "data.txt"; lines=true      # one item per line (\n or \r\n)
-read: "data.txt"; separator=","   # one item per part; a final "," adds no empty part
+read: path = "data.txt"                     # the whole file as one string
+read: path = "data.txt"; lines = true       # one item per line (\n or \r\n)
+read: path = "data.txt"; separator = ","    # one item per part; a final "," adds no empty part
+read: path = "{{def.dir}}/data.txt"         # the path may be computed
 values: "a.txt"; "b.txt"
-read: lines=true                  # the path comes from each item
+read: lines = true                          # path defaults to it: the path comes from each item
 ```
 
 Split this way, a file is read part by part, so `limit` stops reading early.
@@ -121,6 +122,48 @@ expressions, one binding per `- ` line:
 set: ctx.id = it.id
     - ctx.name = upper(it.name)
 ```
+
+### Params
+
+An operator with more than one setting takes them by name: `http`, `read`,
+`parallel`, `repeatIf`, and every call of a declared operator. Each param is `name = <value>`, after the colon
+separated by `;`, or one per `- ` line; there are no positional values.
+
+```
+http: url = def.api + "/todos"; query = {userId: 1}
+    - headers = merge: def.headers; {authorization: "Bearer {{def.token}}"}
+    - timeout = "5s"
+```
+
+A value is one of:
+
+- **a literal:** `"text"`, `12`, `true`, `{a: 1}`, `[1, 2]` (JSON too);
+- **an operator line:** it starts with `word:` or `ops.<name>`, such as
+  `read: path = "body.json"` or `merge: def.headers; {x: "1"}`. It runs for
+  the item the operator works on, which it sees as `it`, with a copy of the
+  caller's `ctx`. Its one item is the value, several are a list, none is an
+  error. A
+  command there has effects like any other: previews ask first.
+- **an expression,** evaluated per item, which sees `it`, `ctx` and `def`.
+
+A `;` starts a new param only when `name =` follows it, so an operator line
+keeps its own `;`: in the example above, `merge:` gets both maps.
+
+Params without a default are required; a missing one is an error, found
+before anything runs (the editor accepts the line, as the param may still
+come on a `- ` line below, and shows the problem until it does). An
+operator's params have types: a literal of the wrong type is refused when
+the document is checked, any other value when it is worked out, with the
+param's name in the message. `sot ops` lists the params of each operator,
+and the editor completes their names and choices (such as `method`).
+
+**Templates.** In an expression, a `"double-quoted"` string may hold
+`{{ <expression> }}` parts, each replaced by its value as text (lists and
+maps as JSON): `"Bearer {{def.token}}"`, `"{{def.api}}/users/{{it.id}}"`.
+This works wherever expressions are: params, `map`, `print`, constants, ...;
+not in data (`values:`) or shell lines, which have their own `$name`. `\{`
+is a literal `{`, so `"\{{x}}"` is the text `{{x}}`. Single-quoted strings
+stay as written.
 
 ### Declarations
 
@@ -159,13 +202,14 @@ ops:
   | `"a string"` | a string, always in double quotes, with Go escapes (`"\t"`) |
   | `true`, `false` | a boolean |
   | `[1, 2]`, `{"k": "v"}` | JSON |
+  | `def.n * 2`, `"{{def.host}}:{{def.port}}"`, `{url: def.api, n: def.n}` | an expression, worked out when the run starts with the constants above it (`it` and `ctx` are empty) |
   | `$NAME` | the environment variable `NAME` when the run starts; an unset one is an error |
   | `exec: date +%Y`, `map: def.n * 2`, `ops.load` | an operator line, which works out the value when the run starts: its one item, or a list of all its items; none is an error |
   | `fromyaml: '''`, `fromjson: '''`, `exec: '''` | an operator line that opens a `'''` value: the lines below it, up to `'''`, are its text. This is how multi-line YAML, JSON or a script goes into a constant |
 
-  Anything else is an error: an operator name never starts with a digit,
-  and `true` and `false` are values, never operators, so a value can always
-  be told from an operator line. Constants are worked out in the order they
+  An operator line starts with `word:` or `ops.<name>`; anything else is a
+  literal or an expression, and one that does not compile is an error. A
+  bare word is neither: a string is written in quotes. Constants are worked out in the order they
   are declared, so an operator line reads the constants above it, not those
   below. A command there has effects like any other: previews ask first.
   `sot run -def name=value` overrides a constant (its operator line then
@@ -181,9 +225,10 @@ ops:
   There are no short forms: `ops: name; params` is refused with a hint, and
   the params go on the declaration's line, not on `- ` lines. A chain
   calls an operator as `ops.<name>`, so where an operator comes from is
-  always clear: `ops.name: param1 = <expr>`, then `- param2 = <expr>`, each
-  param as an expression on its own line. An operator without params is
-  called as `ops.name` alone.
+  always clear: `ops.name: param1 = <value>; param2 = <value>`, or each
+  param on a `- ` line (see [Params](#params)). A param may have a default,
+  `name: path; query = {}`, and is then optional; the others are required.
+  An operator without params is called as `ops.name` alone.
 
 A step that reads a constant or calls an operator that is not declared is an
 error, found before anything runs: `sot check` and `sot run` refuse the
@@ -315,8 +360,8 @@ ops.times: factor = it + 1
 ```
 
 A call passes the caller's item value as `it`. Each call gets a new `ctx`
-holding only the params, each evaluated as an expression in the caller's
-view. The operator can't see the caller's `ctx`, and nothing it sets comes
+holding only the params, each worked out in the caller's view (a default
+too, so `key = it.id` reads the caller's item). The operator can't see the caller's `ctx`, and nothing it sets comes
 back out; the constants (`def.<name>`) it reads like any step. Declared
 operators can call each other, as `ops.<name>` too, but not themselves. One
 can't take the name of a builtin or of another declared operator, not even
@@ -382,12 +427,38 @@ Commands and relative paths resolve against the `.sot` file's directory.
 
 | Kind | Operators |
 |---|---|
-| Initiating | `range`, `values`, `read`, `exec` |
-| Intermediate | `map`, `print`, `set`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten` |
+| Initiating | `range`, `values`, `read`, `exec`, `http` |
+| Intermediate | `map`, `print`, `set`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten`, `merge`, `concat` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
-| Flow | `pause`, `repeatIf`, `parallel`, `merge` |
+| Flow | `pause`, `repeatIf`, `parallel`, `gather` |
 | Terminal | `count`, `sum`, `min`, `max`, `collect`, `join`, `groupBy`, `reduce`, `discard` |
+
+**HTTP.** `http` sends a request per item (once at the start of a chain) and
+emits the response body as text; follow it with `fromjson`. Its params:
+
+| Param | Type | Default | Is |
+|---|---|---|---|
+| `url` | string | required | the URL; `http://` or `https://` |
+| `method` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` | `GET`, or `POST` with a body | case is ignored |
+| `query` | map | | query params, added to those of the URL; a list value repeats the param |
+| `headers` | map | | request headers; a list value repeats the header |
+| `body` | any | | a string is sent as it is; a map or list as JSON, with `content-type: application/json` unless given |
+| `fail` | bool | `true` | a status of 400 or more is an error, with the start of the body |
+| `response` | `"body"`, `"full"` | `"body"` | `full` emits `{status, headers, body}`, header names in lower case |
+| `timeout` | duration | `"30s"` | for the whole request, redirects included |
+| `cookies` | string | | a cookie file in curl's format, read and updated; without it, the requests of a run share their cookies in memory (a login in a constant counts for the chain) |
+
+In previews, a request whose method is written as `GET` or `HEAD` (or that
+has neither method nor body) runs without asking, cached like any effect;
+any other asks first. See `examples/11-http.sot`.
+
+**merge and concat.** `merge: {a: 1}; def.base` merges maps, later keys
+winning; `concat: [1]; def.more` joins lists. Each takes expressions,
+separated by `;` or one per `- ` line, and skips `nil`. The item takes part
+only when written: `merge: it; {seen: true}` adds a key to each map item,
+`concat: it; [0]` appends to each list item. In a param:
+`headers = merge: def.headers; {x: "1"}`.
 
 **JSON and YAML.** `fromjson` parses each item's text as JSON, `fromyaml`
 as YAML, emitting one item per YAML document (`---` separates them). Given
@@ -449,24 +520,26 @@ select: .users[-1].name          # bob
 `pause: 1000` for one second, `pause: 50..100` for a random 50 to 100
 milliseconds (both inclusive).
 
-`repeatIf` repeats the whole chain while its expression is true:
+`repeatIf` repeats the whole chain while its `when` expression is true:
 
 ```
 pause: 1000
-exec: curl -sf "$base/job/42" | jq -r .state
-repeatIf: it != "done"; max=30; timeout=60000
+http: url = "{{def.base}}/job/42"
+fromjson
+repeatIf: when = it.state != "done"; max = 30; timeout = "1m"
 ```
 
-- For each item, the expression is evaluated. If it is false, the item
+- For each item, `when` is evaluated. If it is false, the item
   passes on. If it is true, the run stops: what runs is cancelled (commands
   too), and the chain runs again from the document's start, with a fresh,
   empty ctx. That holds for a `repeatIf` in a sub-chain or a declared operator,
   too.
-- `max=<n>` allows at most n repeats; `timeout=<ms>` allows repeating only so
-  many milliseconds after the first run started. One of them is required, so
-  nothing repeats forever; with both, the first reached ends it. Past a
-  limit, the run fails: `line 3: repeatIf: still true after 30 repeats`. The
-  options come after the expression, separated by `;`, or on `- ` lines.
+- `max = <n>` allows at most n repeats; `timeout = "<duration>"` (such as
+  `"30s"` or `"1m30s"`) allows repeating only so long after the first run
+  started. One of them is required, so nothing repeats forever; with both,
+  the first reached ends it. Past a limit, the run fails:
+  `line 4: repeatIf: still true after 30 repeats`. Both are worked out when
+  a repeat is due, so they may read constants: `max = def.tries`.
 - Each run is new, so what changes between runs comes from outside: a
   command's output, a file, the time. Use `pause` to wait between tries.
 - Items that went past `repeatIf` before it stopped a run were passed on
@@ -477,34 +550,36 @@ repeatIf: it != "done"; max=30; timeout=60000
   effects run again in each repeat instead of coming from the preview's
   cache.
 
-**Parallel lanes.** `parallel` runs the steps after it, up to `merge`, in
-lanes at the same time. `merge` ends the block: what the lanes emit goes on
-as one stream again, in no particular order. Without `merge`, the block lasts
-to the end of its chain (or sub-chain).
+**Parallel lanes.** `parallel` runs the steps after it, up to `gather`, in
+lanes at the same time. `gather` ends the block: what the lanes emit goes on
+as one stream again, in no particular order. (It was called `merge` before;
+`merge` merges maps now, and a bare `merge` says so.) Without `gather`, the
+block lasts to the end of its chain (or sub-chain).
 
 ```
 range: 1..8
-parallel: 4                       # 4 lanes; each item goes to the next free one
+parallel: lanes = 4             # 4 lanes; each item goes to the next free one
 exec: sleep 1; echo $((it * it))
-merge
+gather
 map: int(it)
 sum
 ```
 
 With steps indented below it, each of them is a branch. A branch is the
 indented step with what is indented below it; the steps after `parallel`, up
-to `merge`, run in each branch after it. Which branches get an item is
-written after the colon:
+to `gather`, run in each branch after it. Which branches get an item is the
+param `receivers`:
 
-- `all` (the default): every branch gets every item.
-- `single`: each item goes to one branch, the first that is free.
+- `"all"` (the default): every branch gets every item.
+- `"single"`: each item goes to one branch, the first that is free.
 
-There are as many lanes as branches: the number can be left out. `1` runs the
-branches one after the other, which holds the items until the input ends:
-with `all` each branch gets all of them, with `single` the first branch the
-first item, the second the second, and so on. Any other number than the
-branch count is an error. Both go after the colon, in any order:
-`parallel: 1; single`.
+There are as many lanes as branches: `lanes` can be left out. `lanes = 1`
+runs the branches one after the other, which holds the items until the input
+ends: with `"all"` each branch gets all of them, with `"single"` the first
+branch the first item, the second the second, and so on. Any other number
+than the branch count is an error. Both are written as literals, since they
+shape the block when the document loads:
+`parallel: lanes = 1; receivers = "single"`.
 
 ```
 exec: curl -sf "$base/user/42"
@@ -513,46 +588,46 @@ parallel:
     map: it.name
     map: it.email
         map: lower(it)
-merge
+gather
 
-parallel: single                  # two mirrors share the downloads
+parallel: receivers = "single"  # two mirrors share the downloads
     exec: curl -sf "$mirror1/$it"
     exec: curl -sf "$mirror2/$it"
-merge
+gather
 ```
 
-With `all`, a branch's first step decides what goes on in it, so items can be
+With `"all"`, a branch's first step decides what goes on in it, so items can be
 routed: `filter` by a condition, `select` by the parts of a structured item.
 
 ```
-parallel: all
+parallel: receivers = "all"
     filter: it.kind == "image"
         exec: convert-image "$it"
     filter: it.kind != "image"
         print
-merge
+gather
 
 fromjson: {"users": [...], "orders": [...]}
-parallel: all
+parallel: receivers = "all"
     select: .users[]
         map: "user " + it.name
     select: .orders[]
         map: "order " + str(it.id)
-merge
+gather
 ```
 
 - Everything in a lane runs per lane: a terminal such as `count` gives one
   result per lane, `sort` and `distinct` see only their lane's items. Put
-  them after `merge` to see all items: `parallel: 4`, `count`, `merge`,
+  them after `gather` to see all items: `parallel: lanes = 4`, `count`, `gather`,
   `sum` counts everything.
 - Each item enters a lane with a copy of ctx as it was when the item came,
-  like a sub-chain. What `set` does in a lane stays in it; after `merge`, ctx
+  like a sub-chain. What `set` does in a lane stays in it; after `gather`, ctx
   is the chain's.
-- The steps before `parallel` and after `merge` run as usual, one item at a
-  time. An error in a lane, a `limit` after `merge` or a cancelled run stops
+- The steps before `parallel` and after `gather` run as usual, one item at a
+  time. An error in a lane, a `limit` after `gather` or a cancelled run stops
   all lanes. `repeatIf` in a lane repeats the whole document.
-- Blocks nest: `merge` ends the nearest `parallel` before it at the same
-  level. A `merge` without one is an error.
+- Blocks nest: `gather` ends the nearest `parallel` before it at the same
+  level. A `gather` without one is an error.
 - What lanes print can interleave between lines, not within one.
 
 Initiating operators run once per incoming item, so one in the middle of a

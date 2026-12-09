@@ -11,8 +11,8 @@ ARGS    ?=
 COVER   ?= coverage.out
 
 # examples that run offline, and the one that needs the network
-EXAMPLES     := $(filter-out examples/05-curl-json.sot,$(wildcard examples/*.sot))
-NET_EXAMPLES := examples/05-curl-json.sot
+EXAMPLES     := $(filter-out examples/05-curl-json.sot examples/11-http.sot,$(wildcard examples/*.sot))
+NET_EXAMPLES := examples/05-curl-json.sot examples/11-http.sot
 
 .DEFAULT_GOAL := help
 .PHONY: help build install run edit check-file ops examples examples-net test \

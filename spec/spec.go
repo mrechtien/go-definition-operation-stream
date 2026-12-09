@@ -38,6 +38,7 @@ package spec
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -175,8 +176,11 @@ func (p Pending) Err() error {
 type Const struct {
 	Name string
 	// Value is a literal: a number, "a string", true or false, JSON, or
-	// $ENV_VAR. It is empty when Chain computes the value.
+	// $ENV_VAR; or, if Expr is set, an expression worked out when a run
+	// starts, with the constants above it. It is empty when Chain computes
+	// the value.
 	Value string
+	Expr  bool
 	// Chain is the operator line that computes the value when a run
 	// starts, such as `exec: date +%Y`.
 	Chain *Step
@@ -204,33 +208,48 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 	switch {
 	case value == "":
 		return Const{}, fmt.Errorf("line %d: def: %s: the value is missing", line, name)
-	case strings.HasPrefix(value, `"`):
-		if _, err := strconv.Unquote(value); err != nil {
-			return Const{}, fmt.Errorf("line %d: def: %s: %s is not a valid \"string\"", line, name, value)
+	case strings.HasPrefix(value, `"`) && !strings.Contains(value, "{{") && !strings.Contains(value, `\{`):
+		if _, err := strconv.Unquote(value); err == nil {
+			return k, nil
 		}
-		return k, nil
 	case reservedWords[value] || IsNumber(value):
 		return k, nil
 	case strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{"):
-		if !json.Valid([]byte(value)) {
-			return Const{}, fmt.Errorf("line %d: def: %s: %s is not valid JSON", line, name, value)
+		if json.Valid([]byte(value)) {
+			return k, nil
 		}
-		return k, nil
 	case strings.HasPrefix(value, "$"):
 		if !envName.MatchString(strings.TrimPrefix(value, "$")) {
 			return Const{}, fmt.Errorf("line %d: def: %s: %s is not an environment variable", line, name, value)
 		}
 		return k, nil
 	}
-	step, opensBlock, err := parseOperator(value, line)
-	if opensBlock && block != nil {
-		step.Values = []string{*block}
+	step, opensBlock, isOp, err := OperatorValue(value, line)
+	if isOp {
+		if opensBlock && block != nil {
+			step.Values = []string{*block}
+		}
+		if err == nil && opensBlock && block == nil {
+			err = errors.New("the ''' is not closed")
+		}
+		if err != nil {
+			return Const{}, fmt.Errorf("line %d: def: %s: %w", line, name, err)
+		}
+		step.Indent = 0
+		k.Value, k.Chain = "", &step
+		return k, nil
 	}
-	if err != nil || (opensBlock && block == nil) {
-		return Const{}, fmt.Errorf(`line %d: def: %s: %s is not a value: write a number, "a string" in quotes, true or false, $ENV_VAR, or an operator line such as exec: echo 1`, line, name, value)
+	if _, err := eval.Compile(value); err != nil {
+		why, _, _ := strings.Cut(err.Error(), "\n")
+		switch {
+		case strings.HasPrefix(value, `"`):
+			return Const{}, fmt.Errorf(`line %d: def: %s: %s is not a valid "string" (%s)`, line, name, value, why)
+		case strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{"):
+			return Const{}, fmt.Errorf("line %d: def: %s: %s is not valid JSON, nor an expression (%s)", line, name, value, why)
+		}
+		return Const{}, fmt.Errorf(`line %d: def: %s: %s is not a value: a string is written in "quotes"; or write a number, true or false, JSON, $ENV_VAR, an expression such as def.a + 1, or an operator line such as exec: echo 1 (%s)`, line, name, value, why)
 	}
-	step.Indent = 0
-	k.Value, k.Chain = "", &step
+	k.Expr = true
 	return k, nil
 }
 
@@ -238,8 +257,11 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 type Operator struct {
 	Name   string
 	Params []string
-	Steps  []Step
-	Line   int
+	// Defaults are the values, as written, of the params declared with
+	// one, name = value; the others must be given.
+	Defaults map[string]string
+	Steps    []Step
+	Line     int
 	// File is the included file it comes from, or "" for the document.
 	File string
 }
@@ -562,16 +584,6 @@ func steps(nodes []*node) []Step {
 	return out
 }
 
-// values returns all values of a declaration: its text split as a list,
-// then its value lines.
-func values(s Step) ([]string, error) {
-	inline, err := SplitValues(s.Inline)
-	if err != nil {
-		return nil, fmt.Errorf("line %d: %w", s.Line, err)
-	}
-	return append(inline, s.Values...), nil
-}
-
 // document builds the document from the top-level nodes. It also returns
 // what is pending: the operators declared without a body yet, and a def:,
 // ops: or inc: that declares nothing.
@@ -683,13 +695,23 @@ func parseOperatorDecl(n *node) (Operator, error) {
 	if len(s.Values) > 0 {
 		return Operator{}, fmt.Errorf("line %d: ops: %s: its params go on its line, %s: param; param", s.Line, s.Op, s.Op)
 	}
-	params, err := values(s)
+	params, err := SplitParams(s.Inline)
 	if err != nil {
-		return Operator{}, err
+		return Operator{}, fmt.Errorf("line %d: %w", s.Line, err)
 	}
 	o := Operator{Name: s.Op, Line: s.Line, Steps: steps(n.children)}
 	seen := map[string]bool{}
 	for _, p := range params {
+		if name, value, ok := CutParam(p); ok {
+			if value == "" {
+				return Operator{}, fmt.Errorf("line %d: ops: %s: param %s: the default value is missing after =", s.Line, o.Name, name)
+			}
+			if o.Defaults == nil {
+				o.Defaults = map[string]string{}
+			}
+			o.Defaults[name] = value
+			p = name
+		}
 		if err := eval.CheckName(p); err != nil {
 			return Operator{}, fmt.Errorf("line %d: ops: %s: %w", s.Line, o.Name, err)
 		}

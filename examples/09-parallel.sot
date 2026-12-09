@@ -1,21 +1,21 @@
 #
-# parallel runs the steps after it, up to merge, in lanes at the same time.
+# parallel runs the steps after it, up to gather, in lanes at the same time.
 #
 #   sot run examples/09-parallel.sot
 #
-# With a number, the items are spread over that many lanes: the eight slow
+# With lanes = n, the items are spread over n lanes: the eight slow
 # commands below take about two rounds instead of eight.
 range: 1..8
-parallel: 4
+parallel: lanes = 4
 exec: sleep 0.2; echo $((it * it))
-merge
-# after merge, one stream again, in no particular order
+gather
+# after gather, one stream again, in no particular order
 map: int(it)
 sum
-# with steps indented below it, each is a branch; with all (the default),
-# every branch gets every item, with single each item goes to one of them
-parallel: all
+# with steps indented below it, each is a branch; with receivers = "all"
+# (the default), every branch gets every item, with "single" one of them
+parallel: receivers = "all"
     map: "sum " + str(it)
     map: "half " + str(it / 2)
-merge
+gather
 sort

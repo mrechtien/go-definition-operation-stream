@@ -117,13 +117,19 @@ func CompileFormat(args string) (*Expr, error) {
 }
 
 // Compile parses and compiles src. Besides functions and names declared
-// with let, it may only refer to `it`, `ctx` and `defs`.
+// with let, it may only refer to `it`, `ctx` and `def`. A "double-quoted"
+// string may hold {{ expression }} parts, replaced by their values in
+// text form.
 func Compile(src string) (*Expr, error) {
 	src = strings.TrimSpace(src)
 	if src == "" {
 		return nil, fmt.Errorf("empty expression")
 	}
-	prog, err := expr.Compile(src, functions...)
+	expanded, err := expandTemplates(src)
+	if err != nil {
+		return nil, fmt.Errorf("invalid expression %q: %w", src, err)
+	}
+	prog, err := expr.Compile(expanded, functions...)
 	if err != nil {
 		return nil, fmt.Errorf("invalid expression %q: %w", src, err)
 	}

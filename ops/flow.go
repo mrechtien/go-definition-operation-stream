@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +22,13 @@ func flow() []op.Def {
 			Build: buildPause,
 		},
 		{
-			Name: "repeatIf", Kind: op.Intermediate, Input: op.Expression, Usage: "<expr>; max=<n> and/or timeout=<ms>",
-			Doc:   "if the expression is true for an item, stop the run and run the chain again from its start, with a fresh ctx; at most max times, or until timeout ms after the first run started. Other items pass on",
+			Name: "repeatIf", Kind: op.Intermediate, Input: op.Named, Usage: `when = <expr>; max = <n> and/or timeout = "<duration>"`,
+			Doc: "if when is true for an item, stop the run and run the chain again from its start, with a fresh ctx; at most max times, or until timeout after the first run started. Other items pass on",
+			Params: []op.Param{
+				{Name: "when", Type: op.Bool, Required: true, Doc: "an expression: repeat if it is true for the item"},
+				{Name: "max", Type: op.Number, Doc: "how many repeats are allowed, a whole number > 0"},
+				{Name: "timeout", Type: op.Duration, Doc: `how long after the first run started a repeat is still allowed, such as "30s"`},
+			},
 			Build: buildRepeatIf,
 		},
 	}
@@ -84,60 +88,41 @@ func millis(s string) (int, error) {
 	return n, nil
 }
 
-// repeatOption matches a max=… or timeout=… after the expression.
-var repeatOption = regexp.MustCompile(`^\s*(max|timeout)\s*=\s*(\S*)\s*$`)
-
 func buildRepeatIf(arg op.Arg, _ op.Env) (stream.Stage, error) {
-	el := arg.Elements()
-	if len(el) == 0 || strings.TrimSpace(el[0]) == "" {
-		return nil, fmt.Errorf("expects an expression, then max=<n> and/or timeout=<ms>")
+	p := arg.Params()
+	when, max, timeout := p["when"], p["max"], p["timeout"]
+	if max == nil && timeout == nil {
+		return nil, fmt.Errorf(`needs max = <n> or timeout = "<duration>" (or both), so it cannot repeat forever`)
 	}
-	// the options follow the expression after ;, or on - lines
-	parts := strings.Split(el[0], ";")
-	n := len(parts)
-	for n > 1 && repeatOption.MatchString(parts[n-1]) {
-		n--
-	}
-	src := strings.Join(parts[:n], ";")
-	opts := append(parts[n:], el[1:]...)
-	e, err := eval.Compile(src)
-	if err != nil {
-		return nil, err
-	}
-	r := op.RepeatError{At: arg.Pos()}
-	seen := map[string]bool{}
-	for _, o := range opts {
-		m := repeatOption.FindStringSubmatch(o)
-		if m == nil {
-			return nil, fmt.Errorf("expects max=<n> or timeout=<ms> after the expression, got %q", strings.TrimSpace(o))
-		}
-		name, value := m[1], m[2]
-		if seen[name] {
-			return nil, fmt.Errorf("%s is given twice", name)
-		}
-		seen[name] = true
-		v, err := strconv.Atoi(value)
-		if err != nil || v <= 0 {
-			return nil, fmt.Errorf("%s expects a whole number > 0, got %q", name, value)
-		}
-		if name == "max" {
-			r.Max = v
-		} else {
-			r.Timeout = time.Duration(v) * time.Millisecond
-		}
-	}
-	if r.Max == 0 && r.Timeout == 0 {
-		return nil, fmt.Errorf("needs max=<n> or timeout=<ms> (or both), so it cannot repeat forever")
-	}
+	at := arg.Pos()
 	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
-		again, err := e.Bool(ctx, it)
-		if err != nil {
+		again, err := when.Eval(ctx, it)
+		if err != nil || again != true {
 			return it, err
 		}
-		if again {
-			repeat := r
-			return it, &repeat
+		// the limits are worked out when they are needed, so they may read
+		// the constants
+		r := op.RepeatError{At: at}
+		if max != nil {
+			v, err := max.Eval(ctx, it)
+			if err != nil {
+				return it, err
+			}
+			n, whole := v.(int)
+			if !whole || n <= 0 {
+				return it, fmt.Errorf("param max: expected a whole number > 0, got %v", v)
+			}
+			r.Max = n
 		}
-		return it, nil
+		if timeout != nil {
+			v, err := timeout.Eval(ctx, it)
+			if err != nil {
+				return it, err
+			}
+			if r.Timeout = v.(time.Duration); r.Timeout <= 0 {
+				return it, fmt.Errorf("param timeout: expected a duration > 0, got %v", r.Timeout)
+			}
+		}
+		return it, &r
 	}), nil
 }

@@ -32,8 +32,13 @@ func sources() []op.Def {
 			Build: buildValues,
 		},
 		{
-			Name: "read", Kind: op.Initiating, Input: op.Values, Usage: `[path]; [lines=true | separator="<sep>"]`,
-			Doc:   "emit a file's content as one string, one item per line, or one item per separated part; without a path, the item is the path",
+			Name: "read", Kind: op.Initiating, Input: op.Named, Usage: `path = "<file>"; <param> = <value> ...`,
+			Doc: "emit a file's content as one string, one item per line, or one item per separated part",
+			Params: []op.Param{
+				{Name: "path", Type: op.Text, Default: "it", Doc: "the file, relative to the document's folder; by default the item is the path"},
+				{Name: "lines", Type: op.Bool, Default: "false", Doc: "one item per line (\\n or \\r\\n)"},
+				{Name: "separator", Type: op.Text, Doc: `one item per part separated by it; a final separator adds no empty part`},
+			},
 			Build: buildRead,
 		},
 		{
@@ -101,27 +106,26 @@ func buildValues(arg op.Arg, _ op.Env) (stream.Stage, error) {
 }
 
 func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
-	positional, opts, err := options(arg, "lines", "separator")
-	if err != nil {
-		return nil, err
-	}
-	if len(positional) > 1 {
-		return nil, fmt.Errorf("expects at most one path, got %q", positional)
-	}
-	fixed := ""
-	if len(positional) == 1 {
-		fixed = eval.Unquote(positional[0])
-	}
-	split, err := readSplit(opts)
-	if err != nil {
-		return nil, err
+	params := arg.Params()
+	if _, hasSep := params["separator"]; hasSep {
+		if on, _ := params["lines"].Literal(); on == true {
+			return nil, fmt.Errorf("lines and separator exclude each other")
+		}
 	}
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		return func(ctx context.Context, yield func(stream.Item) bool) error {
-			p := fixed
-			if p == "" {
-				p = eval.Text(it.Value)
+			if it.Value == nil && params["path"].String() == "it" {
+				return fmt.Errorf(`expects path = "<file>", or an item that is the path`)
 			}
+			path, err := params["path"].Eval(ctx, it)
+			if err != nil {
+				return err
+			}
+			split, err := readSplit(ctx, it, params)
+			if err != nil {
+				return err
+			}
+			p := path.(string)
 			if env.Dir != "" && !filepath.IsAbs(p) {
 				p = filepath.Join(env.Dir, p)
 			}
@@ -161,30 +165,31 @@ func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
 // maxReadPart is the largest line or part read accepts.
 const maxReadPart = 256 << 20
 
-// readSplit returns how read splits a file per its options; nil means not
+// readSplit returns how read splits a file per its params; nil means not
 // at all.
-func readSplit(opts map[string]any) (bufio.SplitFunc, error) {
-	lines, hasLines := opts["lines"]
-	sep, hasSep := opts["separator"]
-	switch {
-	case hasLines && hasSep:
-		return nil, fmt.Errorf("lines and separator exclude each other")
-	case hasLines:
-		on, ok := lines.(bool)
-		if !ok {
-			return nil, fmt.Errorf("lines expects true or false, got %v", lines)
-		}
-		if on {
+func readSplit(ctx context.Context, it stream.Item, params map[string]op.Value) (bufio.SplitFunc, error) {
+	lines, err := params["lines"].Eval(ctx, it)
+	if err != nil {
+		return nil, err
+	}
+	sepParam, hasSep := params["separator"]
+	if !hasSep {
+		if lines == true {
 			return bufio.ScanLines, nil // also drops the \r of \r\n
 		}
-	case hasSep:
-		s, ok := sep.(string)
-		if !ok || s == "" {
-			return nil, fmt.Errorf(`separator expects a non-empty "string", got %v`, sep)
-		}
-		return splitOn([]byte(s)), nil
+		return nil, nil
 	}
-	return nil, nil
+	if lines == true {
+		return nil, fmt.Errorf("lines and separator exclude each other")
+	}
+	sep, err := sepParam.Eval(ctx, it)
+	if err != nil {
+		return nil, err
+	}
+	if sep == "" {
+		return nil, fmt.Errorf("param separator: expected a non-empty string")
+	}
+	return splitOn([]byte(sep.(string))), nil
 }
 
 // splitOn splits at every occurrence of sep. A separator at the very end

@@ -41,7 +41,8 @@ type Engine struct {
 
 // Hook may wrap the stage built for a step of a builtin operation, e.g. to
 // observe, gate or cache it. It sees the operation and the step as written.
-type Hook func(def op.Def, step spec.Step, stage stream.Stage) stream.Stage
+// readOnly is set if the step has effects but only reads (op.Def.ReadOnly).
+type Hook func(def op.Def, step spec.Step, readOnly bool, stage stream.Stage) stream.Stage
 
 // WithHook returns a copy of the engine that passes every built step
 // through h.
@@ -162,7 +163,11 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	// last, so an UndeclaredError means everything else is fine
+	// last, so a MissingParamError or an UndeclaredError means everything
+	// else is fine
+	if len(c.missing) > 0 {
+		return nil, &MissingParamError{Missing: c.missing}
+	}
 	if err := checkDefs(e.reg, doc); err != nil {
 		return nil, err
 	}
@@ -188,6 +193,7 @@ func (p *Program) Stream(overrides map[string]any) (stream.Stream, error) {
 // back.
 func (p *Program) Runs(overrides map[string]any, fresh func(run int, defs map[string]any) *eval.Context) stream.Stream {
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
+		ctx = op.WithRun(ctx) // the constants, the chain and its repeats share it
 		defs, err := p.Defs(ctx, overrides)
 		if err != nil {
 			return err
@@ -264,7 +270,7 @@ func (p *Program) Run(defs map[string]any, c *eval.Context) stream.Stream {
 	// The seed is a single empty item: sources emit once for it.
 	out := p.chain(stream.Items(stream.Item{}))
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
-		return out(eval.WithDefs(eval.WithCtx(ctx, c), defs), yield)
+		return out(op.WithRun(eval.WithDefs(eval.WithCtx(ctx, c), defs)), yield)
 	}
 }
 
@@ -329,6 +335,17 @@ func (p *Program) constValue(ctx context.Context, c constant, above map[string]a
 		}
 		return list, nil
 	}
+	if c.Expr {
+		e, err := eval.Compile(c.Value)
+		if err == nil {
+			in := eval.WithDefs(eval.WithCtx(ctx, eval.NewContext(nil)), maps.Clone(above))
+			var v any
+			if v, err = e.Eval(in, stream.Item{}); err == nil {
+				return v, nil
+			}
+		}
+		return nil, fmt.Errorf("%s: def: %s: %w", spec.At(c.File, c.Line), c.Name, err)
+	}
 	if spec.IsNumber(c.Value) {
 		return eval.Literal(strings.ReplaceAll(c.Value, ",", "")), nil
 	}
@@ -351,6 +368,8 @@ type compiler struct {
 	building map[string]bool
 	// closing maps the steps that close blocks to the ones that open them
 	closing map[string]string
+	// missing are the required params not given, in the order found
+	missing []string
 }
 
 // steps compiles a chain. A step's indented children run as a sub-chain per
@@ -439,12 +458,18 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	if err != nil {
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
-	st, err = def.Build(&arg{step: s, elements: elements, rest: rest, c: c}, c.env)
+	a := &arg{step: s, elements: elements, rest: rest, c: c}
+	if def.Input == op.Named {
+		if a.params, err = c.bind(elements, def.Params, s.Op, s); err != nil {
+			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
+		}
+	}
+	st, err = def.Build(a, c.env)
 	if err != nil {
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
 	if c.hook != nil {
-		st = c.hook(def, s, st)
+		st = c.hook(def, s, def.Effects && def.ReadOnly != nil && def.ReadOnly(a), st)
 	}
 	return st, def.Nested, nil
 }
@@ -485,11 +510,11 @@ func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
 		return nil, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
 
-	args, err := elementsOf(s, op.Expression)
+	args, err := elementsOf(s, op.Named)
 	if err != nil {
 		return fail(err)
 	}
-	params, err := bindParams(args, d)
+	params, err := c.bind(args, OpParams(d), "op "+d.Name, s)
 	if err != nil {
 		return fail(err)
 	}
@@ -503,7 +528,7 @@ func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
 			for _, name := range d.Params {
 				v, err := params[name].Eval(ctx, it)
 				if err != nil {
-					return fmt.Errorf("param %s: %w", name, err)
+					return err
 				}
 				scope.Set(name, v)
 			}
@@ -522,36 +547,16 @@ func elementsOf(s spec.Step, input op.Input) ([]string, error) {
 			return nil, err
 		}
 		out = inline
+	case input == op.Named:
+		inline, err := spec.SplitParams(s.Inline)
+		if err != nil {
+			return nil, err
+		}
+		out = inline
 	case s.Inline != "":
 		out = []string{s.Inline}
 	}
 	return append(out, s.Values...), nil
-}
-
-// bindParams reads the `name = expression` values of a def call, one per
-// value.
-func bindParams(args []string, d *spec.Operator) (map[string]*eval.Expr, error) {
-	declared := map[string]bool{}
-	for _, p := range d.Params {
-		declared[p] = true
-	}
-	out := map[string]*eval.Expr{}
-	for _, a := range args {
-		b, err := eval.ParseBinding(a)
-		if err != nil {
-			return nil, err
-		}
-		if !declared[b.Name] {
-			return nil, fmt.Errorf("op %s has no param %q", d.Name, b.Name)
-		}
-		out[b.Name] = b.Expr
-	}
-	for _, p := range d.Params {
-		if out[p] == nil {
-			return nil, fmt.Errorf("missing param %s = <expression> (params: %s)", p, strings.Join(d.Params, ", "))
-		}
-	}
-	return out, nil
 }
 
 // located tags runtime errors with the step they come from, unless an
@@ -574,6 +579,7 @@ func located(st stream.Stage, s spec.Step) stream.Stage {
 type arg struct {
 	step     spec.Step
 	elements []string
+	params   map[string]op.Value
 	rest     []spec.Step
 	c        *compiler
 }
@@ -591,6 +597,8 @@ func (a *arg) Branches() ([]stream.Stage, error) {
 }
 
 func (a *arg) Rest() (stream.Stage, error) { return a.c.steps(a.rest) }
+
+func (a *arg) Params() map[string]op.Value { return a.params }
 
 func (a *arg) Elements() []string { return append([]string(nil), a.elements...) }
 func (a *arg) Pos() string        { return spec.At(a.step.File, a.step.Line) }

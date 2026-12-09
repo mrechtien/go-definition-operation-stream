@@ -3,6 +3,7 @@ package eval
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -123,4 +124,28 @@ func Text(v any) string {
 		return fmt.Sprint(v)
 	}
 	return string(b)
+}
+
+// Describe names the kind of a value for messages: a string "x", a
+// number, a map, ...
+func Describe(x any) string {
+	switch v := x.(type) {
+	case nil:
+		return "nil"
+	case string:
+		if len(v) > 30 {
+			v = v[:27] + "..."
+		}
+		return fmt.Sprintf("the string %q", v)
+	case bool:
+		return fmt.Sprint(v)
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return fmt.Sprintf("the number %v", v)
+	case map[string]any:
+		return "a map"
+	}
+	if k := reflect.ValueOf(x).Kind(); k == reflect.Slice || k == reflect.Array {
+		return "a list"
+	}
+	return fmt.Sprintf("a %T", x)
 }
