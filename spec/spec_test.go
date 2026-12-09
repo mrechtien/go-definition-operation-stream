@@ -301,3 +301,10 @@ func TestOpsBlock(t *testing.T) {
 		t.Fatalf("%+v %v", doc, err)
 	}
 }
+
+func TestOpsDeclaredTwice(t *testing.T) {
+	// also while the second has no body yet
+	if _, _, err := ParseDraft("ops:\n    x\n        count\n    x\n"); err == nil || err.Error() != "line 4: ops: x is declared twice, also in line 2" {
+		t.Errorf("%v", err)
+	}
+}

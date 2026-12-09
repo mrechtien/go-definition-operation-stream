@@ -532,6 +532,7 @@ func document(top []*node) (*Document, []Operator, int, int, error) {
 	var pending []Operator
 	seen := map[string]bool{}
 	defLine, opsLine, emptyDef, emptyOps := 0, 0, 0, 0
+	declared := map[string]int{} // the line of each operator under ops:
 	for _, n := range top {
 		s := n.step
 		doc.EndsInOps, doc.EndsInDef, doc.DefIndent = false, "", -1
@@ -589,6 +590,10 @@ func document(top []*node) (*Document, []Operator, int, int, error) {
 				if err != nil {
 					return nil, nil, 0, 0, err
 				}
+				if at, dup := declared[o.Name]; dup {
+					return nil, nil, 0, 0, fmt.Errorf("line %d: ops: %s is declared twice, also in line %d", o.Line, o.Name, at)
+				}
+				declared[o.Name] = o.Line
 				doc.EndsInDef, doc.DefIndent = o.Name, d.indent
 				if len(o.Steps) == 0 {
 					pending = append(pending, o)

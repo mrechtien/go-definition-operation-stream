@@ -683,3 +683,62 @@ func TestTUIAddsOps(t *testing.T) {
 	m.press("d")
 	wantLines(t, m, "def:", "    n=1", "range: 1..3")
 }
+
+func TestTUICommentedOutStaysInTheChain(t *testing.T) {
+	m := newTestTUI(t, "ops:", "    twice", "        map: it * 2", "range: 1..3")
+	m.press("#")
+	wantLines(t, m, "ops:", "    twice", "        map: it * 2", "# range: 1..3")
+	if u, ok := m.focused(); !ok || u.From != 3 || m.view != lang.ChainSection {
+		t.Fatalf("focus %+v (%v), view %v", u, ok, m.view)
+	}
+	wantScreen(t, m, []string{"▸    4  # range: 1..3"}, nil)
+	m.press("#")
+	wantLines(t, m, "ops:", "    twice", "        map: it * 2", "range: 1..3")
+}
+
+func TestTUIAddBeforeAHeadAddsBelowIt(t *testing.T) {
+	m := newTestTUI(t, "def:", "    n=1", "ops:", "    x", "        count", "range: 1..3")
+	m.press("f4", "A", "m=2", "enter")
+	wantLines(t, m, "def:", "    m=2", "    n=1", "ops:", "    x", "        count", "range: 1..3")
+	m.press("f3", "A", "y", "enter")
+	wantLines(t, m, "def:", "    m=2", "    n=1", "ops:", "    y", "    x", "        count", "range: 1..3")
+
+	// also on the rows shown before def: or ops: is written
+	m = newTestTUI(t, "range: 1..3")
+	m.press("f4", "A", "n=1", "enter", "f3", "A", "x", "enter")
+	wantLines(t, m, "def:", "    n=1", "ops:", "    x", "range: 1..3")
+}
+
+func TestTUIRefusesTakenOperatorNames(t *testing.T) {
+	doc := []string{"ops:", "    x", "        count", "range: 1..3"}
+	for _, tc := range []struct{ name, msg string }{
+		{"map", "line 2: ops: map has the name of a builtin operator"},
+		{"x", "ops: x is declared twice"},
+	} {
+		m := newTestTUI(t, doc...)
+		m.press("f3", "a", tc.name, "enter")
+		if m.mode != editMode || !m.isErr || !strings.Contains(m.msg, tc.msg) {
+			t.Errorf("%s: not saved: mode %v, message %q", tc.name, m.mode, m.msg)
+		}
+		m.press("alt+enter")
+		if len(m.ed.rows) != 1 || !strings.Contains(m.msg, tc.msg) {
+			t.Errorf("%s: no line added: rows %+v, message %q", tc.name, m.ed.rows, m.msg)
+		}
+		m.press("esc")
+		wantLines(t, m, doc...)
+	}
+
+	// on the ops: row shown before ops: is written, too
+	m := newTestTUI(t, "range: 1..3")
+	m.press("f3", "a", "map", "enter")
+	if m.mode != editMode || !strings.Contains(m.msg, "map has the name of a builtin operator") {
+		t.Errorf("mode %v, message %q", m.mode, m.msg)
+	}
+
+	// and when an operator with a body is renamed
+	m = newTestTUI(t, doc...)
+	m.press("f3", "down", "e", "backspace", "count", "enter")
+	if m.mode != editMode || !strings.Contains(m.msg, "count has the name of a builtin operator") {
+		t.Errorf("mode %v, message %q", m.mode, m.msg)
+	}
+}

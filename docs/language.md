@@ -315,8 +315,9 @@ holding only the params, each evaluated as an expression in the caller's
 view. The operator can't see the caller's `ctx`, and nothing it sets comes
 back out; the constants (`def.<name>`) it reads like any step. Declared
 operators can call each other, as `ops.<name>` too, but not themselves. One
-can't take the name of a builtin, and calling one without `ops.` is an
-error.
+can't take the name of a builtin or of another declared operator, not even
+before it has a body: the editor doesn't accept such a line, nor add lines
+to it, until the name is changed. Calling one without `ops.` is an error.
 
 ## Shell commands
 
@@ -559,14 +560,17 @@ The editor has three modes.
 
 **Views.** The editor shows one part of the document at a time: F2 the
 chain (where it starts), F3 the operator declarations (each `ops:` with its
-body), F4 the constants (`def:`). Comments and blank lines go with the line
-below them, so a file's opening comment shows with whatever comes first.
+body), F4 the constants (`def:`). A comment at the start of a line, and a
+blank line, goes with the line below it, so a file's opening comment shows
+with whatever comes first; at the end of the file, with no line below, a
+comment goes to the chain, such as the chain's only operator commented out.
+A comment indented into a body stays with it.
 Hidden lines are one dim row for each part, such as `⋯ 3 lines of def:
 (F4)` or `⋯ 2 lines of the chain (F2)`; line numbers stay those of the
 file. The keys act on the units of the view: the focus steps through them,
 and a move goes past them only. A line added or moved that belongs to
 another part switches the view, with a message.
-In F3 the `ops:` line is fixed: e on it does not edit it, a adds an
+In F3 the `ops:` line is fixed: e on it does not edit it, a (or A) adds an
 operator below it, and d, #, m and Tab act on the whole block. On an
 operator declared under it, d, # and m take its body along (the last one
 deleted takes `ops:` with it), and a move goes past the other operators. A
@@ -579,7 +583,7 @@ In F4 the focus steps through the `def:` line and each constant, with its
 cursor on it; a, A and Shift-Enter add a constant after or before it; d
 deletes it (the last one takes `def:` with it); m moves it among the
 constants. On the `def:` line, d, #, m and Tab act on the whole block, and a
-adds the first constant.
+(or A: nothing goes before `def:`) adds the first constant.
 Without constants, the def: view shows a
 `def:` row of its own, above the first operator and below the comments
 that open the file: e, Enter or a on it starts its first constant, and the

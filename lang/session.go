@@ -132,6 +132,13 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 		// lines inside an open block are content: nothing to compile yet
 		return doc, pending, err
 	}
+	// an operator declared without a body yet is not compiled: its name is
+	// checked here, so it cannot take a builtin's
+	for _, d := range pending.Defs {
+		if _, clash := s.reg.Lookup(d.Name); clash {
+			return doc, pending, fmt.Errorf("line %d: ops: %s has the name of a builtin operator", d.Line, d.Name)
+		}
+	}
 	_, err = engine.New(s.reg, s.env).Compile(doc)
 	if _, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
 		err = nil

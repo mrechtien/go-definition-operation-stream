@@ -33,9 +33,11 @@ func (s Section) String() string {
 // SectionsOf tells for each line which section it belongs to. A top-level
 // def: or ops: starts its section (also commented out), any other
 // top-level operator the chain; deeper lines belong to the top-level line
-// above them. Comments indented into a body belong to it; other comments
-// and blank lines go with the line that follows them, at the end with the
-// line before.
+// above them. Comments indented into a body belong to it; comments at the
+// start of a line, and blank lines, go with the line that follows them. At
+// the end, with no line after them, comments at the start of a line go to
+// the chain, the last section (such as the chain's only operator,
+// commented out), and blank lines before them with the line before.
 func SectionsOf(lines []string) []Section {
 	out := make([]Section, len(lines))
 	cur := ChainSection
@@ -73,6 +75,16 @@ func SectionsOf(lines []string) []Section {
 		}
 		flush()
 		put(u, cur)
+	}
+	for i, n := range notes {
+		if strings.TrimSpace(lines[n.From]) != "" {
+			// a comment: it and what follows it go to the chain
+			for _, rest := range notes[i:] {
+				put(rest, ChainSection)
+			}
+			notes = notes[:i]
+			break
+		}
 	}
 	flush()
 	return out

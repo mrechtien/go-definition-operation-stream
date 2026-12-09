@@ -693,6 +693,9 @@ func (t *tui) add(after bool) {
 		t.beginEdit(at, at, nil, true)
 		return
 	}
+	if isHeadRow(u) || isConstsHead(lines[u.From]) || isOpsHead(lines[u.From]) {
+		after = true // nothing goes before def: or ops:: A adds below it, like a
+	}
 	if isHeadRow(u) {
 		if after {
 			t.addHead(u.From)
