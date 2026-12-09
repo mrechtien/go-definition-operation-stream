@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrechtien/fluent-shell-commands/eval"
 	"github.com/mrechtien/fluent-shell-commands/lang"
+	"github.com/mrechtien/fluent-shell-commands/spec"
 )
 
 const (
@@ -117,7 +118,7 @@ func (t *tui) statusLine() string {
 		name += " *"
 	}
 	mode := map[mode]string{focusMode: "", editMode: " · EDIT", moveMode: " · MOVE", promptMode: ""}[t.mode]
-	view := map[lang.Section]string{lang.ChainSection: "F2 CHAIN", lang.OpsSection: "F3 OPS", lang.ConstsSection: "F4 DEF"}[t.view]
+	view := map[lang.Section]string{lang.ChainSection: "F2 CHAIN", lang.OpsSection: "F3 OPS", lang.ConstsSection: "F4 DEF", lang.IncSection: "F5 INC"}[t.view]
 	return sgrReverse + sgrBold + padTo(fmt.Sprintf(" sot · %s · %s · effects in previews: %s%s", name, view, t.s.Effects, mode), t.w) + sgrReset
 }
 
@@ -257,6 +258,8 @@ func (t *tui) emptyView(empty bool) string {
 		return "no constants yet: a adds one"
 	case t.view == lang.OpsSection:
 		return "no operators declared yet: a adds one under ops:, name: params, with its body indented below it"
+	case t.view == lang.IncSection:
+		return "no includes yet: a adds a path"
 	}
 	return "no chain yet: a adds its first operator"
 }
@@ -360,6 +363,15 @@ func (t *tui) previewState() string {
 	switch {
 	case t.help:
 		return "keys"
+	case t.view == lang.IncSection:
+		inc, err := t.includes()
+		switch {
+		case err != nil:
+			return "includes: error"
+		case len(inc) == 1:
+			return "includes: 1 file"
+		}
+		return fmt.Sprintf("includes: %d files", len(inc))
 	case t.running:
 		return "preview: running…"
 	case t.pvErr != nil:
@@ -384,6 +396,9 @@ func (t *tui) previewState() string {
 func (t *tui) previewLines() []string {
 	if t.help {
 		return strings.Split(strings.TrimRight(tuiHelp, "\n"), "\n")
+	}
+	if t.view == lang.IncSection {
+		return t.incLines()
 	}
 	var out []string
 	for _, l := range splitLines(t.pv.Printed) {
@@ -505,7 +520,7 @@ func (t *tui) keyHelp() []string {
 	case promptMode:
 		keys = []string{"⏎ run", "esc cancel"}
 	default:
-		keys = []string{"↑↓ focus", "e/⏎ edit", "a/A add after/before", "⇧⏎ add a value line", "d delete", "# comment out / in", "m move", "c copy", "⇥/⇧⇥ indent", "z/Z undo/redo", "^S save", "^R run", ": command", "F1/? help", "F2 chain", "F3 ops", "F4 def", "q quit"}
+		keys = []string{"↑↓ focus", "e/⏎ edit", "a/A add after/before", "⇧⏎ add a value line", "d delete", "# comment out / in", "m move", "c copy", "⇥/⇧⇥ indent", "z/Z undo/redo", "^S save", "^R run", ": command", "F1/? help", "F2 chain", "F3 ops", "F4 def", "F5 inc", "q quit"}
 	}
 	var lines []string
 	line := ""
@@ -552,6 +567,7 @@ func mapsKeys(m map[string]any) func(func(string) bool) {
 
 const tuiHelp = `  Views (any time but during an edit or a move)
     F1 (or ? in focus) this help   F2 the chain (the start)   F3 the operators, ops:   F4 the constants, def:
+    F5 the includes, inc:
   Focus (a line is highlighted)
     ↑ ↓  k j  Home End PgUp PgDn   move the focus
     e  ⏎        edit the unit: an operator with its "- " value lines and ''' text
@@ -572,3 +588,40 @@ const tuiHelp = `  Views (any time but during an edit or a move)
   Commands (:)
     :w [file]  :load <file>  :effects ask|on|off  :run  :clear  :q  :q!
 `
+
+// includes returns what the document includes, read again only when the
+// document changed.
+func (t *tui) includes() ([]spec.Included, error) {
+	if text := t.s.Text(); text != t.incText || t.incStale {
+		t.incText, t.incStale = text, false
+		t.inc, t.incErr = t.s.Includes()
+	}
+	return t.inc, t.incErr
+}
+
+// incLines renders the includes view's pane: each file included, by which
+// file if not by this one, and what it declares.
+func (t *tui) incLines() []string {
+	inc, err := t.includes()
+	if err != nil {
+		return []string{sgrRed + "  " + err.Error() + sgrReset}
+	}
+	var out []string
+	for _, f := range inc {
+		line := "  " + f.Path
+		if f.By != "" {
+			line += dimmed(fmt.Sprintf("    (from %s, line %d)", f.By, f.Line))
+		}
+		out = append(out, line)
+		if len(f.Consts) > 0 {
+			out = append(out, dimmed("      def: ")+strings.Join(f.Consts, ", "))
+		}
+		if len(f.Operators) > 0 {
+			out = append(out, dimmed("      ops: ")+strings.Join(f.Operators, ", "))
+		}
+		if len(f.Consts)+len(f.Operators) == 0 {
+			out = append(out, dimmed("      declares nothing"))
+		}
+	}
+	return out
+}

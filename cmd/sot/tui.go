@@ -55,6 +55,12 @@ type tui struct {
 	// goes past the other declarations
 	movingDecl bool
 
+	// the includes, as last read for incText; incStale reads them again
+	incText  string
+	inc      []spec.Included
+	incErr   error
+	incStale bool
+
 	// edit mode: the editor replaces the lines from..to of base, the
 	// document as it was when the edit began; fresh lines are new ones.
 	ed       editor
@@ -125,7 +131,9 @@ func newSession(path string) *lang.Session {
 	if path != "" {
 		dir = filepath.Dir(path)
 	}
-	return lang.NewSession(ops.Registry(), op.Env{Dir: dir})
+	s := lang.NewSession(ops.Registry(), op.Env{Dir: dir})
+	s.Path = path
+	return s
 }
 
 func (t *tui) load(path string) error {
@@ -235,6 +243,10 @@ func (t *tui) key(msg tea.KeyPressMsg) tea.Cmd {
 		t.help = false
 		t.show(lang.ConstsSection)
 		return nil
+	case "f5":
+		t.help = false
+		t.show(lang.IncSection)
+		return nil
 	}
 	if t.help {
 		t.help = false
@@ -332,6 +344,7 @@ func (t *tui) show(s lang.Section) {
 	if t.view != s {
 		t.view, t.focus, t.onHead = s, 0, false
 	}
+	t.incStale = true // the files may have changed meanwhile
 	t.msg = ""
 }
 
@@ -375,9 +388,15 @@ func splitConsts(lines []string, units []lang.Unit) []lang.Unit {
 	return out
 }
 
-// isConstsHead reports whether line is the def: line that heads a block of
-// constants.
-func isConstsHead(line string) bool { return strings.TrimSpace(line) == spec.KeywordConsts+":" }
+// isConstsHead reports whether line heads a block whose lines are its
+// values, one per line: def: with its constants, inc: with its paths.
+func isConstsHead(line string) bool {
+	t := strings.TrimSpace(line)
+	return t == spec.KeywordConsts+":" || t == spec.KeywordIncludes+":"
+}
+
+// isIncHead reports whether line is the inc: line.
+func isIncHead(line string) bool { return strings.TrimSpace(line) == spec.KeywordIncludes+":" }
 
 // constsBlock returns the def: block that unit u of splitConsts is a part
 // of, if it is one.
@@ -425,7 +444,7 @@ func (t *tui) editConst(p, u lang.Unit) {
 }
 
 // headKeyword is the keyword that heads the lines of a view: def: or ops:.
-var headKeyword = map[lang.Section]string{lang.ConstsSection: spec.KeywordConsts, lang.OpsSection: spec.KeywordOperator}
+var headKeyword = map[lang.Section]string{lang.ConstsSection: spec.KeywordConsts, lang.OpsSection: spec.KeywordOperator, lang.IncSection: spec.KeywordIncludes}
 
 // headRow returns the line where the def: or ops: view shows a row for its
 // keyword when the document has none, where headAt puts it. Its first
@@ -444,16 +463,18 @@ func (t *tui) headRow() (int, bool) {
 	return t.headAt(lines), true
 }
 
-// headAt is where the view's keyword goes when it is not there: def: above
-// the first operator, below the comments that open the file; ops: below
-// def:, before the chain.
+// headOrder is the order of the sections in a file: inc:, def:, ops:,
+// then the chain.
+var headOrder = map[lang.Section]int{lang.IncSection: 0, lang.ConstsSection: 1, lang.OpsSection: 2, lang.ChainSection: 3}
+
+// headAt is where the view's keyword goes when it is not there: below the
+// comments that open the file and the sections that go before it, before
+// the others and the chain.
 func (t *tui) headAt(lines []string) int {
 	at := firstOperator(lines)
-	if t.view == lang.OpsSection {
-		for i, s := range lang.SectionsOf(lines) {
-			if s == lang.ConstsSection {
-				at = i + 1
-			}
+	for i, s := range lang.SectionsOf(lines) {
+		if headOrder[s] < headOrder[t.view] {
+			at = i + 1
 		}
 	}
 	return at
@@ -598,7 +619,7 @@ func (t *tui) reveal(i int) {
 }
 
 // viewKey is the key that shows a section.
-var viewKey = map[lang.Section]string{lang.ChainSection: "F2", lang.OpsSection: "F3", lang.ConstsSection: "F4"}
+var viewKey = map[lang.Section]string{lang.ChainSection: "F2", lang.OpsSection: "F3", lang.ConstsSection: "F4", lang.IncSection: "F5"}
 
 // label names a section in messages: the chain, ops: or def:.
 func label(s lang.Section) string {
@@ -694,7 +715,7 @@ func (t *tui) add(after bool) {
 		return
 	}
 	if isHeadRow(u) || isConstsHead(lines[u.From]) || isOpsHead(lines[u.From]) {
-		after = true // nothing goes before def: or ops:: A adds below it, like a
+		after = true // nothing goes before def:, ops: or inc:: A adds below it, like a
 	}
 	if isHeadRow(u) {
 		if after {
@@ -712,7 +733,7 @@ func (t *tui) add(after bool) {
 		if after {
 			at = u.To - p.From
 		}
-		t.ed.insertRow(at, erow{kind: valueRow, indent: t.ed.rows[0].indent + lang.IndentStep})
+		t.ed.insertRow(at, erow{kind: valueRow, indent: t.ed.rows[0].indent + lang.IndentStep, dash: isIncHead(lines[p.From])})
 		t.edited()
 		return
 	}
@@ -756,7 +777,7 @@ func (t *tui) addHead(at int) {
 }
 
 // headWhat is what a def: or ops: declares.
-var headWhat = map[lang.Section]string{lang.ConstsSection: "constant", lang.OpsSection: "operator"}
+var headWhat = map[lang.Section]string{lang.ConstsSection: "constant", lang.OpsSection: "operator", lang.IncSection: "path"}
 
 // onlyWritten refuses an action on the def: or ops: row that is not
 // written yet.
@@ -1378,7 +1399,7 @@ func (t *tui) save(path string) tea.Cmd {
 		t.fail(err)
 		return nil
 	}
-	t.path, t.saved = path, text
+	t.path, t.saved, t.s.Path = path, text, path
 	t.info("saved " + path)
 	return nil
 }

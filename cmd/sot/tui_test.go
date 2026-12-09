@@ -44,7 +44,7 @@ func (m *tui) do(cmd tea.Cmd) {
 }
 
 // press sends keys: names such as "enter", "alt+enter", "esc", "up",
-// "tab", "shift+tab", "backspace", "f1".."f4", or text to type.
+// "tab", "shift+tab", "backspace", "f1".."f5", or text to type.
 func (m *tui) press(keys ...string) {
 	special := map[string]tea.KeyPressMsg{
 		"enter":     {Code: tea.KeyEnter},
@@ -60,6 +60,7 @@ func (m *tui) press(keys ...string) {
 		"f2":        {Code: tea.KeyF2},
 		"f3":        {Code: tea.KeyF3},
 		"f4":        {Code: tea.KeyF4},
+		"f5":        {Code: tea.KeyF5},
 	}
 	for _, k := range keys {
 		if msg, ok := special[k]; ok {
@@ -741,4 +742,58 @@ func TestTUIRefusesTakenOperatorNames(t *testing.T) {
 	if m.mode != editMode || !strings.Contains(m.msg, "count has the name of a builtin operator") {
 		t.Errorf("mode %v, message %q", m.mode, m.msg)
 	}
+}
+
+func TestTUIIncludes(t *testing.T) {
+	m := newTestTUI(t, "range: 1..3")
+	dir := filepath.Dir(m.path)
+	for name, src := range map[string]string{
+		"lib/math.sot":  "def:\n    k=2\nops:\n    twice\n        map: it * 2\n",
+		"lib/other.sot": "def:\n    j=1\n",
+		"lib/notes.txt": "not offered",
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.press("f5")
+	wantScreen(t, m, []string{"F5 INC", "▸       inc:   (e, ⏎ or a adds a path)", "includes: 0 files"}, nil)
+
+	// inc: is fixed; ⇥ completes paths, with what each file declares
+	m.press("a")
+	if r := m.ed.cur(); !m.ed.rows[0].fixed || r.kind != valueRow || !r.dash {
+		t.Fatalf("rows %+v", m.ed.rows)
+	}
+	m.press("tab")
+	if m.ed.text() != "lib/" {
+		t.Fatalf("the only entry: %q", m.ed.text())
+	}
+	m.press("tab")
+	if m.menu == nil || len(m.menu.items) != 2 || m.menu.items[0].Value != "lib/math.sot" || m.menu.items[0].Description != "def: k · ops: twice" || m.menu.items[1].Description != "def: j" {
+		t.Fatalf("menu %+v", m.menu)
+	}
+	m.press("esc", "m", "tab", "enter")
+	wantLines(t, m, "inc:", "    - lib/math.sot", "range: 1..3")
+	wantScreen(t, m, []string{"includes: 1 file", "  lib/math.sot", "def: k", "ops: twice"}, nil)
+
+	// what it declares is used like the document's own
+	m.press("f2", "G", "a", "ops.twice", "enter")
+	wantScreen(t, m, []string{"= 2", "= 4", "= 6"}, nil)
+
+	// a, A and ⇧⏎ add paths next to the focused one
+	m.press("f5", "down", "alt+enter", "lib/other.sot", "enter")
+	wantLines(t, m, "inc:", "    - lib/math.sot", "    - lib/other.sot", "range: 1..3", "ops.twice")
+}
+
+func TestTUIBrokenIncludeIsReported(t *testing.T) {
+	// a file whose include is gone still opens, to be fixed
+	m := newTestTUI(t, "inc:", "    - gone.sot", "range: 1..3")
+	if !m.isErr || !strings.Contains(m.msg, "line 2: inc: gone.sot: no such file") {
+		t.Errorf("message %q", m.msg)
+	}
+	m.press("f5")
+	wantScreen(t, m, []string{"includes: error", "line 2: inc: gone.sot: no such file"}, nil)
 }

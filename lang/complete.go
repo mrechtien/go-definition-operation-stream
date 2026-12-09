@@ -156,10 +156,10 @@ func (c completer) declaration(text string) Completion {
 	return Completion{Hint: declHint}
 }
 
-// hasOps reports whether the document has an ops: line already.
-func (c completer) hasOps() bool {
+// has reports whether the document has a keyword's line already.
+func (c completer) has(keyword string) bool {
 	for _, l := range c.s.lines {
-		if strings.TrimRight(l, " ") == spec.KeywordOperator+":" {
+		if strings.TrimRight(l, " ") == keyword+":" {
 			return true
 		}
 	}
@@ -197,7 +197,10 @@ func (c completer) operators(prefix string) Completion {
 	}
 	if c.indent == 0 {
 		add(spec.KeywordConsts+":", "declare constants, one name=value per indented line", GroupKeywords)
-		if !c.hasOps() {
+		if !c.has(spec.KeywordIncludes) {
+			add(spec.KeywordIncludes+":", "include the def: and ops: of other files, one - path per indented line", GroupKeywords)
+		}
+		if !c.has(spec.KeywordOperator) {
 			add(spec.KeywordOperator+":", "declare operators, once: each indented below it as name: params, with its body below that; called as ops.<name>", GroupKeywords)
 		}
 	}
@@ -212,6 +215,8 @@ func (c completer) input(name, text string) Completion {
 	case spec.KeywordOperator:
 		// ops: alone, or a declaration row under it in the editor
 		return c.declaration(text)
+	case spec.KeywordIncludes:
+		return c.s.includePaths(text)
 	}
 	if called, ok := spec.CalledDef(name); ok {
 		for _, o := range c.defs() {
@@ -331,7 +336,7 @@ func (c completer) shell(text string) Completion {
 		}
 		for _, k := range c.consts() {
 			if name := eval.ShellDefs + k.Name; strings.HasPrefix(name, m[1]) {
-				out.Candidates = append(out.Candidates, Candidate{Value: name, Description: "= " + k.Value + " (def, line " + fmt.Sprint(k.Line) + ")", Group: GroupDefs})
+				out.Candidates = append(out.Candidates, Candidate{Value: name, Description: "= " + k.Value + " (def, " + spec.At(k.File, k.Line) + ")", Group: GroupDefs})
 			}
 		}
 		out.Shell = true
@@ -375,7 +380,7 @@ func (c completer) constants(replace, prefix string) Completion {
 		if whole {
 			value = eval.Defs + "." + k.Name
 		}
-		out.Candidates = append(out.Candidates, Candidate{Value: value, Description: "= " + k.Value + " (def, line " + fmt.Sprint(k.Line) + ")", Group: GroupDefs})
+		out.Candidates = append(out.Candidates, Candidate{Value: value, Description: "= " + k.Value + " (def, " + spec.At(k.File, k.Line) + ")", Group: GroupDefs})
 	}
 	if len(c.consts()) == 0 {
 		out.Hint = "no constants yet: declare them under def: (F4 shows them)"
@@ -387,18 +392,18 @@ func (c completer) constants(replace, prefix string) Completion {
 // the point; if it does not parse, those above.
 func (c completer) defs() []spec.Operator {
 	if doc, pending, err := spec.ParseDraft(c.s.Text()); err == nil {
-		return append(doc.Operators, pending.Defs...)
+		return append(c.s.resolved(doc).Operators, pending.Defs...)
 	}
-	return append(c.doc.Operators, c.pending.Defs...)
+	return append(c.s.resolved(c.doc).Operators, c.pending.Defs...)
 }
 
 // consts returns the constants of the whole document, also those declared
 // below the point; if it does not parse, those above.
 func (c completer) consts() []spec.Const {
 	if doc, _, err := spec.ParseDraft(c.s.Text()); err == nil {
-		return doc.Consts
+		return c.s.resolved(doc).Consts
 	}
-	return c.doc.Consts
+	return c.s.resolved(c.doc).Consts
 }
 
 func (c completer) exprSyntax() string {
@@ -511,7 +516,7 @@ func (s *Session) textBefore() string {
 // not known there is not refused: checking the document tells.
 func (s *Session) ValueLines(name string) error {
 	switch name {
-	case spec.KeywordConsts, spec.KeywordOperator:
+	case spec.KeywordConsts, spec.KeywordOperator, spec.KeywordIncludes:
 		return nil
 	}
 	if called, ok := spec.CalledDef(name); ok {

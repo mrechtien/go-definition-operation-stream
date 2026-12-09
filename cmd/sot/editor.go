@@ -78,7 +78,10 @@ func newEditor(lines []string) editor {
 	rows := []erow{{kind: opRow, indent: ind, text: []rune(strings.TrimLeft(first, " "))}}
 	name, _, _ := strings.Cut(strings.TrimSpace(first), ":")
 	consts := strings.TrimSpace(name) == spec.KeywordConsts
-	rows[0].fixed = strings.TrimSpace(first) == spec.KeywordConsts+":" || strings.TrimSpace(first) == spec.KeywordOperator+":"
+	switch strings.TrimSpace(first) {
+	case spec.KeywordConsts + ":", spec.KeywordOperator + ":", spec.KeywordIncludes + ":":
+		rows[0].fixed = true
+	}
 	// content reads the lines of a block value from line i on, up to its
 	// closing ''', keeping their indentation relative to each other.
 	content := func(i, base int) int {
@@ -128,9 +131,9 @@ func newEditor(lines []string) editor {
 		}
 	}
 	if rows[0].fixed && len(rows) == 1 {
-		// a def: or ops: line alone: room for its first constant or
-		// operator
-		rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep})
+		// a def:, ops: or inc: line alone: room for its first constant,
+		// operator or path
+		rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep, dash: strings.TrimSpace(name) == spec.KeywordIncludes})
 	}
 	e := editor{rows: rows}
 	e.row = e.lastEditable()

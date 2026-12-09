@@ -7,8 +7,8 @@ import (
 )
 
 // Section is the part of a document a line belongs to: the chain, the
-// operator declarations (ops:) or the constants (def:), which an editor can
-// show apart.
+// operator declarations (ops:), the constants (def:) or the includes
+// (inc:), which an editor can show apart.
 type Section int
 
 const (
@@ -18,6 +18,8 @@ const (
 	OpsSection
 	// ConstsSection holds def: with its constants.
 	ConstsSection
+	// IncSection holds inc: with the paths of the files it includes.
+	IncSection
 )
 
 func (s Section) String() string {
@@ -26,6 +28,8 @@ func (s Section) String() string {
 		return spec.KeywordOperator + ":"
 	case ConstsSection:
 		return spec.KeywordConsts + ":"
+	case IncSection:
+		return spec.KeywordIncludes + ":"
 	}
 	return "chain"
 }
@@ -100,6 +104,8 @@ func declares(line string) Section {
 		return ConstsSection
 	case ok && name == spec.KeywordOperator:
 		return OpsSection
+	case ok && name == spec.KeywordIncludes:
+		return IncSection
 	}
 	return ChainSection
 }

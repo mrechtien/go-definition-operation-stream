@@ -109,6 +109,10 @@ func (e *Engine) Load(src string) (*Program, error) {
 // Compile turns a parsed document into a Program. Every step is built here,
 // so unknown commands and invalid arguments fail before anything runs.
 func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
+	doc, err := spec.Resolve(doc, e.env.Dir, os.ReadFile)
+	if err != nil {
+		return nil, err
+	}
 	c := &compiler{
 		reg:      e.reg,
 		env:      e.env,
@@ -126,10 +130,10 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	for i := range doc.Operators {
 		d := &doc.Operators[i]
 		if _, clash := e.reg.Lookup(d.Name); clash {
-			return nil, fmt.Errorf("line %d: ops: %s has the name of a builtin operator", d.Line, d.Name)
+			return nil, fmt.Errorf("%s: ops: %s has the name of a builtin operator", spec.At(d.File, d.Line), d.Name)
 		}
 		if _, dup := c.defs[d.Name]; dup {
-			return nil, fmt.Errorf("line %d: ops: %s is declared twice", d.Line, d.Name)
+			return nil, fmt.Errorf("%s: ops: %s is declared twice", spec.At(d.File, d.Line), d.Name)
 		}
 		c.defs[d.Name] = d
 	}
@@ -146,7 +150,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 			continue
 		}
 		if _, builtin := c.reg.Lookup(k.Chain.Op); !builtin && !c.isDef(k.Chain.Op) {
-			return nil, fmt.Errorf(`line %d: def: %s: %q is neither a value nor an operator: a string is written in "quotes"`, k.Line, k.Name, k.Chain.Op)
+			return nil, fmt.Errorf(`%s: def: %s: %q is neither a value nor an operator: a string is written in "quotes"`, spec.At(k.File, k.Line), k.Name, k.Chain.Op)
 		}
 		st, _, err := c.step(*k.Chain, nil)
 		if err != nil {
@@ -290,12 +294,16 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 
 // StepError locates a failure in the document.
 type StepError struct {
+	// File is the included file of the step, or "" for the document.
+	File string
 	Line int
 	Op   string
 	Err  error
 }
 
-func (e *StepError) Error() string { return fmt.Sprintf("line %d: %s: %v", e.Line, e.Op, e.Err) }
+func (e *StepError) Error() string {
+	return fmt.Sprintf("%s: %s: %v", spec.At(e.File, e.Line), e.Op, e.Err)
+}
 func (e *StepError) Unwrap() error { return e.Err }
 
 // constValue works out a constant: an operator line runs, with the
@@ -311,7 +319,7 @@ func (p *Program) constValue(ctx context.Context, c constant, above map[string]a
 		}
 		switch len(items) {
 		case 0:
-			return nil, fmt.Errorf("line %d: def: %s: %s gave no value", c.Line, c.Name, c.Chain.Op)
+			return nil, fmt.Errorf("%s: def: %s: %s gave no value", spec.At(c.File, c.Line), c.Name, c.Chain.Op)
 		case 1:
 			return items[0].Value, nil
 		}
@@ -327,7 +335,7 @@ func (p *Program) constValue(ctx context.Context, c constant, above map[string]a
 	if name, isEnv := strings.CutPrefix(c.Value, "$"); isEnv {
 		v, ok := p.lookupEnv(name)
 		if !ok {
-			return nil, fmt.Errorf("line %d: def: %s: environment variable %s is not set", c.Line, c.Name, name)
+			return nil, fmt.Errorf("%s: def: %s: environment variable %s is not set", spec.At(c.File, c.Line), c.Name, name)
 		}
 		return eval.Literal(v), nil
 	}
@@ -354,7 +362,7 @@ func (c *compiler) steps(steps []spec.Step) (stream.Stage, error) {
 		s := steps[i]
 		var rest []spec.Step
 		if until, ok := c.closing[s.Op]; ok && !closes[i] && !c.isDef(s.Op) {
-			return nil, &StepError{Line: s.Line, Op: s.Op, Err: fmt.Errorf("closes a block, but no %s opens one before it at this level", until)}
+			return nil, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: fmt.Errorf("closes a block, but no %s opens one before it at this level", until)}
 		}
 		if def, ok := c.reg.Lookup(s.Op); ok && def.Until != "" && !c.isDef(s.Op) {
 			end := blockEnd(steps, i, def.Until)
@@ -420,20 +428,20 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 		if _, isDef := c.defs[s.Op]; isDef {
 			err = fmt.Errorf("unknown operator: an operator declared with ops: is called as %s%s", spec.DefCall, s.Op)
 		}
-		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
 	if s.ValueLines() > 0 {
 		if err := def.ValueLinesError(); err != nil {
-			return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 		}
 	}
 	elements, err := elementsOf(s, def.Input)
 	if err != nil {
-		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
 	st, err = def.Build(&arg{step: s, elements: elements, rest: rest, c: c}, c.env)
 	if err != nil {
-		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
 	if c.hook != nil {
 		st = c.hook(def, s, st)
@@ -473,7 +481,9 @@ func child(body stream.Stage) stream.Stage {
 // call builds the use of a def: per item, evaluate the params in the
 // caller's view and run the body with a ctx made of the params only.
 func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
-	fail := func(err error) (stream.Stage, error) { return nil, &StepError{Line: s.Line, Op: s.Op, Err: err} }
+	fail := func(err error) (stream.Stage, error) {
+		return nil, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
+	}
 
 	args, err := elementsOf(s, op.Expression)
 	if err != nil {
@@ -555,7 +565,7 @@ func located(st stream.Stage, s spec.Step) stream.Stage {
 			if err == nil || errors.As(err, &located) || errors.Is(err, context.Canceled) {
 				return err
 			}
-			return &StepError{Line: s.Line, Op: s.Op, Err: err}
+			return &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 		}
 	}
 }
@@ -583,7 +593,7 @@ func (a *arg) Branches() ([]stream.Stage, error) {
 func (a *arg) Rest() (stream.Stage, error) { return a.c.steps(a.rest) }
 
 func (a *arg) Elements() []string { return append([]string(nil), a.elements...) }
-func (a *arg) Pos() string        { return fmt.Sprintf("line %d", a.step.Line) }
+func (a *arg) Pos() string        { return spec.At(a.step.File, a.step.Line) }
 
 func (a *arg) Compile() (stream.Stage, error) {
 	if len(a.step.Children) == 0 {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 
@@ -62,6 +63,9 @@ type Session struct {
 	Effects Policy
 	// SampleSize is how many items a preview collects.
 	SampleSize int
+	// Path is the file the document is kept in, if any: it is not offered
+	// as a file to include.
+	Path string
 
 	mu       sync.Mutex               // guards approved and memo: previews may run in the background
 	approved map[string]bool          // steps with effects the user allowed
@@ -140,10 +144,40 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 		}
 	}
 	_, err = engine.New(s.reg, s.env).Compile(doc)
+	if _, broken := errors.AsType[*spec.IncludeError](err); broken {
+		// an include that cannot be read is reported, not refused, so a
+		// file whose library moved can still be opened and fixed; the
+		// rest is checked without it
+		alone := *doc
+		alone.Includes = nil
+		_, err = engine.New(s.reg, s.env).Compile(&alone)
+	}
 	if _, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
 		err = nil
 	}
 	return doc, pending, err
+}
+
+// Includes returns the files the document includes, with what each
+// declares, or why they cannot be included.
+func (s *Session) Includes() ([]spec.Included, error) {
+	doc, _, err := spec.ParseDraft(s.Text())
+	if err != nil {
+		return nil, nil
+	}
+	doc, err = spec.Resolve(doc, s.env.Dir, os.ReadFile)
+	if err != nil {
+		return nil, err
+	}
+	return doc.Included, nil
+}
+
+// resolved is doc with what it includes, or doc itself if that fails.
+func (s *Session) resolved(doc *spec.Document) *spec.Document {
+	if r, err := spec.Resolve(doc, s.env.Dir, os.ReadFile); err == nil {
+		return r
+	}
+	return doc
 }
 
 // Problems reports what the document uses but does not declare: constants
@@ -155,6 +189,9 @@ func (s *Session) Problems() error {
 		return nil
 	}
 	_, err = engine.New(s.reg, s.env).Compile(doc)
+	if inc, broken := errors.AsType[*spec.IncludeError](err); broken {
+		return inc
+	}
 	if u, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
 		return u
 	}

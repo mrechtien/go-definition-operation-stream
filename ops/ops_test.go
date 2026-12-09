@@ -527,3 +527,46 @@ func TestConstBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestIncludes(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("lib/math.sot", "def:\n    factor=map: 2 + 1\nops:\n    scale: by\n        map: it * ctx.by\n# runs on its own, not when included\nvalues: 100\n")
+	write("lib/broken.sot", "ops:\n    bad\n        map: def.gone\n")
+	write("main.sot", "inc:\n    - lib/math.sot\nrange: 1..2\nops.scale: by = def.factor\n")
+	run := func(file string, vars map[string]any) (string, error) {
+		p, err := engine.New(ops.Registry(), op.Env{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Dir: dir}).LoadFile(filepath.Join(dir, file))
+		if err != nil {
+			return "", err
+		}
+		s, err := p.Stream(vars)
+		if err != nil {
+			return "", err
+		}
+		items, err := stream.Collect(context.Background(), s)
+		var out []string
+		for _, it := range items {
+			out = append(out, eval.Text(it.Value))
+		}
+		return strings.Join(out, "|"), err
+	}
+	if got, err := run("main.sot", nil); err != nil || got != "3|6" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if got, err := run("main.sot", map[string]any{"factor": 10}); err != nil || got != "10|20" {
+		t.Errorf("an included constant can be overridden: %q, %v", got, err)
+	}
+	write("main.sot", "inc:\n    - lib/broken.sot\nvalues: 1\n")
+	if _, err := run("main.sot", nil); err == nil || !strings.Contains(err.Error(), "lib/broken.sot: line 3: def.gone is not declared") {
+		t.Errorf("errors name the included file: %v", err)
+	}
+}

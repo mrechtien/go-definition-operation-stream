@@ -23,6 +23,8 @@ type UndeclaredError struct {
 // Ref is a constant read, or a declared operator called, by the step at
 // Line.
 type Ref struct {
+	// File is the included file of the step, or "" for the document.
+	File string
 	Line int
 	Name string
 	Op   bool
@@ -41,9 +43,9 @@ func (e *UndeclaredError) Error() string {
 	parts := make([]string, len(e.Refs))
 	consts, ops := false, false
 	for i, r := range e.Refs {
-		parts[i] = fmt.Sprintf("line %d: %s is not declared", r.Line, r)
+		parts[i] = fmt.Sprintf("%s: %s is not declared", spec.At(r.File, r.Line), r)
 		if r.Below {
-			parts[i] = fmt.Sprintf("line %d: %s is declared below it: a constant reads only those above it", r.Line, r)
+			parts[i] = fmt.Sprintf("%s: %s is declared below it: a constant reads only those above it", spec.At(r.File, r.Line), r)
 		}
 		consts, ops = consts || !r.Op, ops || r.Op
 	}
@@ -87,11 +89,11 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 	}
 	check := func(s spec.Step, line int, known map[string]bool) {
 		if called, ok := spec.CalledDef(s.Op); ok && !defs[called] {
-			e.Refs = append(e.Refs, Ref{Line: line, Name: called, Op: true})
+			e.Refs = append(e.Refs, Ref{File: s.File, Line: line, Name: called, Op: true})
 		}
 		for _, name := range constsRead(reg, s) {
 			if !known[name] {
-				e.Refs = append(e.Refs, Ref{Line: line, Name: name, Below: consts[name]})
+				e.Refs = append(e.Refs, Ref{File: s.File, Line: line, Name: name, Below: consts[name]})
 			}
 		}
 	}
@@ -99,7 +101,9 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 	above := map[string]bool{}
 	for _, k := range doc.Consts {
 		if k.Chain != nil {
-			check(*k.Chain, k.Line, above)
+			s := *k.Chain
+			s.File = k.File
+			check(s, k.Line, above)
 		}
 		above[k.Name] = true
 	}
@@ -115,7 +119,20 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 	}
 	walk(doc.Steps)
 	if len(e.Refs) > 0 {
-		slices.SortStableFunc(e.Refs, func(a, b Ref) int { return a.Line - b.Line })
+		// the included files first, in the order they came in, then the
+		// document
+		order := map[string]int{"": len(e.Refs)}
+		for _, r := range e.Refs {
+			if _, ok := order[r.File]; !ok {
+				order[r.File] = len(order)
+			}
+		}
+		slices.SortStableFunc(e.Refs, func(a, b Ref) int {
+			if a.File != b.File {
+				return order[a.File] - order[b.File]
+			}
+			return a.Line - b.Line
+		})
 		return e
 	}
 	return nil

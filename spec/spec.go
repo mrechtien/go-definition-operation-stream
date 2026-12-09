@@ -26,6 +26,8 @@
 //	def:                    constants, once per document: one
 //	                        `name=value` per indented line
 //	    name="value"
+//	inc:                    other files whose def: and ops: to use,
+//	    - path              once per document: one - path per line
 //	ops:                    reusable operators, once per document:
 //	    name: param; ...    each declared on an indented line,
 //	        operator        with its body indented below it
@@ -50,6 +52,7 @@ import (
 const (
 	KeywordConsts   = "def"
 	KeywordOperator = "ops"
+	KeywordIncludes = "inc"
 )
 
 // DefCall prefixes the name of an operator declared with ops: where a chain
@@ -110,6 +113,11 @@ type Document struct {
 	Consts    []Const
 	Operators []Operator
 	Steps     []Step
+	// Includes are the files inc: names. Resolve brings in their
+	// constants and operators, and lists them in Included.
+	Includes []Include
+	Included []Included
+	resolved bool
 	// EndsInOps is set when the last top-level line group is ops:; a line
 	// indented below it at DefIndent declares an operator. EndsInDef names
 	// the last operator it declares, if any; a line indented deeper than
@@ -135,14 +143,32 @@ type Pending struct {
 	// Defs are operator declarations without a body yet. They are left out
 	// of the document's Operators.
 	Defs []Operator
-	// EmptyDef and EmptyOps are the line of a def: or an ops: that
-	// declares nothing yet, or 0.
-	EmptyDef, EmptyOps int
+	// EmptyDef, EmptyOps and EmptyInc are the line of a def:, ops: or
+	// inc: that declares nothing yet, or 0.
+	EmptyDef, EmptyOps, EmptyInc int
 }
 
 // Any reports whether something is pending.
 func (p Pending) Any() bool {
-	return p.Block > 0 || len(p.Defs) > 0 || p.EmptyDef > 0 || p.EmptyOps > 0
+	return p.Block > 0 || len(p.Defs) > 0 || p.EmptyDef > 0 || p.EmptyOps > 0 || p.EmptyInc > 0
+}
+
+// Err says what is pending as an error, or is nil.
+func (p Pending) Err() error {
+	switch {
+	case p.Block > 0:
+		return fmt.Errorf(`line %d: ''' is not closed`, p.Block)
+	case len(p.Defs) > 0:
+		d := p.Defs[0]
+		return fmt.Errorf("line %d: ops: %s has no operators indented below it", d.Line, d.Name)
+	case p.EmptyDef > 0:
+		return fmt.Errorf("line %d: def: declares no constants: declare each on its own line indented below it, name=value", p.EmptyDef)
+	case p.EmptyOps > 0:
+		return fmt.Errorf("line %d: ops: declares no operators: declare each indented below it, name: params, with its body below that", p.EmptyOps)
+	case p.EmptyInc > 0:
+		return fmt.Errorf("line %d: inc: names no files: name each on its own line indented below it, - path", p.EmptyInc)
+	}
+	return nil
 }
 
 // Const is a constant declaration; Value is its raw text.
@@ -155,6 +181,8 @@ type Const struct {
 	// starts, such as `exec: date +%Y`.
 	Chain *Step
 	Line  int
+	// File is the included file it comes from, or "" for the document.
+	File string
 }
 
 var number = regexp.MustCompile(`^[+-]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?([eE][+-]?\d+)?$`)
@@ -212,6 +240,8 @@ type Operator struct {
 	Params []string
 	Steps  []Step
 	Line   int
+	// File is the included file it comes from, or "" for the document.
+	File string
 }
 
 // Step is one operator in a chain.
@@ -230,6 +260,8 @@ type Step struct {
 	Line     int
 	// Indent is the width of the step's indentation (a tab counts as 4).
 	Indent int
+	// File is the included file it comes from, or "" for the document.
+	File string
 }
 
 var word = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
@@ -281,18 +313,12 @@ func (b *block) end() {
 // Parse reads a complete document.
 func Parse(src string) (*Document, error) {
 	doc, pending, err := ParseDraft(src)
+	if err == nil {
+		err = pending.Err()
+	}
 	switch {
 	case err != nil:
 		return nil, err
-	case pending.Block > 0:
-		return nil, fmt.Errorf(`line %d: ''' is not closed`, pending.Block)
-	case len(pending.Defs) > 0:
-		d := pending.Defs[0]
-		return nil, fmt.Errorf("line %d: ops: %s has no operators indented below it", d.Line, d.Name)
-	case pending.EmptyDef > 0:
-		return nil, fmt.Errorf("line %d: def: declares no constants: declare each on its own line indented below it, name=value", pending.EmptyDef)
-	case pending.EmptyOps > 0:
-		return nil, fmt.Errorf("line %d: ops: declares no operators: declare each indented below it, name: params, with its body below that", pending.EmptyOps)
 	case len(doc.Steps) == 0:
 		return nil, fmt.Errorf("the document has no operators to run")
 	}
@@ -308,6 +334,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 	stack := []*node{root}
 	var last *node   // the step the next `- ` line belongs to
 	var consts *node // the open `def:` block, if any
+	var incs *node   // the open `inc:` block, if any
 	var open *block  // the open ''' value, if any
 	var blocks []Span
 	lastLine := 0
@@ -351,9 +378,27 @@ func ParseDraft(src string) (*Document, Pending, error) {
 		}
 		consts = nil
 
+		// Lines indented below `inc:` are paths, each on a `- ` line.
+		if incs != nil && indent > incs.indent {
+			path, ok := strings.CutPrefix(text, "-")
+			if !ok {
+				return nil, Pending{}, fmt.Errorf("line %d: inc: one - path per line", num)
+			}
+			if path = strings.TrimSpace(path); path == "" {
+				return nil, Pending{}, fmt.Errorf("line %d: inc: the path is missing", num)
+			}
+			incs.step.Values = append(incs.step.Values, path)
+			incs.lines = append(incs.lines, num)
+			continue
+		}
+		incs = nil
+
 		if strings.HasPrefix(text, "-") {
 			if last == nil {
 				return nil, Pending{}, fmt.Errorf("line %d: a value line needs an operator above it", num)
+			}
+			if last.step.Op == KeywordIncludes {
+				return nil, Pending{}, fmt.Errorf("line %d: inc: one - path per line, indented below it", num)
 			}
 			if last.step.Op == KeywordConsts {
 				return nil, Pending{}, fmt.Errorf("line %d: def: one name=value per line, indented below it, without -", num)
@@ -391,6 +436,9 @@ func ParseDraft(src string) (*Document, Pending, error) {
 		if step.Op == KeywordConsts && parent == root {
 			consts = n
 		}
+		if step.Op == KeywordIncludes && parent == root {
+			incs = n
+		}
 	}
 	var pending Pending
 	if open != nil {
@@ -400,12 +448,12 @@ func ParseDraft(src string) (*Document, Pending, error) {
 		pending.Block = open.start
 		blocks = append(blocks, Span{open.start, max(lastLine, open.start)})
 	}
-	doc, defs, emptyDef, emptyOps, err := document(root.children)
+	doc, rest, err := document(root.children)
 	if doc != nil {
 		doc.Blocks = blocks
 	}
-	pending.Defs, pending.EmptyDef, pending.EmptyOps = defs, emptyDef, emptyOps
-	return doc, pending, err
+	rest.Block = pending.Block
+	return doc, rest, err
 }
 
 // indentation measures leading whitespace; a tab counts as four spaces.
@@ -525,13 +573,13 @@ func values(s Step) ([]string, error) {
 }
 
 // document builds the document from the top-level nodes. It also returns
-// the operators declared without a body yet, and the line of a def: and of
-// an ops: that declares nothing (or 0).
-func document(top []*node) (*Document, []Operator, int, int, error) {
+// what is pending: the operators declared without a body yet, and a def:,
+// ops: or inc: that declares nothing.
+func document(top []*node) (*Document, Pending, error) {
 	doc := &Document{DefIndent: -1}
-	var pending []Operator
+	var pending Pending
 	seen := map[string]bool{}
-	defLine, opsLine, emptyDef, emptyOps := 0, 0, 0, 0
+	defLine, opsLine, incLine := 0, 0, 0
 	declared := map[string]int{} // the line of each operator under ops:
 	for _, n := range top {
 		s := n.step
@@ -539,14 +587,14 @@ func document(top []*node) (*Document, []Operator, int, int, error) {
 		switch s.Op {
 		case KeywordConsts:
 			if defLine > 0 {
-				return nil, nil, 0, 0, fmt.Errorf("line %d: def: is written once, in line %d: declare the constants there", s.Line, defLine)
+				return nil, Pending{}, fmt.Errorf("line %d: def: is written once, in line %d: declare the constants there", s.Line, defLine)
 			}
 			defLine = s.Line
 			if s.Inline != "" || s.Block {
-				return nil, nil, 0, 0, fmt.Errorf("line %d: def: stands alone: declare each constant on its own line indented below it, name=value", s.Line)
+				return nil, Pending{}, fmt.Errorf("line %d: def: stands alone: declare each constant on its own line indented below it, name=value", s.Line)
 			}
 			if len(s.Values) == 0 {
-				emptyDef = s.Line
+				pending.EmptyDef = s.Line
 			}
 			for i, a := range s.Values {
 				block, hasBlock := n.blocks[i]
@@ -554,13 +602,13 @@ func document(top []*node) (*Document, []Operator, int, int, error) {
 				name, value, ok := strings.Cut(a, "=")
 				name = strings.TrimSpace(name)
 				if !ok {
-					return nil, nil, 0, 0, fmt.Errorf("line %d: def: expected name=value, got %q", line, a)
+					return nil, Pending{}, fmt.Errorf("line %d: def: expected name=value, got %q", line, a)
 				}
 				if err := eval.CheckName(name); err != nil {
-					return nil, nil, 0, 0, fmt.Errorf("line %d: def: %w", line, err)
+					return nil, Pending{}, fmt.Errorf("line %d: def: %w", line, err)
 				}
 				if seen[name] {
-					return nil, nil, 0, 0, fmt.Errorf("line %d: def: %q is declared twice", line, name)
+					return nil, Pending{}, fmt.Errorf("line %d: def: %q is declared twice", line, name)
 				}
 				seen[name] = true
 				var text *string
@@ -569,34 +617,48 @@ func document(top []*node) (*Document, []Operator, int, int, error) {
 				}
 				k, err := constValue(name, strings.TrimSpace(value), line, text)
 				if err != nil {
-					return nil, nil, 0, 0, err
+					return nil, Pending{}, err
 				}
 				doc.Consts = append(doc.Consts, k)
 			}
+		case KeywordIncludes:
+			if s.Inline != "" || s.Block {
+				return nil, Pending{}, fmt.Errorf("line %d: inc: stands alone: name each file on its own line indented below it, - path", s.Line)
+			}
+			if incLine > 0 {
+				return nil, Pending{}, fmt.Errorf("line %d: inc: is written once, in line %d: name the files there", s.Line, incLine)
+			}
+			incLine = s.Line
+			if len(s.Values) == 0 {
+				pending.EmptyInc = s.Line
+			}
+			for i, path := range s.Values {
+				doc.Includes = append(doc.Includes, Include{Path: path, Line: n.lines[i]})
+			}
 		case KeywordOperator:
 			if s.Inline != "" || len(s.Values) > 0 {
-				return nil, nil, 0, 0, fmt.Errorf("line %d: ops: stands alone: declare each operator indented below it, name: params, with its body indented below that", s.Line)
+				return nil, Pending{}, fmt.Errorf("line %d: ops: stands alone: declare each operator indented below it, name: params, with its body indented below that", s.Line)
 			}
 			if opsLine > 0 {
-				return nil, nil, 0, 0, fmt.Errorf("line %d: ops: is written once, in line %d: declare the operators there", s.Line, opsLine)
+				return nil, Pending{}, fmt.Errorf("line %d: ops: is written once, in line %d: declare the operators there", s.Line, opsLine)
 			}
 			opsLine = s.Line
 			doc.EndsInOps = true
 			if len(n.children) == 0 {
-				emptyOps = s.Line
+				pending.EmptyOps = s.Line
 			}
 			for _, d := range n.children {
 				o, err := parseOperatorDecl(d)
 				if err != nil {
-					return nil, nil, 0, 0, err
+					return nil, Pending{}, err
 				}
 				if at, dup := declared[o.Name]; dup {
-					return nil, nil, 0, 0, fmt.Errorf("line %d: ops: %s is declared twice, also in line %d", o.Line, o.Name, at)
+					return nil, Pending{}, fmt.Errorf("line %d: ops: %s is declared twice, also in line %d", o.Line, o.Name, at)
 				}
 				declared[o.Name] = o.Line
 				doc.EndsInDef, doc.DefIndent = o.Name, d.indent
 				if len(o.Steps) == 0 {
-					pending = append(pending, o)
+					pending.Defs = append(pending.Defs, o)
 				} else {
 					doc.Operators = append(doc.Operators, o)
 				}
@@ -605,14 +667,14 @@ func document(top []*node) (*Document, []Operator, int, int, error) {
 			doc.Steps = append(doc.Steps, steps([]*node{n})...)
 		}
 	}
-	return doc, pending, emptyDef, emptyOps, nil
+	return doc, pending, nil
 }
 
 // parseOperatorDecl reads a declaration under ops:, name: param; ...,
 // with its body below it.
 func parseOperatorDecl(n *node) (Operator, error) {
 	s := n.step
-	if s.Op == KeywordConsts || s.Op == KeywordOperator {
+	if s.Op == KeywordConsts || s.Op == KeywordOperator || s.Op == KeywordIncludes {
 		return Operator{}, fmt.Errorf("line %d: %q is a keyword", s.Line, s.Op)
 	}
 	if !ValidWord(s.Op) || s.Block {

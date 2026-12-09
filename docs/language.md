@@ -124,9 +124,13 @@ set: ctx.id = it.id
 
 ### Declarations
 
-Two words declare instead of adding an operator to the chain:
+Three words declare instead of adding an operator to the chain, each
+once per file, in this order by convention (see [Includes](#includes) for
+`inc:`):
 
 ```
+inc:
+    - lib/text.sot
 def:
     name="value"
     num=1,234.5
@@ -318,6 +322,38 @@ operators can call each other, as `ops.<name>` too, but not themselves. One
 can't take the name of a builtin or of another declared operator, not even
 before it has a body: the editor doesn't accept such a line, nor add lines
 to it, until the name is changed. Calling one without `ops.` is an error.
+
+## Includes
+
+```
+inc:
+    - lib/text.sot
+    - /shared/http.sot
+
+values: "hello"; "world"
+ops.shout
+```
+
+`inc:` brings in the constants and the declared operators of other `.sot`
+files, to share them between documents. It stands alone, once per file, with
+one `- path` per line indented below it.
+
+- **Paths** are relative to the file that names them, or absolute (`~/` is
+  the home directory).
+- **What comes in:** the file's `def:` constants and `ops:` operators, used
+  like the document's own: `def.<name>`, `ops.<name>`, `-def name=value` to
+  override one. A file's own chain does not run when it is included, so a
+  library can keep a chain that shows what it offers when it runs on its
+  own.
+- **Nested:** an included file can include others, relative to itself. Each
+  file comes in once, the files it includes before it; a file that includes
+  itself, through others, is an error.
+- **Names:** a constant or operator name is declared once across all the
+  files; the same name in two of them is an error that names both places.
+- **Errors** in an included file name it: `lib/text.sot: line 3: ...`.
+- `sot run` and `sot check` refuse a file that cannot be included. `sot
+  edit` reports it, like an undeclared name, so a document whose library
+  moved still opens and can be fixed.
 
 ## Shell commands
 
@@ -560,7 +596,7 @@ The editor has three modes.
 
 **Views.** The editor shows one part of the document at a time: F2 the
 chain (where it starts), F3 the operator declarations (each `ops:` with its
-body), F4 the constants (`def:`). A comment at the start of a line, and a
+body), F4 the constants (`def:`), F5 the includes (`inc:`). A comment at the start of a line, and a
 blank line, goes with the line below it, so a file's opening comment shows
 with whatever comes first; at the end of the file, with no line below, a
 comment goes to the chain, such as the chain's only operator commented out.
@@ -593,7 +629,12 @@ goes to its constants, and the last constant line cannot be removed. A
 `def:` left without constants goes away. Below the document, the def: view
 shows the constants' values instead of the chain's items, in their order:
 `name = value`, strings in quotes, and for one an operator line works out,
-which operator and line. F1 shows the keys, like `?`. F2 to F4 work in
+which operator and line. F5 works like F4 for `inc:`: its row shows when
+there is none, at the top of the file; each path is a unit of its own; Tab
+completes paths relative to the file (directories, and `.sot` files with
+what each declares, the file itself left out). Below the document, F5 lists
+the files included, by which file, with their constants and operators, or
+why they cannot be included. F1 shows the keys, like `?`. F2 to F5 work in
 focus mode; an edit or a move ends first.
 
 **Focus.** One unit is highlighted with `▸`. Keys act on it:
@@ -613,7 +654,7 @@ focus mode; an edit or a move ends first.
 | y, n | allow or refuse a command with effects in previews, when the preview asks |
 | Ctrl-S, Ctrl-R | save; run the document for real in the terminal (Enter comes back) |
 | `:` | a command: `:w [file]`, `:load <file>`, `:effects ask\|on\|off`, `:run`, `:clear`, `:q`, `:q!` |
-| F1 (?), F2, F3, F4 | the keys; the chain; `ops:`; `def:` |
+| F1 (?), F2, F3, F4, F5 | the keys; the chain; `ops:`; `def:`; `inc:` |
 | q | quit (with unsaved changes, press q twice) |
 
 **Edit.** The unit gets room above and below. A hint under the line says
@@ -773,8 +814,5 @@ is the hook for control-flow operators such as `parallel` or `switch`.
 
 These are not decided yet:
 
-- Whether a sub-chain runs per item (today: `sum` inside it adds up per item)
-  or over the whole stream.
-- Includes, to share declarations between files.
 - Inline comments: only whole-line `#` comments today, because `#` is common in
   shell lines.
