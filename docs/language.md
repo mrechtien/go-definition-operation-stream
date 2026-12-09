@@ -305,12 +305,35 @@ What `set` can write:
 
 Operations such as `map`, `filter` and `sort` take an
 [expr-lang](https://expr-lang.org/docs/language-definition) expression, which
-uses Go-like syntax. Builtins such as `upper`, `split`, `len`, `filter`, `map`
-and `toJSON` are available, plus:
+uses Go-like syntax.
 
-- `str(x)`: the text form of `x`
-- `sprintf(format, args...)`: Go's `fmt.Sprintf`, with lists and maps
-  formatted as JSON: `sprintf("%03d", it)`
+**Functions.** An expression can call functions: expr-lang's builtins, plus
+two of sot's own. The ones used most:
+
+| For | Functions |
+|---|---|
+| Text | `upper(s)`, `lower(s)`, `trim(s)`, `trimPrefix(s, p)`, `trimSuffix(s, p)`, `split(s, sep)`, `replace(s, old, new)`, `repeat(s, n)`, `indexOf(s, sub)`, `hasPrefix(s, p)`, `hasSuffix(s, p)` |
+| Numbers | `abs(x)`, `round(x)`, `floor(x)`, `ceil(x)`, `max(a, b)`, `min(a, b)` |
+| Conversion | `str(x)`, `string(x)`, `int(x)`, `float(x)`, `type(x)` |
+| Lists | `len(l)`, `first(l)`, `last(l)`, `take(l, n)`, `reverse(l)`, `sort(l)`, `uniq(l)`, `concat(a, b)`, `flatten(l)`, `join(l, sep)`, `sum(l)`, `mean(l)` |
+| Lists, with a predicate | `filter(l, # > 1)`, `map(l, # * 2)`, `count(l, # > 1)`, `any(l, # > 1)`, `all(l, # > 0)`, `find(l, # > 1)`, `groupBy(l, # % 2)`, `sortBy(l, .name)` |
+| Maps | `keys(m)`, `values(m)`, `toPairs(m)`, `fromPairs(l)`, `get(m, key)` |
+| Encoding | `toJSON(x)`, `fromJSON(s)`, `toBase64(s)`, `fromBase64(s)` |
+| Time | `now()`, `date(s)`, `duration(s)` |
+| Formatting | `sprintf(format, args...)` |
+
+- `str(x)` (sot's own) is the text form of `x`, the way values are printed
+  everywhere: numbers as written, lists and maps as JSON. `string(x)` is
+  expr-lang's, with Go's formatting.
+- `sprintf(format, args...)` (sot's own) is Go's `fmt.Sprintf`, with lists
+  and maps formatted as JSON: `sprintf("%03d", it)`.
+- In a predicate, `#` is the element and `.name` a field of it:
+  `filter(it.users, .age > 30)`. The functions `map` and `filter` work on
+  one list inside an expression; the operations `map:` and `filter:` work on
+  the stream.
+
+The rest are in expr-lang's
+[builtin list](https://expr-lang.org/docs/language-definition#builtin-functions).
 
 `map` and `print` differ in what happens to the stream:
 
@@ -326,9 +349,10 @@ and `toJSON` are available, plus:
     other verbs work as in Go;
   - without arguments, the item.
 
-Only operations that take an expression evaluate one; there are no
-placeholders inside values or shell lines. A shell line reads `it`, `ctx`
-and the constants through environment variables (see [Shell commands](#shell-commands)).
+Only operations that take an expression evaluate one, and the `{{ }}` parts
+of a `"double-quoted"` string in one (see [Templates](#params)). A shell line
+has no placeholders: it reads `it`, `ctx` and the constants through
+environment variables (see [Shell commands](#shell-commands)).
 
 ## Sub-chains and ctx
 
@@ -676,11 +700,13 @@ the ctx values the chain set:
 param names in green, constants pink (where declared, and as `def.<name>`),
 `it` bold yellow, `ctx` bold blue with its names blue, strings light gray
 with the `{{ }}` of a template bold orange, numbers and `true`/`false`/`nil`
-tan, comments gray italic, punctuation gray, sections (`def:`, `ops:`,
-`inc:`) bold light purple. In a shell line, `$it` and `$def_<name>` take the
-colors of what they hold. The focused lines are on a dark blue band, lines
-with a problem have a red `✗` in the margin. The colors are 256-color
-codes, in one table (`cmd/sot/theme.go`).
+tan, keys of maps, fields (`it.name`) and the names of a selector pale
+green, functions pale cyan, comments gray italic, punctuation gray,
+sections (`def:`, `ops:`, `inc:`) bold light purple and operators written as
+words (`in`, `and`, `not`, ...) light purple. In a shell line, `$it` and
+`$def_<name>` take the colors of what they hold. The focused lines are on a
+dark blue band, lines with a problem have a red `✗` in the margin. The
+colors are 256-color codes, in one table (`cmd/sot/theme.go`).
 
 The editor works on units. A unit is an operation line together with the
 lines that belong to it: its `- ` value lines (with the notes between them),

@@ -30,6 +30,9 @@ var theme = map[lang.Token]string{
 	lang.Def:       "38;5;176",   // pink
 	lang.DefName:   "38;5;176",   // pink
 	lang.ShellVar:  "38;5;110",   // steel blue: other $vars of a shell line, mostly ctx values
+	lang.Function:  "38;5;152",   // pale cyan: upper(it)
+	lang.Key:       "38;5;150",   // pale green, near the params: keys, fields, selector names
+	lang.WordOp:    "38;5;183",   // light purple, as the keywords: in, and, not, ...
 }
 
 // sgrLine is the background of the focused lines: a dark blue band, apart

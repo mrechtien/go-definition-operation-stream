@@ -48,6 +48,11 @@ const (
 	// ShellVar is a $variable in a shell line other than $it and
 	// $def_<name>, which are It and DefName.
 	ShellVar
+	// Key is a name inside a value: a key of a map ({name: ...}) or a
+	// name in a selector (.a.b).
+	Key
+	// WordOp is an operator written as a word: in, and, or, not, ...
+	WordOp
 )
 
 // Span is a part of a line, From and To in bytes.
@@ -239,6 +244,8 @@ func (h *highlighter) arg(opName, text string, at int, inline bool) {
 	case op.Raw:
 		if d.Shell {
 			h.shell(text, at)
+		} else if d.Name == "select" {
+			h.selectors(text, at)
 		} else if t := strings.TrimSpace(text); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
 			h.expression(text, at) // JSON reads like an expression
 		}
@@ -349,11 +356,17 @@ func (h *highlighter) shell(text string, at int) {
 // expression marks the parts of an expression, and of the {{ }} parts of
 // its strings.
 func (h *highlighter) expression(text string, at int) {
+	// open holds the brackets around i, prev the last byte before i that
+	// is not blank
+	var open []byte
+	prev := byte(0)
 	for i := 0; i < len(text); {
 		c := text[i]
+		start := i
 		switch {
 		case c == ' ' || c == '\t':
 			i++
+			continue
 		case c == '"':
 			i = h.dqString(text, i, at)
 		case c == '\'' || c == '`':
@@ -372,13 +385,91 @@ func (h *highlighter) expression(text string, at int) {
 			for j < len(text) && isWordByte(text[j]) {
 				j++
 			}
-			i = h.word(text, i, j, at)
+			inMap := len(open) > 0 && open[len(open)-1] == '{'
+			switch {
+			case prev == '.' && !(j < len(text) && text[j] == '('):
+				h.add(at+i, at+j, Key) // a field: it.name
+				i = j
+			case inMap && (prev == '{' || prev == ',') && nextByte(text, j) == ':':
+				h.add(at+i, at+j, Key) // a key: {name: ...}
+				i = j
+			case wordOps[text[i:j]] && !(j < len(text) && text[j] == '('):
+				h.add(at+i, at+j, WordOp)
+				i = j
+			default:
+				i = h.word(text, i, j, at)
+			}
 		default:
 			j := i + 1
 			if c == '{' && j < len(text) && text[j] == '{' {
 				j++
 			}
 			h.add(at+i, at+j, Punct)
+			switch c {
+			case '(', '[', '{':
+				open = append(open, c)
+			case ')', ']', '}':
+				if len(open) > 0 {
+					open = open[:len(open)-1]
+				}
+			}
+			i = j
+		}
+		prev = text[i-1]
+		if i-start > 1 && prev != '.' {
+			prev = 'a' // a name, number or string: what matters is its last byte only for .
+		}
+	}
+}
+
+// wordOps are the operators of expressions written as words.
+var wordOps = map[string]bool{
+	"in": true, "and": true, "or": true, "not": true, "matches": true,
+	"contains": true, "startsWith": true, "endsWith": true,
+}
+
+// nextByte is the first byte at or after i that is not blank, or 0.
+func nextByte(text string, i int) byte {
+	for ; i < len(text); i++ {
+		if text[i] != ' ' && text[i] != '\t' {
+			return text[i]
+		}
+	}
+	return 0
+}
+
+// selectors marks select's selectors, separated by ;: names as Key,
+// "quoted" names as String, positions as Literal.
+func (h *highlighter) selectors(text string, at int) {
+	inBrackets := false
+	for i := 0; i < len(text); {
+		c := text[i]
+		switch {
+		case c == ' ' || c == '\t':
+			i++
+		case c == '"':
+			j := skipQuote(text, i)
+			h.add(at+i, at+j, String)
+			i = j
+		case strings.IndexByte(".*[]{}()|:;", c) >= 0:
+			switch c {
+			case '[':
+				inBrackets = true
+			case ']':
+				inBrackets = false
+			}
+			h.add(at+i, at+i+1, Punct)
+			i++
+		default:
+			j := i
+			for j < len(text) && strings.IndexByte(" \t\".*[]{}()|:;", text[j]) < 0 {
+				j++
+			}
+			if inBrackets {
+				h.add(at+i, at+j, Literal)
+			} else {
+				h.add(at+i, at+j, Key)
+			}
 			i = j
 		}
 	}

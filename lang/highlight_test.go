@@ -14,6 +14,7 @@ var tokenNames = map[lang.Token]string{
 	lang.Param: "param", lang.Const: "const", lang.Punct: "p", lang.String: "str",
 	lang.Template: "tpl", lang.Literal: "lit", lang.It: "it", lang.Ctx: "ctx", lang.CtxName: "ctxname",
 	lang.Def: "def", lang.DefName: "defname", lang.Function: "fn", lang.ShellVar: "var",
+	lang.Key: "key", lang.WordOp: "wordop",
 }
 
 // marked renders a line with its spans as [token text].
@@ -47,6 +48,8 @@ func TestHighlight(t *testing.T) {
 		"fromjson: '''",
 		"    {\"a\": 1}",
 		"    '''",
+		"select: .users[].name; .m{(a|\"b c\")}; .l[-1:2]",
+		"filter: it.kind in [\"a\"] and not (ctx.m.x > 0) ? {k: it, v: upper(it.s)} : it",
 	}
 	want := []string{
 		"[comment # lists]",
@@ -60,11 +63,13 @@ func TestHighlight(t *testing.T) {
 		"[op values][p :] [str \"a\"][p ;] [lit 1][p ;] [str text]",
 		"[op map][p :] [fn len][p (][it it][p )] [p >] [lit 2] [p ?] [lit true] [p :] [lit nil]",
 		"[opsref ops.][op get][p :] [param path] [p =] [str \"/x\"]",
-		"    [p -] [param query] [p =] [op merge][p :] [it it][p ;] [p {]a[p :] [lit 1][p }]",
+		"    [p -] [param query] [p =] [op merge][p :] [it it][p ;] [p {][key a][p :] [lit 1][p }]",
 		"[op exec][p :] echo \"[it $it]\" [defname ${def_n}] [var $HOME]",
 		"[op fromjson][p :] [p ''']",
 		"    [str {\"a\": 1}]",
 		"    [p ''']",
+		"[op select][p :] [p .][key users][p [][p ]][p .][key name][p ;] [p .][key m][p {][p (][key a][p |][str \"b c\"][p )][p }][p ;] [p .][key l][p [][lit -1][p :][lit 2][p ]]",
+		"[op filter][p :] [it it][p .][key kind] [wordop in] [p [][str \"a\"][p ]] [wordop and] [wordop not] [p (][ctx ctx][p .][ctxname m][p .][key x] [p >] [lit 0][p )] [p ?] [p {][key k][p :] [it it][p ,] [key v][p :] [fn upper][p (][it it][p .][key s][p )][p }] [p :] [it it]",
 	}
 	got := lang.Highlight(ops.Registry(), lines)
 	for i, l := range lines {
