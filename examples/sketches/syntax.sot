@@ -33,11 +33,11 @@ gather
 # back in one stream: the item as YAML text, parsed
 fromyaml
 
-# per key: insert it, then tell how it went (a ctx value is $name in a
-# shell line)
+# per key: insert it, then tell how it went (a ctx value is $ctx_<name>
+# in a shell line)
 values: "abc"; "cde"; "xyz"
 set: ctx.key = it
-exec: mongo --quiet --eval "db.colAbc.insertOne({xxx: '$key', id: '$id'})" >/dev/null && echo true || echo false
+exec: mongo --quiet --eval "db.colAbc.insertOne({xxx: '$ctx_key', id: '$ctx_id'})" >/dev/null && echo true || echo false
 parallel: receivers = "all"
     filter: it == "true"
         print: "insert of {{ctx.key}} for id {{ctx.id}} succeeded"

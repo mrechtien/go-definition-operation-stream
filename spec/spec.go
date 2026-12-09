@@ -712,7 +712,7 @@ func parseOperationDecl(n *node) (Operation, error) {
 			o.Defaults[name] = value
 			p = name
 		}
-		if err := eval.CheckName(p); err != nil {
+		if err := eval.CheckParam(p); err != nil {
 			return Operation{}, fmt.Errorf("line %d: ops: %s: %w", s.Line, o.Name, err)
 		}
 		if seen[p] {

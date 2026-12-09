@@ -292,6 +292,10 @@ type Arg interface {
 	Rest() (stream.Stage, error)
 	// Pos describes where the step is written, for error messages.
 	Pos() string
+	// Scope returns the params an expression of the step may read by name:
+	// those of the declared operation whose body it is in; none in the
+	// chain.
+	Scope() []string
 }
 
 // Env is what the runtime offers operations. It holds no per-run data.

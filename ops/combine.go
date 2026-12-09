@@ -44,7 +44,7 @@ func buildCombine(kind string, combine func(parts []any) (any, error)) func(op.A
 		}
 		exprs := make([]*eval.Expr, len(srcs))
 		for i, s := range srcs {
-			e, err := eval.Compile(s)
+			e, err := eval.Compile(s, arg.Scope()...)
 			if err != nil {
 				return nil, err
 			}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,10 +18,11 @@ import (
 
 // Expr is a compiled expression, see https://expr-lang.org for the language.
 type Expr struct {
-	src  string
-	prog *vm.Program
-	reqs []string // ctx entries the expression requires
-	defs []string // the constants it requires
+	src    string
+	prog   *vm.Program
+	reqs   []string // ctx entries the expression requires
+	defs   []string // the constants it requires
+	params []string // the params it reads
 }
 
 // functions available in every expression, on top of expr's builtins.
@@ -73,16 +75,16 @@ func (a formatArg) Format(f fmt.State, verb rune) {
 //
 //	ctx.user
 //	"found %d in %s", it, ctx.file
-func CompilePrint(args string) (*Expr, error) {
-	single, err := Compile(args)
+func CompilePrint(args string, params ...string) (*Expr, error) {
+	single, err := Compile(args, params...)
 	if err == nil {
 		if _, literal := single.prog.Node().(*ast.StringNode); !literal {
 			return single, nil
 		}
 	}
-	format, ferr := CompileFormat(args)
+	format, ferr := CompileFormat(args, params...)
 	if ferr != nil && err != nil && !strings.HasPrefix(strings.TrimSpace(args), `"`) {
-		if _, list := Compile("[" + args + "]"); list != nil {
+		if _, list := Compile("["+args+"]", params...); list != nil {
 			return nil, err // not a list of values either: the expression is wrong
 		}
 	}
@@ -95,12 +97,12 @@ func CompilePrint(args string) (*Expr, error) {
 //	"found %d in %s", it, ctx.file
 //
 // A literal format means data can never be taken for formatting verbs.
-func CompileFormat(args string) (*Expr, error) {
+func CompileFormat(args string, params ...string) (*Expr, error) {
 	args = strings.TrimSpace(args)
 	if !strings.HasPrefix(args, `"`) {
 		return nil, fmt.Errorf(`expected a "format" string first, then expressions: "found %%d", it; got %q`, args)
 	}
-	e, err := Compile("sprintf(" + args + ")")
+	e, err := Compile("sprintf("+args+")", params...)
 	if err != nil {
 		if inner := errors.Unwrap(err); inner != nil {
 			err = inner // the expr error, without the sprintf( ) wrapper's source
@@ -117,10 +119,11 @@ func CompileFormat(args string) (*Expr, error) {
 }
 
 // Compile parses and compiles src. Besides functions and names declared
-// with let, it may only refer to `it`, `ctx` and `def`. A "double-quoted"
-// string may hold {{ expression }} parts, replaced by their values in
-// text form.
-func Compile(src string) (*Expr, error) {
+// with let, it may only refer to `it`, `ctx`, `def` and params: the params
+// of the declared operation whose body it is in, read by their bare names.
+// A "double-quoted" string may hold {{ expression }} parts, replaced by
+// their values in text form.
+func Compile(src string, params ...string) (*Expr, error) {
 	src = strings.TrimSpace(src)
 	if src == "" {
 		return nil, fmt.Errorf("empty expression")
@@ -134,13 +137,23 @@ func Compile(src string) (*Expr, error) {
 		return nil, fmt.Errorf("invalid expression %q: %w", src, err)
 	}
 	refs := collect(prog.Node())
-	if len(refs.unknown) > 0 {
-		if refs.unknown[0] == Defs+"s" {
-			return nil, fmt.Errorf("%q: unknown name %q: constants are read as %s.<name> now", src, refs.unknown[0], Defs)
+	var read []string
+	for _, name := range refs.unknown {
+		if slices.Contains(params, name) {
+			if !slices.Contains(read, name) {
+				read = append(read, name)
+			}
+			continue
 		}
-		return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name> or def.<name>", src, refs.unknown[0])
+		if name == Defs+"s" {
+			return nil, fmt.Errorf("%q: unknown name %q: constants are read as %s.<name> now", src, name, Defs)
+		}
+		if len(params) > 0 {
+			return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name>, def.<name> or a param (%s)", src, name, strings.Join(params, ", "))
+		}
+		return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name> or def.<name>", src, name)
 	}
-	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs}, nil
+	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs, params: read}, nil
 }
 
 // MustCompile is Compile for expressions known to be valid.
@@ -157,12 +170,15 @@ func (e *Expr) String() string { return e.src }
 
 // Env returns every name visible to an expression evaluated for it.
 func Env(ctx context.Context, it stream.Item) map[string]any {
-	return map[string]any{It: it.Value, Ctx: CtxOf(ctx).Map(), Defs: DefsOf(ctx)}
+	env := map[string]any{}
+	maps.Copy(env, ParamsOf(ctx))
+	env[It], env[Ctx], env[Defs] = it.Value, CtxOf(ctx).Map(), DefsOf(ctx)
+	return env
 }
 
 // Eval evaluates the expression for it.
 func (e *Expr) Eval(ctx context.Context, it stream.Item) (any, error) {
-	return e.run(it, CtxOf(ctx).Map(), DefsOf(ctx))
+	return e.run(ctx, it, CtxOf(ctx).Map())
 }
 
 // EvalWith evaluates the expression for it with extra values in ctx, which
@@ -173,16 +189,30 @@ func (e *Expr) EvalWith(ctx context.Context, it stream.Item, extra map[string]an
 		c = map[string]any{}
 	}
 	maps.Copy(c, extra)
-	return e.run(it, c, DefsOf(ctx))
+	return e.run(ctx, it, c)
 }
 
-func (e *Expr) run(it stream.Item, c, defs map[string]any) (any, error) {
+func (e *Expr) run(ctx context.Context, it stream.Item, c map[string]any) (any, error) {
+	defs := DefsOf(ctx)
 	env := map[string]any{It: it.Value, Ctx: c, Defs: defs}
+	if len(e.params) > 0 {
+		params := ParamsOf(ctx)
+		for _, name := range e.params {
+			v, ok := params[name]
+			if !ok {
+				return nil, fmt.Errorf("%q: param %s has no value here", e.src, name)
+			}
+			env[name] = v
+		}
+	}
 	for _, name := range e.reqs {
 		if _, ok := c[name]; !ok {
 			hint := ""
 			if _, isConst := defs[name]; isConst {
-				hint = fmt.Sprintf("; %s is a constant: defs.%s", name, name)
+				hint = fmt.Sprintf("; %s is a constant: %s.%s", name, Defs, name)
+			}
+			if _, isParam := ParamsOf(ctx)[name]; isParam {
+				hint = fmt.Sprintf("; %s is a param: read it by name, %s", name, name)
 			}
 			return nil, fmt.Errorf("%q: ctx has no %q (ctx: %s)%s", e.src, name, keys(c), hint)
 		}

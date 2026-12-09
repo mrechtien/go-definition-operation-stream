@@ -112,7 +112,7 @@ func argExpr(arg op.Arg) (*eval.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return eval.Compile(s)
+	return eval.Compile(s, arg.Scope()...)
 }
 
 // argKey compiles an optional expression; without one, the item's value is
@@ -122,14 +122,14 @@ func argKey(arg op.Arg) (valueOf, error) {
 	if err != nil {
 		return nil, err
 	}
-	return keyOf(s)
+	return keyOf(s, arg.Scope())
 }
 
-func keyOf(src string) (valueOf, error) {
+func keyOf(src string, params []string) (valueOf, error) {
 	if src == "" {
 		return func(_ context.Context, it stream.Item) (any, error) { return it.Value, nil }, nil
 	}
-	e, err := eval.Compile(src)
+	e, err := eval.Compile(src, params...)
 	if err != nil {
 		return nil, err
 	}

@@ -21,6 +21,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -370,6 +371,9 @@ type compiler struct {
 	closing map[string]string
 	// incomplete are the steps a draft may still fix, in the order found
 	incomplete []*StepError
+	// scope are the params of the declared operation whose body is being
+	// compiled, which its expressions read by name
+	scope []string
 }
 
 // steps compiles a chain. A step's indented children run as a sub-chain per
@@ -458,7 +462,7 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	if err != nil {
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
-	a := &arg{step: s, elements: elements, rest: rest, c: c}
+	a := &arg{step: s, elements: elements, rest: rest, c: c, scope: c.scope}
 	if def.Input == op.Named {
 		if a.params, err = c.bind(elements, def.Params, s.Op, s); err != nil {
 			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
@@ -490,7 +494,10 @@ func (c *compiler) def(name string) (stream.Stage, error) {
 	}
 	c.building[name] = true
 	defer delete(c.building, name)
+	outer := c.scope
+	c.scope = c.defs[name].Params
 	st, err := c.steps(c.defs[name].Steps)
+	c.scope = outer
 	if err != nil {
 		return nil, fmt.Errorf("op %s: %w", name, err)
 	}
@@ -510,7 +517,8 @@ func child(body stream.Stage) stream.Stage {
 }
 
 // call builds the use of a def: per item, evaluate the params in the
-// caller's view and run the body with a ctx made of the params only.
+// caller's view and run the body with them, read by name, and an empty
+// ctx.
 func (c *compiler) call(d *spec.Operation, s spec.Step) (stream.Stage, error) {
 	fail := func(err error) (stream.Stage, error) {
 		return nil, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
@@ -530,15 +538,16 @@ func (c *compiler) call(d *spec.Operation, s spec.Step) (stream.Stage, error) {
 	}
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		return func(ctx context.Context, yield func(stream.Item) bool) error {
-			scope := eval.NewContext(nil)
+			values := make(map[string]any, len(d.Params))
 			for _, name := range d.Params {
 				v, err := params[name].Eval(ctx, it)
 				if err != nil {
 					return err
 				}
-				scope.Set(name, v)
+				values[name] = v
 			}
-			return body(stream.Items(it))(eval.WithCtx(ctx, scope), yield)
+			inner := eval.WithParams(eval.WithCtx(ctx, eval.NewContext(nil)), values)
+			return body(stream.Items(it))(inner, yield)
 		}
 	}), nil
 }
@@ -588,6 +597,7 @@ type arg struct {
 	params   map[string]op.Value
 	rest     []spec.Step
 	c        *compiler
+	scope    []string
 }
 
 func (a *arg) Branches() ([]stream.Stage, error) {
@@ -608,6 +618,7 @@ func (a *arg) Params() map[string]op.Value { return a.params }
 
 func (a *arg) Elements() []string { return append([]string(nil), a.elements...) }
 func (a *arg) Pos() string        { return spec.At(a.step.File, a.step.Line) }
+func (a *arg) Scope() []string    { return slices.Clone(a.scope) }
 
 func (a *arg) Compile() (stream.Stage, error) {
 	if len(a.step.Children) == 0 {

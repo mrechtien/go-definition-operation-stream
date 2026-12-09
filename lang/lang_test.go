@@ -290,7 +290,7 @@ func TestCompleteContext(t *testing.T) {
 	if got := candidates(complete(s, "map: it + def.")); !reflect.DeepEqual(got, []string{"size"}) {
 		t.Errorf("def. lists the constants: %v", got)
 	}
-	if got := candidates(complete(s, "exec: echo $")); !reflect.DeepEqual(got, []string{"it", "a", "def_size"}) {
+	if got := candidates(complete(s, "exec: echo $")); !reflect.DeepEqual(got, []string{"it", "ctx_a", "def_size"}) {
 		t.Errorf("shell: %v", got)
 	}
 	if c := complete(s, "limit: "); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "literal values") {
@@ -319,8 +319,17 @@ func TestCompleteInDef(t *testing.T) {
 		"    scale: factor",
 		"        set: ctx.half = it / 2",
 	)
-	if got := candidates(complete(s, "        map: ctx.")); !reflect.DeepEqual(got, []string{"factor", "half"}) {
-		t.Errorf("def body sees params and its sets only: %v", got)
+	if got := candidates(complete(s, "        map: ctx.")); !reflect.DeepEqual(got, []string{"half"}) {
+		t.Errorf("a body's ctx holds only its sets: %v", got)
+	}
+	if c := complete(s, "        map: f"); !reflect.DeepEqual(candidates(c), []string{"factor"}) {
+		t.Errorf("a body reads its params by name: %+v", c)
+	}
+	if c := complete(s, "        map: "); !strings.Contains(c.Hint, "params by name: factor") {
+		t.Errorf("the hint names the params: %+v", c)
+	}
+	if got := candidates(complete(s, "        exec: echo $")); !reflect.DeepEqual(got, []string{"it", "factor", "ctx_half", "def_size"}) {
+		t.Errorf("a shell line in a body: %v", got)
 	}
 	if c := complete(s, "    half"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "declares an operation under ops:") {
 		t.Errorf("a line at the level of scale declares one: %+v", c)

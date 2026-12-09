@@ -85,7 +85,7 @@ func TestCompleteShell(t *testing.T) {
 		{"exec: cat .h", ".h", []string{".hidden "}},
 		{"exec: ./", "./", []string{"./run.sh ", "./src/", `./sub\ dir/`}}, // a command: executables and directories
 		{"exec: ls | so", "so", []string{"sotcmd "}},
-		{"exec: echo $na", "na", []string{"name"}},
+		{"exec: echo $ctx_na", "ctx_na", []string{"ctx_name"}},
 		{"exec: echo $HOME/x", "$HOME/x", nil},
 		{"exec: '''\n    cat no", "no", []string{"notes.txt "}},
 		{"    - cat no", "no", []string{"notes.txt "}},

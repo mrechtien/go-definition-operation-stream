@@ -17,8 +17,8 @@ ops:
     # query has a default, so it may be left out: ops.get: path = "/users"
     get: path; query = {}
         http:
-            - url = def.api + ctx.path
-            - query = ctx.query
+            - url = def.api + path
+            - query = query
             - headers = merge: def.headers; {"user-agent": def.agent}
         fromjson
 

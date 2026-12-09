@@ -210,7 +210,7 @@ func buildFirst(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	match := func(context.Context, stream.Item) (bool, error) { return true, nil }
 	if src != "" {
-		e, err := eval.Compile(src)
+		e, err := eval.Compile(src, arg.Scope()...)
 		if err != nil {
 			return nil, err
 		}

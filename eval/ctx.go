@@ -92,6 +92,23 @@ func DefsOf(ctx context.Context) map[string]any {
 	return map[string]any{}
 }
 
+type paramsKey struct{}
+
+// WithParams returns a context in which the body of a declared operation
+// reads params, its params by name. They replace those of an outer call.
+func WithParams(ctx context.Context, params map[string]any) context.Context {
+	return context.WithValue(ctx, paramsKey{}, params)
+}
+
+// ParamsOf returns the params of the declared operation running in ctx;
+// none outside of one.
+func ParamsOf(ctx context.Context) map[string]any {
+	if p, ok := ctx.Value(paramsKey{}).(map[string]any); ok {
+		return p
+	}
+	return map[string]any{}
+}
+
 // WithCtx returns a context whose chain level uses c.
 func WithCtx(ctx context.Context, c *Context) context.Context {
 	return context.WithValue(ctx, ctxKey{}, c)

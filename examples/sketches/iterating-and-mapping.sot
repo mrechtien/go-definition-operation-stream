@@ -12,13 +12,14 @@ def:
 ops:
     # one item per entry of a map: {key, value}
     entries: m
-        map: ctx.m
+        map: m
         flatten
 
-# for each value, a command per item: the item is $it there
+# for each value, a command per item: the item is $it there, a ctx value
+# $ctx_<name>
 values: 1; 2; 3; 4
 set: ctx.someId = it
-exec: echo "GET https://host:8989/$someId"
+exec: echo "GET https://host:8989/$ctx_someId"
 collect
 
 # for each pair of values: every value of other per value of some-id

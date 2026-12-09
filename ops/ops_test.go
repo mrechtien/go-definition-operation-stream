@@ -141,7 +141,7 @@ func TestCommands(t *testing.T) {
 		{"noneMatch", "range: 1..3\nnoneMatch: it > 3", "true"},
 		{"after terminal", "range: 1..4\ncount\nmap: it * 2", "8"},
 		{"exec source", "exec: printf 'x\\ny'\nlines", "x|y"},
-		{"exec line is not split", "values: abc\nset: ctx.k = 'v'\nexec: tr a-z A-Z; printf '%s' \"-$it-$k\"", "ABC-abc-v"},
+		{"exec line is not split", "values: abc\nset: ctx.k = 'v'\nexec: tr a-z A-Z; printf '%s' \"-$it-$ctx_k\"", "ABC-abc-v"},
 		{"exec env", "range: 1..2\nexec: echo $((it * 2))", "2|4"},
 		{"exec env is not code", "values: \"a'b; echo x\"\nexec: printf '%s' \"$it\"", "a'b; echo x"},
 		{"join quoted", "range: 1..3\njoin: \" \"", "1 2 3"},
@@ -284,7 +284,7 @@ def:
 ops:
     inner: p
         set: ctx.local = 1
-        map: ctx.p + str(it) + str(ctx.local)
+        map: p + str(it) + str(ctx.local)
 map: 1..def.n
 flatten
 set: ctx.mine = it
@@ -542,7 +542,7 @@ func TestIncludes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("lib/math.sot", "def:\n    factor=map: 2 + 1\nops:\n    scale: by\n        map: it * ctx.by\n# runs on its own, not when included\nvalues: 100\n")
+	write("lib/math.sot", "def:\n    factor=map: 2 + 1\nops:\n    scale: by\n        map: it * by\n# runs on its own, not when included\nvalues: 100\n")
 	write("lib/broken.sot", "ops:\n    bad\n        map: def.gone\n")
 	write("main.sot", "inc:\n    - lib/math.sot\nrange: 1..2\nops.scale: by = def.factor\n")
 	run := func(file string, vars map[string]any) (string, error) {

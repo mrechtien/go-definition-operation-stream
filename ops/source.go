@@ -43,7 +43,7 @@ func sources() []op.Def {
 		},
 		{
 			Name: "exec", Kind: op.Initiating, Arity: op.OneValue, Input: op.Raw, Shell: true, Effects: true, Usage: "<shell line>",
-			Doc:   "run a shell line per item and emit its stdout; the item is its stdin, `it` and ctx values are in its environment",
+			Doc:   "run a shell line per item and emit its stdout; the item is its stdin, $it, $ctx_<name>, $def_<name> and params are in its environment",
 			Build: buildExec,
 		},
 	}
@@ -229,15 +229,18 @@ func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
 	}), nil
 }
 
-// commandEnv is the process environment plus `it`, every ctx value and
-// every constant, as text: a shell line reads them as "$it", "$name" and
-// "$def_name", and the shell does the quoting.
+// commandEnv is the process environment plus `it`, every ctx value, every
+// constant and the params, as text: a shell line reads them as "$it",
+// "$ctx_name", "$def_name" and "$param", and the shell does the quoting.
 func commandEnv(ctx context.Context, it stream.Item) []string {
 	env := os.Environ()
 	for name, v := range eval.DefsOf(ctx) {
 		env = append(env, eval.ShellDefs+name+"="+eval.Text(v))
 	}
 	for name, v := range eval.CtxOf(ctx).Map() {
+		env = append(env, eval.ShellCtx+name+"="+eval.Text(v))
+	}
+	for name, v := range eval.ParamsOf(ctx) {
 		env = append(env, name+"="+eval.Text(v))
 	}
 	return append(env, eval.It+"="+eval.Text(it.Value))

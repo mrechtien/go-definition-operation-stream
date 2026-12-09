@@ -96,7 +96,7 @@ func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 	v := &value{param: p, text: text}
 	line, opensBlock, isOp, err := spec.OperationValue(text, s.Line)
 	if !isOp {
-		if v.expr, err = eval.Compile(text); err != nil {
+		if v.expr, err = eval.Compile(text, c.scope...); err != nil {
 			return nil, fmt.Errorf("param %s: %w", p.Name, err)
 		}
 		if lit, ok := v.expr.Literal(); ok {

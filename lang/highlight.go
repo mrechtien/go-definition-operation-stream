@@ -45,8 +45,8 @@ const (
 	DefName
 	// Function is a function called in an expression.
 	Function
-	// ShellVar is a $variable in a shell line other than $it and
-	// $def_<name>, which are It and DefName.
+	// ShellVar is a $variable in a shell line other than $it, $ctx_<name>,
+	// $def_<name> and a param: one of the environment.
 	ShellVar
 	// Key is a name inside a value: a key of a map ({name: ...}) or a
 	// name in a selector (.a.b).
@@ -90,6 +90,9 @@ type highlighter struct {
 	// lastOp is the operation of the last operation line, which - lines
 	// belong to
 	lastOp string
+	// params are those of the operation declared last under ops:, which
+	// its body reads by name
+	params map[string]bool
 }
 
 func (h *highlighter) add(from, to int, t Token) {
@@ -119,7 +122,7 @@ func (h *highlighter) line(l string) {
 		return
 	}
 	if at == 0 {
-		h.section = ""
+		h.section, h.params = "", nil
 		name, rest, ok := strings.Cut(trimmed, ":")
 		if ok && strings.TrimSpace(rest) == "" && (name == spec.KeywordConsts || name == spec.KeywordOperation || name == spec.KeywordIncludes) {
 			h.section, h.declIndent = name, -1
@@ -166,12 +169,18 @@ func (h *highlighter) constant(text string, at int) {
 func (h *highlighter) declaration(text string, at int) {
 	name, rest, hasColon := strings.Cut(text, ":")
 	h.add(at, at+len(strings.TrimRight(name, " ")), Operation)
+	h.params = nil
 	if !hasColon {
 		return
 	}
 	colon := at + len(name)
 	h.add(colon, colon+1, Punct)
-	h.params(rest, colon+1, true)
+	h.paramList(rest, colon+1, true)
+	h.params = map[string]bool{}
+	for _, p := range paramParts(rest) {
+		name, _, _ := strings.Cut(rest[p.from:p.to], "=")
+		h.params[strings.TrimSpace(name)] = true
+	}
 }
 
 // chainLine is an operation line, or a - line of the one above.
@@ -222,7 +231,7 @@ func (h *highlighter) blockOpener(rest string, at int) {
 // (inline), or on a - line.
 func (h *highlighter) arg(opName, text string, at int, inline bool) {
 	if _, called := spec.CalledDef(opName); called {
-		h.params(text, at, false)
+		h.paramList(text, at, false)
 		return
 	}
 	d, ok := h.reg.Lookup(opName)
@@ -232,7 +241,7 @@ func (h *highlighter) arg(opName, text string, at int, inline bool) {
 	}
 	switch d.Input {
 	case op.Named:
-		h.params(text, at, false)
+		h.paramList(text, at, false)
 	case op.Expression:
 		h.expression(text, at)
 	case op.Values:
@@ -252,8 +261,8 @@ func (h *highlighter) arg(opName, text string, at int, inline bool) {
 	}
 }
 
-// params is name = value; ... , or in a declaration also bare names.
-func (h *highlighter) params(text string, at int, decl bool) {
+// paramList is name = value; ... , or in a declaration also bare names.
+func (h *highlighter) paramList(text string, at int, decl bool) {
 	for _, p := range paramParts(text) {
 		part := text[p.from:p.to]
 		lead := len(part) - len(strings.TrimLeft(part, " "))
@@ -346,6 +355,13 @@ func (h *highlighter) shell(text string, at int) {
 				tok = It
 			case strings.HasPrefix(name, eval.ShellDefs):
 				tok = DefName
+			case strings.HasPrefix(name, eval.ShellCtx) && len(name) > len(eval.ShellCtx):
+				// $ctx_ like ctx, the name like the names read from it
+				head := strings.Index(text[i:j], eval.ShellCtx) + len(eval.ShellCtx)
+				h.add(at+i, at+i+head, Ctx)
+				tok, i = CtxName, i+head
+			case h.params[name]:
+				tok = Param
 			}
 			h.add(at+i, at+j, tok)
 			i = j - 1
@@ -507,6 +523,8 @@ func (h *highlighter) word(text string, i, j, at int) int {
 		h.add(at+i, at+j, Literal)
 	case j < len(text) && text[j] == '(':
 		h.add(at+i, at+j, Function)
+	case h.params[w]:
+		h.add(at+i, at+j, Param)
 	}
 	return j
 }

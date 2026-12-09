@@ -59,7 +59,7 @@ func buildSet(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	sets := make([]*eval.Assignment, len(el))
 	for i, e := range el {
-		if sets[i], err = eval.ParseAssignment(e); err != nil {
+		if sets[i], err = eval.ParseAssignment(e, arg.Scope()...); err != nil {
 			return nil, err
 		}
 	}
@@ -153,9 +153,9 @@ func buildPrint(arg op.Arg, env op.Env) (stream.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	what, _ := keyOf("") // without arguments: the item
+	what, _ := keyOf("", nil) // without arguments: the item
 	if args != "" {
-		e, err := eval.CompilePrint(args)
+		e, err := eval.CompilePrint(args, arg.Scope()...)
 		if err != nil {
 			return nil, err
 		}

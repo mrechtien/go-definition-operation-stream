@@ -14,7 +14,7 @@ ops:
 
     # the item between prefix and suffix
     wrap: prefix; suffix
-        map: ctx.prefix + it + ctx.suffix
+        map: prefix + it + suffix
 
 values: "a"; "b"
 ops.shout

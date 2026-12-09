@@ -146,7 +146,8 @@ A value is one of:
   caller's `ctx`. Its one item is the value, several are a list, none is an
   error. A
   command there has effects like any other: previews ask first.
-- **an expression,** evaluated per item, which sees `it`, `ctx` and `def`.
+- **an expression,** evaluated per item, which sees `it`, `ctx` and `def`,
+  and in the body of a declared operation its params.
 
 A `;` starts a new param only when `name =` follows it, so an operation line
 keeps its own `;`: in the example above, `merge:` gets both maps.
@@ -230,7 +231,8 @@ ops:
   always clear: `ops.name: param1 = <value>; param2 = <value>`, or each
   param on a `- ` line (see [Params](#params)). A param may have a default,
   `name: path; query = {}`, and is then optional; the others are required.
-  An operation without params is called as `ops.name` alone.
+  An operation without params is called as `ops.name` alone. The body reads
+  the params by name, see [Declared operations](#declared-operations-ops).
 
 A step that reads a constant or calls an operation that is not declared is an
 error, found before anything runs: `sot check` and `sot run` refuse the
@@ -246,12 +248,13 @@ does not run until they are fixed.
 
 ## it and ctx
 
-Every step sees three names:
+Every step sees three names, and in the body of a declared operation also
+its params (see [Declared operations](#declared-operations-ops)):
 
 - `it`: the current item's value. It is read-only: `map` is how an item
   changes, and `set: it = ...` is an error.
 - `ctx`: the context, a map of named values. There is one per chain level, not
-  per item. It starts empty (in a declared operation: with its params) and holds whatever
+  per item. It starts empty (in a declared operation too) and holds whatever
   `set` puts there. Every step of the chain shares it, so what `set` puts in
   `ctx` for one item, the next items see.
 - `def`: the constants declared under `def:`, read-only and the same in
@@ -299,6 +302,8 @@ What `set` can write:
   when read, so `set: id = ...` is an error (write `set: ctx.id = ...`).
   `it`, `ctx` and `def` are reserved names, so `set: it = ...`, `ctx.it`
   and a constant named `def` are errors too, and `it` always means the item.
+  A declared operation's params are read-only as well: `set: factor = ...`
+  is an error in its body.
 - **Values never change in place:** setting inside a list or map copies it.
   So a value from the item (`set: ctx.m = it`, then `ctx.m.a = 1`) changes in
   `ctx` only, never in the item.
@@ -327,10 +332,22 @@ two of sot's own. The ones used most:
   expr-lang's, with Go's formatting.
 - `sprintf(format, args...)` (sot's own) is Go's `fmt.Sprintf`, with lists
   and maps formatted as JSON: `sprintf("%03d", it)`.
-- In a predicate, `#` is the element and `.name` a field of it:
-  `filter(it.users, .age > 30)`. The functions `map` and `filter` work on
-  one list inside an expression; the operations `map:` and `filter:` work on
-  the stream.
+- The functions with a predicate work on one list, inside an expression.
+  In the predicate, `#` is the list's element and `.name` a field of it;
+  both exist only there. Some of these functions share a name with an
+  operation, but they are not the same thing:
+
+  ```
+  # the operation: keeps or drops the item
+  filter: len(it.users) > 0
+  # the function: still one item, now the list of users over 30
+  map: filter(it.users, .age > 30)
+  # the function: the item becomes the list of their names
+  map: map(it, #.name)
+  ```
+
+  The operations `map:` and `filter:` work on the stream, one item at a
+  time, which is always `it`.
 
 The rest are in expr-lang's
 [builtin list](https://expr-lang.org/docs/language-definition#builtin-functions).
@@ -385,16 +402,38 @@ fresh, empty `ctx`.
 ```
 ops:
     times: factor
-        map: it * ctx.factor
+        map: it * factor
 
 range: 1..3
 ops.times: factor = it + 1
 ```
 
-A call passes the caller's item value as `it`. Each call gets a new `ctx`
-holding only the params, each worked out in the caller's view (a default
-too, so `key = it.id` reads the caller's item). The operation can't see the caller's `ctx`, and nothing it sets comes
-back out; the constants (`def.<name>`) it reads like any step. Declared
+A call passes the caller's item value as `it`, and the params, each worked
+out in the caller's view (a default too, so `key = it.id` reads the
+caller's item). The body reads them by name, the way the call writes them:
+
+| In the body | Is |
+|---|---|
+| `factor` | a param: read-only, the same for the whole call |
+| `it` | the item, as everywhere |
+| `ctx.<name>` | the body's own context: it starts empty |
+| `def.<name>` | a constant, as everywhere |
+
+- **Only in its own body:** a param is visible in the body of the operation
+  that declares it, its sub-chains included, and nowhere else: not in the
+  chain, not in another operation it calls. To pass it on, give it as a
+  param: `ops.times: factor = n`.
+- **Read-only:** to work with a changed value, set a ctx name,
+  `set: ctx.double = factor * 2`.
+- **Reserved names:** since a param is read by its bare name, it can't be
+  named like a function or a word of expressions (`len`, `map`, `count`,
+  `in`, `not`, ...), nor start with `ctx_` or `def_`, which shell lines use
+  (see [Shell commands](#shell-commands)). Such a declaration is an error
+  that says so.
+- In a shell line, a param is `$factor`.
+
+The operation can't see the caller's `ctx`, and nothing it sets comes back
+out. Declared
 operations can call each other, as `ops.<name>` too, but not themselves. One
 can't take the name of a builtin or of another declared operation, not even
 before it has a body: the editor doesn't accept such a line, nor add lines
@@ -441,10 +480,19 @@ one `- path` per line indented below it.
   `exec: for i in 1 2 3; do echo "$i"; done`. Write longer scripts as a
   `'''` block.
 - **Input:** the item's value, as text, is the command's stdin.
-- **Environment:** `it`, every `ctx` value and every constant (as
-  `def_<name>`) are environment variables:
-  `exec: curl -sf "$def_api/users/$it" | jq .name`. The shell does the
-  quoting, so a value can't change the command line.
+- **Environment:** the names of expressions are environment variables, with
+  `_` for the `.`:
+
+  | In an expression | In a shell line |
+  |---|---|
+  | `it` | `$it` |
+  | `ctx.name` | `$ctx_name` |
+  | `def.name` | `$def_name` |
+  | `factor` (a param, in a declared operation) | `$factor` |
+
+  `exec: curl -sf "$def_api/users/$ctx_id" | jq .name`. The shell does the
+  quoting, so a value can't change the command line. Lists and maps come as
+  JSON.
 - **Output:** stdout becomes the item's new value, with a single trailing
   newline removed. Use `lines`, `split`, `fromjson` or `fromyaml` to
   reshape it.
@@ -617,7 +665,7 @@ shape the block when the document loads:
 `parallel: lanes = 1; receivers = "single"`.
 
 ```
-exec: curl -sf "$base/user/42"
+exec: curl -sf "$def_base/user/42"
 fromjson
 parallel:
     map: it.name
@@ -626,8 +674,8 @@ parallel:
 gather
 
 parallel: receivers = "single"  # two mirrors share the downloads
-    exec: curl -sf "$mirror1/$it"
-    exec: curl -sf "$mirror2/$it"
+    exec: curl -sf "$def_mirror1/$it"
+    exec: curl -sf "$def_mirror2/$it"
 gather
 ```
 
@@ -703,10 +751,11 @@ with the `{{ }}` of a template bold orange, numbers and `true`/`false`/`nil`
 tan, keys of maps, fields (`it.name`) and the names of a selector pale
 green, functions pale cyan, comments gray italic, punctuation gray,
 sections (`def:`, `ops:`, `inc:`) bold light purple and operators written as
-words (`in`, `and`, `not`, ...) light purple. In a shell line, `$it` and
-`$def_<name>` take the colors of what they hold. The focused lines are on a
-dark blue band, lines with a problem have a red `✗` in the margin. The
-colors are 256-color codes, in one table (`cmd/sot/theme.go`).
+words (`in`, `and`, `not`, ...) light purple. In a shell line, `$it`,
+`$ctx_<name>`, `$def_<name>` and params take the colors of what they
+hold. The focused lines are on a dark blue band, lines with a problem have
+a red `✗` in the margin. The colors are 256-color codes, in one table
+(`cmd/sot/theme.go`).
 
 The editor works on units. A unit is an operation line together with the
 lines that belong to it: its `- ` value lines (with the notes between them),
@@ -812,7 +861,7 @@ by kind, has descriptions, and also offers the declared operations (as
 call. After `ctx`, `.` is typed as usual
 and lists the ctx names known there: the names `set` binds in the steps
 above, in the same chain and the chains around it, and inside a declared operation only its
-params and sets. After `def`, it lists the constants. In a list, Tab, Shift-Tab and the
+own sets. There, a name being typed also offers the params. After `def`, it lists the constants. In a list, Tab, Shift-Tab and the
 arrows step through the candidates, Enter takes one and Esc closes it.
 
 **`$` lists the constants.** In an expression (`map`, `filter`, the value
@@ -820,7 +869,8 @@ of `set`, an `ops.<name>` call's `param = ...`), `$` lists the constants declare
 under `def:` anywhere in the document, with their values; taking one
 writes `def.<name>` in place of the `$`. Typing on filters the list
 (`$si`). Within a string literal, `$` is just typed. In a shell line, `$`
-lists `$it`, the ctx names and the constants as `$def_<name>`.
+lists `$it`, the params, the ctx names as `$ctx_<name>` and the constants
+as `$def_<name>`.
 
 **Constant lines.** In a `def:` line, after `name=`, an operation line is
 completed like one in the chain (`n=ex` and Tab gives `n=exec: `); for a

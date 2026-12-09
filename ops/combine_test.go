@@ -17,7 +17,7 @@ func TestMergeAndConcat(t *testing.T) {
 		{"concat at the start", "concat: [1]; [2, 3]; 4..5\ntojson", `[1,2,3,4,5]`},
 		{"concat the item first", "values: [1]\nconcat: it; [0]\ntojson", `[1,0]`},
 		{"the item only if written", "values: {\"a\": 1}\nmerge: {b: 2}\ntojson", `{"b":2}`},
-		{"in a param", "ops:\n    show: m\n        map: ctx.m\nvalues: 1\nops.show: m = merge: {a: 1}; {b: it}\ntojson", `{"a":1,"b":1}`},
+		{"in a param", "ops:\n    show: m\n        map: m\nvalues: 1\nops.show: m = merge: {a: 1}; {b: it}\ntojson", `{"a":1,"b":1}`},
 		{"in a constant", "def:\n    l=concat: [1]; [2]\nvalues: 1\nmap: def.l\ntojson", `[1,2]`},
 	}
 	for _, c := range cases {

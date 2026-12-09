@@ -9,17 +9,18 @@ def:
     size=3
 
 # ops: once, each operation below it as name: params, its body below that.
-# Inside, ctx holds only the params - nothing from the caller leaks in. The
-# caller's item arrives as `it`. A chain calls it as ops.<name>; the
-# constants are def.<name>, read-only, everywhere.
+# Inside, the params are read by name, read-only, and ctx starts empty -
+# nothing from the caller leaks in. The caller's item arrives as `it`. A
+# chain calls it as ops.<name>; the constants are def.<name>, read-only,
+# everywhere.
 ops:
     times: factor
-        map: it * ctx.factor
+        map: it * factor
 
     # an operation can use the others
     row: n
         set: ctx.row = it
-        map: 1..ctx.n
+        map: 1..n
         flatten
         ops.times: factor = ctx.row
         collect

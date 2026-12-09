@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,16 +44,18 @@ type key struct {
 }
 
 // ParseAssignment reads `target = expr` or `target += expr`.
-func ParseAssignment(s string) (*Assignment, error) {
+// params are the params of the declared operation it is in, which the
+// value and positions may read.
+func ParseAssignment(s string, params ...string) (*Assignment, error) {
 	lhs, add, rhs, ok := splitAssignment(s)
 	if !ok {
 		return nil, fmt.Errorf("expected %s; got %q", SetForm, strings.TrimSpace(s))
 	}
-	a, err := parseTarget(strings.TrimSpace(lhs))
+	a, err := parseTarget(strings.TrimSpace(lhs), params)
 	if err != nil {
 		return nil, err
 	}
-	if a.value, err = Compile(rhs); err != nil {
+	if a.value, err = Compile(rhs, params...); err != nil {
 		return nil, err
 	}
 	a.add = add
@@ -96,7 +99,7 @@ func splitAssignment(s string) (lhs string, add bool, rhs string, ok bool) {
 	return "", false, "", false
 }
 
-func parseTarget(lhs string) (*Assignment, error) {
+func parseTarget(lhs string, params []string) (*Assignment, error) {
 	wrong := func(why string) (*Assignment, error) {
 		return nil, fmt.Errorf("cannot set %q: %s", lhs, why)
 	}
@@ -128,6 +131,9 @@ func parseTarget(lhs string) (*Assignment, error) {
 			if root == Defs {
 				return wrong("defs are constants, read-only: declare them under def:, or set a ctx name instead")
 			}
+			if slices.Contains(params, root) {
+				return wrong(fmt.Sprintf("%s is a param, read-only; set a ctx name instead, %s.<name>", root, Ctx))
+			}
 			if root != Ctx {
 				return wrong(fmt.Sprintf("write %s.%s: a ctx name is always written %s.<name>, as when it is read", Ctx, lhs, Ctx))
 			}
@@ -147,7 +153,7 @@ func parseTarget(lhs string) (*Assignment, error) {
 			}
 			a := &Assignment{Name: root}
 			for _, p := range props {
-				k, err := pathKey(p)
+				k, err := pathKey(p, params)
 				if err != nil {
 					return nil, fmt.Errorf("cannot set %q: %w", lhs, err)
 				}
@@ -163,14 +169,14 @@ func parseTarget(lhs string) (*Assignment, error) {
 	}
 }
 
-func pathKey(n ast.Node) (key, error) {
+func pathKey(n ast.Node, params []string) (key, error) {
 	switch c := n.(type) {
 	case *ast.StringNode:
 		return key{lit: c.Value}, nil
 	case *ast.IntegerNode:
 		return key{lit: c.Value}, nil
 	}
-	e, err := Compile(n.String())
+	e, err := Compile(n.String(), params...)
 	if err != nil {
 		return key{}, err
 	}

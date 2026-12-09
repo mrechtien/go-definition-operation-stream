@@ -288,7 +288,7 @@ func (c completer) expression(text string) Completion {
 	if m == nil {
 		return Completion{}
 	}
-	out := Completion{Prefix: m[1]}
+	out := Completion{Prefix: m[1], Candidates: c.paramNames("", m[1])}
 	for _, cand := range []Candidate{
 		{Value: eval.It, Description: "the item", Group: GroupContext},
 		{Value: eval.Ctx + ".", Description: "the item's context", Group: GroupContext},
@@ -323,9 +323,15 @@ func (c completer) shell(text string) Completion {
 		text = strings.TrimPrefix(text, `'''`)
 	}
 	if m := shellVar.FindStringSubmatch(text); m != nil {
-		out := c.ctxNames(m[1])
+		out := Completion{Prefix: m[1]}
 		if strings.HasPrefix(eval.It, m[1]) {
-			out.Candidates = append([]Candidate{{Value: eval.It, Description: "the item", Group: GroupContext}}, out.Candidates...)
+			out.Candidates = append(out.Candidates, Candidate{Value: eval.It, Description: "the item", Group: GroupContext})
+		}
+		out.Candidates = append(out.Candidates, c.paramNames("", m[1])...)
+		for _, n := range c.visible() {
+			if name := eval.ShellCtx + n.name; strings.HasPrefix(name, m[1]) {
+				out.Candidates = append(out.Candidates, Candidate{Value: name, Description: "ctx." + n.name + " (" + n.from + ")", Group: GroupContext})
+			}
 		}
 		for _, k := range c.consts() {
 			if name := eval.ShellDefs + k.Name; strings.HasPrefix(name, m[1]) {
@@ -400,7 +406,20 @@ func (c completer) consts() []spec.Const {
 }
 
 func (c completer) exprSyntax() string {
-	return "an expression: `it` is the item, `ctx.<name>` its context (" + c.ctxSummary("ctx.") + "), `def.<name>` a constant ($ lists them)"
+	return "an expression: `it` is the item, `ctx.<name>` its context (" + c.ctxSummary("ctx.") + "), `def.<name>` a constant ($ lists them)" + c.paramSummary("")
+}
+
+// paramSummary names the params a body reads, as prefix + name; "" outside
+// of a body.
+func (c completer) paramSummary(prefix string) string {
+	params := c.params()
+	if len(params) == 0 {
+		return ""
+	}
+	for i, p := range params {
+		params[i] = prefix + p
+	}
+	return ", params by name: " + strings.Join(params, ", ")
 }
 
 // inString reports whether the end of an expression is inside a string
@@ -432,7 +451,7 @@ func or(hint, alt string) string {
 }
 
 func (c completer) shellSyntax() string {
-	return "a shell line, not split: $it is the item, $<name> a ctx value (" + c.ctxSummary("$") + "), $" + eval.ShellDefs + "<name> a constant"
+	return "a shell line, not split: $it is the item, $" + eval.ShellCtx + "<name> a ctx value (" + c.ctxSummary("$"+eval.ShellCtx) + "), $" + eval.ShellDefs + "<name> a constant" + c.paramSummary("$")
 }
 
 func (c completer) ctxSummary(prefix string) string {
@@ -450,18 +469,35 @@ func (c completer) ctxSummary(prefix string) string {
 // ctxName is a name in ctx and where it comes from.
 type ctxName struct{ name, from string }
 
+// params returns the params a new line at the completer's indentation
+// reads by name: those of the declared operation whose body it goes into.
+func (c completer) params() []string {
+	if !c.inDef() {
+		return nil
+	}
+	params, _ := c.defBody(c.doc.EndsInDef)
+	return params
+}
+
+// paramNames completes the params, as replace + name.
+func (c completer) paramNames(replace, prefix string) []Candidate {
+	var out []Candidate
+	for _, p := range c.params() {
+		if strings.HasPrefix(p, prefix) {
+			out = append(out, Candidate{Value: replace + p, Description: "param of " + c.doc.EndsInDef + ", read-only", Group: GroupParams})
+		}
+	}
+	return out
+}
+
 // visible returns the ctx names a new line at the completer's indentation
 // can rely on: the `set` names of the steps before it in its chain and the
-// chains around it. Inside a def, only its params and sets.
+// chains around it. Inside a def, only its own sets: its ctx starts empty.
 func (c completer) visible() []ctxName {
 	var names []ctxName
 	steps := c.doc.Steps
 	if c.inDef() {
-		var params []string
-		params, steps = c.defBody(c.doc.EndsInDef)
-		for _, p := range params {
-			names = append(names, ctxName{p, "param"})
-		}
+		_, steps = c.defBody(c.doc.EndsInDef)
 	}
 	for len(steps) > 0 {
 		for _, st := range steps {
