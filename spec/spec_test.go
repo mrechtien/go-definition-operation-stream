@@ -84,19 +84,19 @@ func TestSplitValues(t *testing.T) {
 
 func TestBlockValues(t *testing.T) {
 	doc, err := Parse(`
-exec: """
+exec: '''
     for i in 1 2; do
       echo "$i"
     done
     # not a comment
     - not a value
-    """
+    '''
 values:
     - one
-    - """
+    - '''
       two
         lines
-      """
+      '''
     - three
 `)
 	if err != nil {
@@ -109,8 +109,16 @@ values:
 	if got := doc.Steps[1].Values; !reflect.DeepEqual(got, []string{"one", "two\n  lines", "three"}) {
 		t.Fatalf("values: got %q", got)
 	}
-	if _, err := Parse("exec: \"\"\"\n    echo\n"); err == nil {
-		t.Fatal(`an unclosed """ must fail`)
+	if _, err := Parse("exec: '''\n    echo\n"); err == nil {
+		t.Fatal(`an unclosed ''' must fail`)
+	}
+	// double quotes, also three of them, are content
+	doc, err = Parse("fromjson: '''\n    {\"a\": \"\"}\n    \"\"\"\n    '''\n")
+	if err != nil || !reflect.DeepEqual(doc.Steps[0].Values, []string{"{\"a\": \"\"}\n\"\"\""}) {
+		t.Fatalf("got %v, %v", doc, err)
+	}
+	if _, err := Parse("exec: \"\"\"\n"); err == nil || !strings.Contains(err.Error(), "no longer used") {
+		t.Errorf("the old form says what changed: %v", err)
 	}
 }
 
@@ -164,10 +172,30 @@ func TestInvalidDocuments(t *testing.T) {
 		"def bad param":     "def: x; 1p\n    count\ncount\n",
 		"def dup param":     "def: x; p; p\n    count\ncount\n",
 		"def named keyword": "def: defs\n    count\ncount\n",
+		"old block":         "exec: \"\"\"\n    echo\n    \"\"\"\n",
+		"old value block":   "values:\n    - \"\"\"\n      a\n      \"\"\"\n",
 	}
 	for name, src := range cases {
 		if _, err := Parse(src); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+func TestBlockSpans(t *testing.T) {
+	src := "exec: '''\n    a\n    '''\nvalues:\n    - x\n    - '''\n      # content\n      '''\nmap: it\n"
+	doc, _, err := ParseDraft(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Span{{1, 3}, {6, 8}}; !reflect.DeepEqual(doc.Blocks, want) {
+		t.Errorf("blocks %v, want %v", doc.Blocks, want)
+	}
+	doc, pending, err := ParseDraft("values: 1\nexec: '''\n    echo\n")
+	if err != nil || pending.Block != 2 {
+		t.Fatalf("pending %+v, %v", pending, err)
+	}
+	if want := []Span{{2, 3}}; !reflect.DeepEqual(doc.Blocks, want) {
+		t.Errorf("open block %v, want %v", doc.Blocks, want)
 	}
 }

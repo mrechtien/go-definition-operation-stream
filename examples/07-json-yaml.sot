@@ -1,0 +1,25 @@
+#
+# fromjson and fromyaml parse each item, or the text given after the colon:
+# then they need no source before them. select picks parts of the result.
+#
+#   sot run examples/07-json-yaml.sot
+#
+
+# given YAML
+fromyaml: '''
+    services:
+      - name: api
+        replicas: 3
+        config: '{"port": 8080}'
+      - name: worker
+        replicas: 2
+        config: '{}'
+    '''
+# one item per service
+select: .services[]
+set: ctx.name = it.name
+    - ctx.replicas = it.replicas
+# parse each service's config as JSON
+map: it.config
+fromjson
+map: ctx.name + ": " + str(ctx.replicas) + " replicas" + (it.port != nil ? ", port " + str(it.port) : "")

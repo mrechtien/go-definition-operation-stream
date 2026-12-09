@@ -18,23 +18,26 @@ func intermediates() []op.Def {
 	E, V := op.Expression, op.Values
 	return []op.Def{
 		// mapping
-		{Name: "map", Kind: op.Intermediate, Input: E, Usage: "<expr>", Doc: "replace each value with the result of the expression", Build: buildMap},
-		{Name: "set", Kind: op.Intermediate, Input: E, Usage: "<name> = <expr>", Doc: "put a value into the item's ctx; one binding per line", Build: buildSet},
-		{Name: "fromjson", Kind: op.Intermediate, Doc: "parse each value as JSON", Build: buildFromJSON},
-		{Name: "tojson", Kind: op.Intermediate, Doc: "encode each value as a JSON string", Build: buildToJSON},
-		{Name: "lines", Kind: op.Intermediate, Doc: "split each value into one item per line", Build: buildLines},
-		{Name: "split", Kind: op.Intermediate, Input: V, Usage: "[separator]", Doc: "split each value at the separator (default: whitespace)", Build: buildSplit},
-		{Name: "flatten", Kind: op.Intermediate, Doc: "emit the elements of a list, or {key, value} entries of a map", Build: buildFlatten},
-		{Name: "print", Kind: op.Intermediate, Input: E, Usage: "[expr]", Doc: "print the expression's result (default: the item) and pass the item on unchanged", Build: buildPrint},
+		{Name: "map", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Usage: "<expr>", Doc: "replace each value with the result of the expression", Build: buildMap},
+		{Name: "set", Kind: op.Intermediate, Input: E, Usage: "ctx.<name> = | += <expr>", Doc: "put a value into the chain's ctx, one per line: = binds, += appends or adds, ctx.<name>[<key>] = sets inside a list or map. it is read-only", Build: buildSet},
+		{Name: "fromjson", Kind: op.Intermediate, Input: op.Raw, Usage: "[json]", Doc: "parse each value as JSON; given JSON, emit it parsed instead, one item per value (no source needed)", Build: buildParse("JSON", parseJSON)},
+		{Name: "fromyaml", Kind: op.Intermediate, Input: op.Raw, Usage: "[yaml]", Doc: "parse each value as YAML, one item per document; given YAML, emit its documents instead (no source needed)", Build: buildParse("YAML", parseYAML)},
+		{Name: "tojson", Kind: op.Intermediate, Arity: op.NoValues, Doc: "encode each value as a JSON string", Build: buildToJSON},
+		{Name: "select", Kind: op.Intermediate, Input: op.Raw, Usage: "<selector>", Doc: `select parts of structured values, one item each: . the item, .a.b a path, .(a|b) several keys, .* every value or element, .l[] .l[i] .l[i:j] list elements, .m{} .m{(k|j)} map entries as {key, value}; "quoted" names`, Build: buildSelect},
+		{Name: "lines", Kind: op.Intermediate, Arity: op.NoValues, Doc: "split each value into one item per line", Build: buildLines},
+		{Name: "split", Kind: op.Intermediate, Arity: op.OneValue, Input: V, Usage: "[separator]", Doc: "split each value at the separator (default: whitespace)", Build: buildSplit},
+		{Name: "flatten", Kind: op.Intermediate, Arity: op.NoValues, Doc: "emit the elements of a list, or {key, value} entries of a map", Build: buildFlatten},
+		{Name: "print", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Usage: `[<expr> | "<format>", <expr>, ...]`, Doc: "print a value as text (lists and maps as JSON), or a line formatted like fmt.Sprintf; default: the item. The item passes on unchanged", Build: buildPrint},
 		// filtering
-		{Name: "filter", Kind: op.Intermediate, Input: E, Usage: "<expr>", Doc: "keep items for which the expression is true", Build: buildFilter},
-		{Name: "distinct", Kind: op.Intermediate, Input: E, Stateful: true, Usage: "[key expr]", Doc: "drop items whose value (or key) was seen before", Build: buildDistinct},
-		{Name: "skip", Kind: op.Intermediate, Input: V, Stateful: true, Usage: "<n>", Doc: "drop the first n items", Build: buildSkip},
-		{Name: "sort", Kind: op.Intermediate, Input: E, Stateful: true, Usage: "[key expr]", Doc: "sort all items by value or key, ascending", Build: buildSort},
-		{Name: "reverse", Kind: op.Intermediate, Stateful: true, Doc: "emit all items in reverse order", Build: buildReverse},
+		{Name: "filter", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Usage: "<expr>", Doc: "keep items for which the expression is true", Build: buildFilter},
+		{Name: "distinct", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Stateful: true, Usage: "[key expr]", Doc: "drop items whose value (or key) was seen before", Build: buildDistinct},
+		{Name: "skip", Kind: op.Intermediate, Arity: op.OneValue, Input: V, Stateful: true, Usage: "<n>", Doc: "drop the first n items", Build: buildSkip},
+		{Name: "sort", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Stateful: true, Usage: "[key expr]", Doc: "sort all items by value or key, ascending", Build: buildSort},
+		{Name: "last", Kind: op.Intermediate, Arity: op.OneValue, Input: V, Stateful: true, Usage: "<n>", Doc: "pass only the last n items, once all items are in", Build: buildLast},
+		{Name: "reverse", Kind: op.Intermediate, Arity: op.NoValues, Stateful: true, Doc: "emit all items in reverse order", Build: buildReverse},
 		// short-circuiting
-		{Name: "limit", Kind: op.Intermediate, Input: V, ShortCircuit: true, Usage: "<n>", Doc: "pass the first n items, then stop", Build: buildLimit},
-		{Name: "takeWhile", Kind: op.Intermediate, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "pass items while the expression is true, then stop", Build: buildTakeWhile},
+		{Name: "limit", Kind: op.Intermediate, Arity: op.OneValue, Input: V, ShortCircuit: true, Usage: "<n>", Doc: "pass the first n items, then stop", Build: buildLimit},
+		{Name: "takeWhile", Kind: op.Intermediate, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "pass items while the expression is true, then stop", Build: buildTakeWhile},
 	}
 }
 
@@ -45,7 +48,7 @@ func buildMap(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
 		v, err := e.Eval(ctx, it)
-		return it.WithValue(v), err
+		return stream.Of(v), err
 	}), nil
 }
 
@@ -54,36 +57,20 @@ func buildSet(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	bindings := make([]eval.Binding, len(el))
+	sets := make([]*eval.Assignment, len(el))
 	for i, e := range el {
-		if bindings[i], err = eval.ParseBinding(e); err != nil {
+		if sets[i], err = eval.ParseAssignment(e); err != nil {
 			return nil, err
 		}
 	}
-	// All expressions see the item as it came in, then all bindings apply.
+	// In order: each line sees what the lines before it set.
 	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
-		vars := it.Vars
-		for _, b := range bindings {
-			v, err := b.Expr.Eval(ctx, it)
-			if err != nil {
+		for _, a := range sets {
+			if err := a.Apply(ctx, it); err != nil {
 				return it, err
 			}
-			vars = vars.With(b.Name, v)
 		}
-		return stream.Item{Value: it.Value, Vars: vars}, nil
-	}), nil
-}
-
-func buildFromJSON(arg op.Arg, _ op.Env) (stream.Stage, error) {
-	if err := noArg(arg); err != nil {
-		return nil, err
-	}
-	return stream.Map(func(_ context.Context, it stream.Item) (stream.Item, error) {
-		var v any
-		if err := json.Unmarshal([]byte(eval.Text(it.Value)), &v); err != nil {
-			return it, fmt.Errorf("invalid JSON: %w", err)
-		}
-		return it.WithValue(v), nil
+		return it, nil
 	}), nil
 }
 
@@ -93,7 +80,7 @@ func buildToJSON(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	return stream.Map(func(_ context.Context, it stream.Item) (stream.Item, error) {
 		b, err := json.Marshal(it.Value)
-		return it.WithValue(string(b)), err
+		return stream.Of(string(b)), err
 	}), nil
 }
 
@@ -126,7 +113,7 @@ func splitter(split func(string) []string) stream.Stage {
 		parts := split(eval.Text(it.Value))
 		items := make([]stream.Item, len(parts))
 		for i, p := range parts {
-			items[i] = it.WithValue(p)
+			items[i] = stream.Of(p)
 		}
 		return stream.Items(items...)
 	})
@@ -143,13 +130,13 @@ func buildFlatten(arg op.Arg, _ op.Env) (stream.Stage, error) {
 			switch rv.Kind() {
 			case reflect.Slice, reflect.Array:
 				for i := 0; i < rv.Len(); i++ {
-					items = append(items, it.WithValue(rv.Index(i).Interface()))
+					items = append(items, stream.Of(rv.Index(i).Interface()))
 				}
 			case reflect.Map:
 				keys := rv.MapKeys()
 				sort.Slice(keys, func(i, j int) bool { return eval.Text(keys[i].Interface()) < eval.Text(keys[j].Interface()) })
 				for _, k := range keys {
-					items = append(items, it.WithValue(map[string]any{"key": k.Interface(), "value": rv.MapIndex(k).Interface()}))
+					items = append(items, stream.Of(map[string]any{"key": k.Interface(), "value": rv.MapIndex(k).Interface()}))
 				}
 			default:
 				return fmt.Errorf("cannot flatten %T, expected a list or map", it.Value)
@@ -162,9 +149,17 @@ func buildFlatten(arg op.Arg, _ op.Env) (stream.Stage, error) {
 // buildPrint writes information about each item without changing the
 // stream: the item that comes in is the item that goes on.
 func buildPrint(arg op.Arg, env op.Env) (stream.Stage, error) {
-	what, err := argKey(arg)
+	args, err := optArg(arg)
 	if err != nil {
 		return nil, err
+	}
+	what, _ := keyOf("") // without arguments: the item
+	if args != "" {
+		e, err := eval.CompilePrint(args)
+		if err != nil {
+			return nil, err
+		}
+		what = e.Eval
 	}
 	return stream.Peek(func(ctx context.Context, it stream.Item) error {
 		v, err := what(ctx, it)
@@ -213,6 +208,14 @@ func buildLimit(arg op.Arg, _ op.Env) (stream.Stage, error) {
 		return nil, err
 	}
 	return stream.Limit(n), nil
+}
+
+func buildLast(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	n, err := argInt(arg)
+	if err != nil {
+		return nil, err
+	}
+	return stream.Last(n), nil
 }
 
 func buildTakeWhile(arg op.Arg, _ op.Env) (stream.Stage, error) {

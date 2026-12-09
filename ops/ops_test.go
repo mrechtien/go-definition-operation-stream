@@ -3,6 +3,9 @@ package ops_test
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -44,22 +47,73 @@ func TestCommands(t *testing.T) {
 		{"values", `values: a; 1; {"k":"v"}`, `a|1|{"k":"v"}`},
 		{"values long form", "values:\n    - x; y\n    - 2.5", "x; y|2.5"},
 		{"values quoted", `values: "a; b"; "line\n2"; "7"`, "a; b|line\n2|7"},
-		{"exec block", "range: 1..2\nexec: \"\"\"\n    n=$it\n    echo $((n * 3))\n    \"\"\"", "3|6"},
+		{"one value as a block", "range: 1..4\nfilter: '''\n    it % 2 == 0\n    '''", "2|4"},
+		{"exec block", "range: 1..2\nexec: '''\n    n=$it\n    echo $((n * 3))\n    '''", "3|6"},
 		{"map filter", "range: 1..6\nfilter: it % 2 == 0\nmap: it * 10", "20|40|60"},
 		{"map with colon", "values: a\nmap: {k: it}\ntojson", `{"k":"a"}`},
-		{"set", "range: 1..2\nset: n = it\n    - tag = 'x'\nmap: ctx.tag + str(ctx.n)", "x1|x2"},
-		{"set sees item as it came in", "values: 1\nset: a = 5\n    - b = ctx?.a ?? 0\nmap: ctx.b", "0"},
+		{"set", "range: 1..2\nset: ctx.n = it\n    - ctx.tag = 'x'\nmap: ctx.tag + str(ctx.n)", "x1|x2"},
+		{"set ctx.name", "range: 1..2\nset: ctx.n = it * 10\n    - ctx.tag = 'x'\nmap: ctx.tag + str(ctx.n)", "x10|x20"},
+		{"set replaces a value", "values: 1\nset: ctx.n = 1\nset: ctx.n = ctx.n + 1\nmap: ctx.n", "2"},
+		{"set lines run in order", "values: 1\nset: ctx.a = 5\n    - ctx.b = ctx.a + it\nmap: ctx.b", "6"},
+		{"ctx is shared by the items", "range: 1..3\nset: ctx.sum = (ctx?.sum ?? 0) + it\nmap: ctx.sum", "1|3|6"},
+		{"append to a list", "set: ctx.seen = []\nrange: 1..3\nset: ctx.seen += it\nmap: ctx.seen\ntojson", "[1]|[1,2]|[1,2,3]"},
+		{"count per key", "set: ctx.n = {}\nvalues: a; b; a\nset: ctx.n[it] = (ctx.n[it] ?? 0) + 1\ncount\nmap: ctx.n\ntojson", `{"a":2,"b":1}`},
+		{"set by position", "set: ctx.l = [1, 2, 3]\n    - ctx.l[-1] = 9\n    - ctx.l[0] += 10\nmap: ctx.l\ntojson", "[11,2,9]"},
+		{"set a path", "set: ctx.u = {\"a\": {\"b\": [1]}}\n    - ctx.u.a.b += 2\n    - ctx.u.a.c = 'x'\nmap: ctx.u\ntojson", `{"a":{"b":[1,2],"c":"x"}}`},
+		{"set does not change the item", "values: {\"a\": 1}\nfromjson\nset: ctx.m = it\n    - ctx.m.a = 2\nmap: [it.a, ctx.m.a]\ntojson", "[1,2]"},
+		{"ctx after a terminal", "range: 1..3\nset: ctx.last = it\ncount\nmap: [it, ctx.last]\ntojson", "[3,3]"},
 		{"lines", "values: a\nmap: it + '\\nb\\n'\nlines", "a|b"},
 		{"split", "values: a,b,,c\nsplit: ,", "a|b||c"},
 		{"split fields", "exec: printf ' a  b '\nsplit", "a|b"},
 		{"flatten list", "values: [1, 2]; [3]\nflatten", "1|2|3"},
 		{"flatten map", `values: {"b": 2, "a": 1}` + "\nflatten\nmap: it.key + '=' + str(it.value)", "a=1|b=2"},
 		{"json", `values: {"a":[1,2]}` + "\ntojson\nfromjson\nmap: it.a\ntojson", "[1,2]"},
+		{"fromjson given", `fromjson: {"a": [1, 2], "b": "x; y"}` + "\nmap: it.b + str(it.a)", "x; y[1,2]"},
+		{"fromjson given lines", "fromjson:\n    - [1, 2]\n    - {\"k\": true}\ntojson", `[1,2]|{"k":true}`},
+		{"fromjson given per item", "range: 1..2\nfromjson: [0]\nmap: [it[0], ctx?.x ?? 0]\ntojson", "[0,0]|[0,0]"},
+		{"fromyaml", "values: a\nmap: 'n: 1\\nl: [x, 2]'\nfromyaml\ntojson", `{"l":["x",2],"n":1}`},
+		{"fromyaml given", "fromyaml: '''\n    name: sot\n    tags:\n      - a\n      - b\n    '''\nmap: it.name + ':' + join(it.tags, ',')", "sot:a,b"},
+		{"fromyaml documents", "fromyaml: '''\n    a: 1\n    ---\n    a: 2\n    '''\nmap: it.a", "1|2"},
+		{"fromyaml inline", "fromyaml: {a: 1, b: [x]}\ntojson", `{"a":1,"b":["x"]}`},
+		{"fromyaml keeps dates and keys", "fromyaml: '''\n    when: 2024-01-02\n    1: one\n    '''\ntojson", `{"1":"one","when":"2024-01-02"}`},
+		{"fromyaml aliases", "fromyaml: '''\n    base: &b {x: 1}\n    copy: *b\n    '''\nmap: it.copy.x", "1"},
+		{"select root", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .\nmap: it.meta.total", "3"},
+		{"select path", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta.total", "3"},
+		{"select without leading dot", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: meta.total", "3"},
+		{"select keys", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta.(total|\"page size\")", "3|10"},
+		{"select missing keys", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta.(total|nope)\ncount", "1"},
+		{"select all elements", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[].name", "ann|bob|cy"},
+		{"select index", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[1].name", "bob"},
+		{"select last", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[-1].name", "cy"},
+		{"select index out of range", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[7].name\ncount", "0"},
+		{"select range", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[0:2].name", "ann|bob"},
+		{"select range open start", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[:1].name", "ann"},
+		{"select range open end", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[1:].name", "bob|cy"},
+		{"select range negative", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[-2:].name", "bob|cy"},
+		{"select range all", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[:].age", "31|27|40"},
+		{"select nested lists", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[].tags[]", "a|b|c"},
+		{"select entries", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta{}\nmap: it.key + '=' + str(it.value)", "a\"q=1|page size=10|total=3"},
+		{"select entries by key", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta{(total|\"page size\")}\nmap: it.key + '=' + str(it.value)", "total=3|page size=10"},
+		{"select one entry", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta{total}\nmap: it.value", "3"},
+		{"select quoted escapes", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta.\"a\\\"q\"", "1"},
+		{"select after entries", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .users[0]{(name|age)}.value", "ann|31"},
+		{"select several", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta.total\n    - .users[0].name", "3|ann"},
+		{"select nil", "fromjson: {\"users\": [{\"name\": \"ann\", \"age\": 31, \"tags\": [\"a\", \"b\"]}, {\"name\": \"bob\", \"age\": 27, \"tags\": []}, {\"name\": \"cy\", \"age\": 40, \"tags\": [\"c\"]}], \"meta\": {\"total\": 3, \"page size\": 10, \"a\\\"q\": 1}}\nselect: .meta.nope.deeper\ncount", "0"},
+		{"select every child", "fromjson: {\"array1\": [{\"a\": 123}, {\"b\": 999}], \"array2\": [{\"a\": 123}, {\"b\": 998}], \"n\": 5}\nselect: .*[1]{}\nmap: it.key + '=' + str(it.value)", "b=999|b=998"},
+		{"select children of lists and maps", "fromjson: {\"array1\": [{\"a\": 123}, {\"b\": 999}], \"array2\": [{\"a\": 123}, {\"b\": 998}], \"n\": 5}\nselect: .(array1|array2).*.*", "123|999|123|998"},
+		{"select root children", "values: [3, 4]\nselect: .*", "3|4"},
+		{"select below * skips other kinds", "fromjson: {\"l\": [1, 2], \"m\": {\"x\": 3}, \"n\": 5}\nselect: .*.*", "1|2|3"},
+		{"select a key named *", "fromjson: {\"*\": 1}\nselect: .\"*\"", "1"},
 		{"distinct", "values: 1; 1; b; b\ndistinct", "1|b"},
 		{"distinct typed", "values: 1\nmap: [it, str(it)]\nflatten\ndistinct", "1|1"},
 		{"distinct key", "values: apple; avocado; banana\ndistinct: it[0:1]", "apple|banana"},
 		{"skip limit", "range: 1..10\nskip: 2\nlimit: 3", "3|4|5"},
 		{"limit 0", "range: 1..10\nlimit: 0", ""},
+		{"last", "range: 1..10\nlast: 3", "8|9|10"},
+		{"last more than there are", "range: 1..2\nlast: 5", "1|2"},
+		{"last 0", "range: 1..3\nlast: 0", ""},
+		{"last then limit", "range: 1..10\nlast: 4\nlimit: 2", "7|8"},
+		{"last per sub-chain", "range: 1..2\n    map: 1..it * 3\n    flatten\n    last: 1", "3|6"},
 		{"takeWhile", "range: 1..10\ntakeWhile: it < 4", "1|2|3"},
 		{"sort", "values: b; c; a\nsort", "a|b|c"},
 		{"sort key", `values: {"n":1}; {"n":3}; {"n":2}` + "\nsort: it.n\nmap: it.n", "1|2|3"},
@@ -86,8 +140,7 @@ func TestCommands(t *testing.T) {
 		{"noneMatch", "range: 1..3\nnoneMatch: it > 3", "true"},
 		{"after terminal", "range: 1..4\ncount\nmap: it * 2", "8"},
 		{"exec source", "exec: printf 'x\\ny'\nlines", "x|y"},
-		{"exec line is not split", "values: abc\nset: k = 'v'\nexec: tr a-z A-Z; printf '%s' \"-$it-$k\"", "ABC-abc-v"},
-		{"exec value line", "values: abc\nexec:\n    - tr a-z A-Z; printf '!'", "ABC!"},
+		{"exec line is not split", "values: abc\nset: ctx.k = 'v'\nexec: tr a-z A-Z; printf '%s' \"-$it-$k\"", "ABC-abc-v"},
 		{"exec env", "range: 1..2\nexec: echo $((it * 2))", "2|4"},
 		{"exec env is not code", "values: \"a'b; echo x\"\nexec: printf '%s' \"$it\"", "a'b; echo x"},
 		{"join quoted", "range: 1..3\njoin: \" \"", "1 2 3"},
@@ -108,7 +161,7 @@ func TestCommands(t *testing.T) {
 
 func TestPrint(t *testing.T) {
 	var printed bytes.Buffer
-	src := "range: 1..3\nset: n = it * 10\nprint: \"item \" + str(it) + \" n=\" + str(ctx.n)\nprint\nfilter: it > 1"
+	src := "range: 1..3\nset: ctx.n = it * 10\nprint: \"item %d n=%d\", it, ctx.n\nprint\nfilter: it > 1"
 	p, err := engine.New(ops.Registry(), op.Env{Stdout: &printed}).Load(src)
 	if err != nil {
 		t.Fatal(err)
@@ -118,13 +171,12 @@ func TestPrint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// print does not change the stream: values and ctx go on as they came
+	// print does not change the stream
 	var got []string
 	for _, it := range items {
-		n, _ := it.Vars.Get("n")
-		got = append(got, eval.Text(it.Value)+"/"+eval.Text(n))
+		got = append(got, eval.Text(it.Value))
 	}
-	if strings.Join(got, "|") != "2/20|3/30" {
+	if strings.Join(got, "|") != "2|3" {
 		t.Fatalf("stream changed: %v", got)
 	}
 	want := "item 1 n=10\n1\nitem 2 n=20\n2\nitem 3 n=30\n3\n"
@@ -135,21 +187,44 @@ func TestPrint(t *testing.T) {
 
 func TestBuildErrors(t *testing.T) {
 	cases := map[string]string{
-		"unknown command": "nope",
-		"bad expression":  "range: 1..2\nmap: it +",
-		"unknown name":    "range: 1..2\nmap: x",
-		"missing expr":    "range: 1..2\nfilter",
-		"too many args":   "range: 1..2\nmap: it\n    - it",
-		"computed bound":  "defs: n=2\nrange: 1..ctx.n",
-		"two exec lines":  "exec: echo a\n    - echo b",
-		"arg not allowed": "range: 1..2\ncount: 3",
-		"bad range":       "range: 1-3",
-		"bad limit":       "range: 1..2\nlimit: -1",
-		"unclosed quote":  "values: \"a",
-		"bad print":       "values: 1\nprint: it +",
-		"bad set":         "range: 1..2\nset: it",
-		"bad sort":        "values: 1\nsort: it.n; up",
-		"bad reduce":      "values: 1\nreduce",
+		"unknown command":        "nope",
+		"bad expression":         "range: 1..2\nmap: it +",
+		"unknown name":           "range: 1..2\nmap: x",
+		"missing expr":           "range: 1..2\nfilter",
+		"too many args":          "range: 1..2\nmap: it\n    - it",
+		"computed bound":         "defs: n=2\nrange: 1..ctx.n",
+		"two exec lines":         "exec: echo a\n    - echo b",
+		"arg not allowed":        "range: 1..2\ncount: 3",
+		"bad range":              "range: 1-3",
+		"bad limit":              "range: 1..2\nlimit: -1",
+		"bad last":               "range: 1..2\nlast: x",
+		"exec value line":        "values: abc\nexec:\n    - tr a-z A-Z",
+		"map value line":         "values: 1\nmap:\n    - it",
+		"count value line":       "values: 1\ncount:\n    - 3",
+		"one value block line":   "values: 1\nfilter:\n    - '''\n    true\n    '''",
+		"select nothing":         "values: 1\nselect",
+		"select bad bracket":     "values: 1\nselect: .a[x]",
+		"select open paren":      "values: 1\nselect: .(a|b",
+		"select open quote":      "values: 1\nselect: .\"a",
+		"select double dot":      "values: 1\nselect: .a..b",
+		"select key of a list":   "values: [1, 2]\nselect: .a",
+		"select [] of a map":     "values: {\"a\": 1}\nselect: .[]",
+		"select {} of a list":    "values: [1]\nselect: .{}",
+		"select * of a number":   "values: {\"a\": 1}\nselect: .a.*",
+		"select {}.value strict": "fromjson: {\"l\": [1, 2], \"n\": 5}\nselect: .{}.value[1]",
+		"select *name":           "values: {\"a\": 1}\nselect: .*a",
+		"last without n":         "range: 1..2\nlast",
+		"unclosed quote":         "values: \"a",
+		"bad print":              "values: 1\nprint: it +",
+		"bad set":                "range: 1..2\nset: it",
+		"set it":                 "range: 1..2\nset: it = 1",
+		"set it path":            "range: 1..2\nset: it.a = 1",
+		"set ctx.it":             "range: 1..2\nset: ctx.it = 1",
+		"set optional":           "range: 1..2\nset: ctx?.a = 1",
+		"bad sort":               "values: 1\nsort: it.n; up",
+		"bad reduce":             "values: 1\nreduce",
+		"bad given json":         "fromjson: {a: 1}",
+		"bad given yaml":         "fromyaml: '''\n    a: [1\n    '''",
 	}
 	for name, src := range cases {
 		if _, err := run(t, ops.Registry(), src, nil); err == nil {
@@ -172,10 +247,11 @@ func TestRuntimeErrorsNameTheStep(t *testing.T) {
 func TestSubChains(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"per item", "range: 1..3\n    map: 1..it\n    flatten\n    sum", "1|3|6"},
-		{"sees outer ctx", "defs: k=10\nrange: 1..2\nset: base = it\n    map: it * ctx.base * ctx.k", "10|40"},
+		{"sees outer ctx", "defs: k=10\nrange: 1..2\nset: ctx.base = it\n    map: it * ctx.base * ctx.k", "10|40"},
 		{"continues outer chain", "range: 1..2\n    map: it * 10\nmap: it + 1", "11|21"},
 		{"nested levels", "range: 1..2\n    range: 1..2\n        map: it * 10\n    sum", "30|30"},
 		{"under a def call", "def: d\n    map: it\nvalues: 1\nd\n    map: it + 1", "2"},
+		{"starts from the outer ctx as it is", "set: ctx.n = 0\nrange: 1..3\nset: ctx.n += it\n    set: ctx.n = ctx.n * 100\n    map: ctx.n\nmap: [it, ctx.n]\ntojson", "[100,1]|[300,3]|[600,6]"},
 	}
 	for _, c := range cases {
 		got, err := run(t, ops.Registry(), c.src, nil)
@@ -187,9 +263,10 @@ func TestSubChains(t *testing.T) {
 
 func TestScopeBorders(t *testing.T) {
 	cases := map[string]string{
-		"sub-chain ctx stays inside": "values: 1\n    set: inner = 1\nmap: ctx.inner",
-		"def cannot see caller ctx":  "defs: secret=s\ndef: sneaky\n    map: ctx.secret\nvalues: 1\nsneaky",
-		"def ctx stays inside":       "def: d; p\n    set: local = 1\nvalues: 1\nd: p = 1\nmap: ctx.local",
+		"sub-chain ctx stays inside":    "values: 1\n    set: ctx.inner = 1\nmap: ctx.inner",
+		"def cannot see caller ctx":     "defs: secret=s\ndef: sneaky\n    map: ctx.secret\nvalues: 1\nsneaky",
+		"def ctx stays inside":          "def: d; p\n    set: ctx.local = 1\nvalues: 1\nd: p = 1\nmap: ctx.local",
+		"sub-chain change stays inside": "set: ctx.l = []\nvalues: 1\n    set: ctx.l += it\n        - ctx.inner = 1\nmap: ctx.inner",
 	}
 	for name, src := range cases {
 		if _, err := run(t, ops.Registry(), src, nil); err == nil || !strings.Contains(err.Error(), "ctx has no") {
@@ -202,11 +279,11 @@ func TestDefs(t *testing.T) {
 	src := `
 defs: secret=s; n=2
 def: inner; p
-    set: local = 1
+    set: ctx.local = 1
     map: ctx.p + str(it) + str(ctx.local)
 map: 1..ctx.n
 flatten
-set: mine = it
+set: ctx.mine = it
 inner: p = ctx.secret
 map: it + str(ctx.mine)
 `
@@ -302,5 +379,57 @@ func TestNestedCommand(t *testing.T) {
 	}
 	if _, err := run(t, reg, "values: 1\ntwice", nil); err == nil {
 		t.Fatal("a nested command without body must fail")
+	}
+}
+
+func TestRead(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return strconv.Quote(p)
+	}
+	text := write("text.txt", "a\nb\r\nc\n")
+	parts := write("parts.txt", "x;y;;z;")
+	paras := write("paras.txt", "p1 l1\np1 l2\n\np2\n")
+	eq := write("a=b.txt", "quoted paths are never options")
+
+	cases := []struct{ name, src, want string }{
+		{"whole file", "read: " + text, "a\nb\r\nc\n"},
+		{"lines", "read: " + text + "; lines=true", "a|b|c"},
+		{"lines=false is the whole file", "read: " + text + "; lines=false", "a\nb\r\nc\n"},
+		{"separator", "read: " + parts + `; separator=";"`, "x|y||z"},
+		{"multi-byte separator", "read: " + paras + `; separator="\n\n"`, "p1 l1\np1 l2|p2\n"},
+		{"option as a value line", "read: " + parts + "\n    - separator=\";\"", "x|y||z"},
+		{"path from the item", "values: " + text + "; " + parts + "\nread: lines=true", "a|b|c|x;y;;z;"},
+		{"short-circuit", "read: " + text + "; lines=true\nlimit: 2", "a|b"},
+		{"quoted path with =", "read: " + eq, "quoted paths are never options"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := run(t, ops.Registry(), c.src, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	for src, want := range map[string]string{
+		"read: " + text + "; line=true":                      `unknown option "line" (options: lines, separator)`,
+		"read: " + text + `; lines=true; separator=","`:      "lines and separator exclude each other",
+		"read: " + text + "; lines=yes":                      "lines expects true or false",
+		"read: " + text + `; separator=""`:                   "separator expects a non-empty",
+		"read: " + text + "; lines=true; lines=false":        `option "lines" is given twice`,
+		"read: " + text + "; " + parts:                       "expects at most one path",
+		"read: " + strconv.Quote(filepath.Join(dir, "nope")): "no such file",
+	} {
+		if _, err := run(t, ops.Registry(), src, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", src, err, want)
+		}
 	}
 }

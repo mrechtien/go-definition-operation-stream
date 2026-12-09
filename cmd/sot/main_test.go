@@ -28,6 +28,10 @@ func TestExamples(t *testing.T) {
 		{[]string{"run", "../../examples/03-subchains.sot"}, "sum of squares: 1\nsum of squares: 5\nsum of squares: 14\nsum of squares: 30"},
 		{[]string{"run", "../../examples/04-defs.sot", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
 		{[]string{"check", "../../examples/05-curl-json.sot"}, "ok"},
+		{[]string{"run", "../../examples/06-collections.sot", "-def", "text=b a b c"}, "4 words, 3 different\nB A B C\na: 1\nb: 2\nc: 1"},
+		{[]string{"run", "../../examples/07-json-yaml.sot"}, "api: 3 replicas, port 8080\nworker: 2 replicas"},
+		{[]string{"run", "../../examples/08-repeat.sot"}, "rolled a 6"},
+		{[]string{"run", "../../examples/09-parallel.sot"}, "half 102\nsum 204"},
 	}
 	for _, c := range cases {
 		got, err := sot(t, c.args...)

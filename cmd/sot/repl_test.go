@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/reeflective/readline"
 )
 
 func drive(t *testing.T, r *repl, lines ...string) string {
@@ -34,13 +32,13 @@ func TestReplBuildsAndPreviews(t *testing.T) {
 	out := drive(t, r,
 		"range: 1..3",
 		"map: x", // rejected
-		"set: sq = it * it",
+		"set: ctx.sq = it * it",
 		"# a comment is not previewed",
 		"map: it + ctx.sq",
 	)
 	for _, want := range []string{
 		"  = 1\n  = 2\n  = 3\n",
-		`error: line 2: map: "x": unknown name "x"`,
+		`not added: line 2: map: "x": unknown name "x"`,
 		"  = 1    (ctx: sq=1)",
 		"  = 12    (ctx: sq=9)",
 	} {
@@ -48,7 +46,7 @@ func TestReplBuildsAndPreviews(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if got := r.s.Text(); got != "range: 1..3\nset: sq = it * it\n# a comment is not previewed\nmap: it + ctx.sq\n" {
+	if got := r.s.Text(); got != "range: 1..3\nset: ctx.sq = it * it\n# a comment is not previewed\nmap: it + ctx.sq\n" {
 		t.Errorf("document:\n%s", got)
 	}
 }
@@ -56,10 +54,10 @@ func TestReplBuildsAndPreviews(t *testing.T) {
 func TestReplBlocks(t *testing.T) {
 	r := newTestRepl(t)
 	out := drive(t, r,
-		`exec: """`,
+		`exec: '''`,
 		"echo one",
 		":not a command inside a block",
-		`"""`,
+		`'''`,
 		":show",
 	)
 	if !strings.Contains(out, "the preview stops before line 1: exec has effects") {
@@ -106,7 +104,7 @@ func TestReplCommands(t *testing.T) {
 	)
 	for _, want := range []string{
 		"  = 1\n  = 2\n  ...\n",
-		"  removed: range: 1..10",
+		"  undone\n  nothing to undo\n",
 		"  the document is empty",
 		"  saved " + file,
 		"   1  values: 3; 4",
@@ -141,16 +139,98 @@ func TestReplLoadOnStart(t *testing.T) {
 	}
 }
 
-func TestCompletionsWidenToTheWord(t *testing.T) {
+func TestReplNavigation(t *testing.T) {
 	r := newTestRepl(t)
-	drive(t, r, "values: 1", "set: total = it")
-	c := completions(r.s, "map: ctx.t")
-	if c.PREFIX != "ctx.t" {
-		t.Errorf("prefix %q", c.PREFIX)
+	out := drive(t, r,
+		"range: 1..3",
+		`exec: '''`,
+		"    echo $it",
+		`    '''`,
+		"sum",
+		":1", // the point goes below line 1
+		"filter: it > 1",
+		":show",
+	)
+	want := "     1  range: 1..3\n     2  filter: it > 1\n▸       (new lines go in here)\n     3  exec: '''\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("insert below line 1:\n%s", out)
 	}
-	var got []string
-	c.EachValue(func(comp readline.Completion) readline.Completion { got = append(got, comp.Value); return comp })
-	if len(got) != 1 || got[0] != "ctx.total" {
-		t.Errorf("values %q", got)
+
+	// the block is one unit: deleting any of its lines deletes it all
+	out = drive(t, r, ":d 4", ":show")
+	if !strings.Contains(out, "deleted lines 3-5") || strings.Contains(out, "echo") {
+		t.Errorf("delete the block:\n%s", out)
+	}
+	if got := r.s.Text(); got != "range: 1..3\nfilter: it > 1\nsum\n" {
+		t.Errorf("after delete: %q", got)
+	}
+
+	// edit: the next input replaces the line
+	out = drive(t, r, ":e 2", "filter: it >", "filter: it > 2")
+	if !strings.Contains(out, "editing line 2, the next input replaces it: filter: it > 1") ||
+		!strings.Contains(out, "not changed: line 2") || !strings.Contains(out, "  = 3\n") {
+		t.Errorf("edit:\n%s", out)
+	}
+	if got := r.s.Text(); got != "range: 1..3\nfilter: it > 2\nsum\n" {
+		t.Errorf("after edit: %q", got)
+	}
+
+	// deleting a line others need is refused; undo walks back
+	out = drive(t, r, ":d 1", ":u", ":u", ":$", ":show")
+	if !strings.Contains(out, ":delete: line 1:") && !strings.Contains(out, "deleted line 1") {
+		t.Errorf("delete line 1:\n%s", out)
+	}
+	if got := r.s.Text(); got != "range: 1..3\nfilter: it > 1\nsum\n" {
+		t.Errorf("after undo: %q", got)
+	}
+
+	for _, bad := range []string{":d 9", ":e x", ":d 3-1"} {
+		if out := drive(t, r, bad); !strings.Contains(out, "expected a line number") && !strings.Contains(out, "the document has 3 lines") {
+			t.Errorf("%s: %s", bad, out)
+		}
+	}
+	if out := drive(t, r, ":0", ":d"); !strings.Contains(out, "there is no line above the point") {
+		t.Errorf(":d at the top: %s", out)
+	}
+}
+
+func TestDotOpensPalette(t *testing.T) {
+	for before, want := range map[string]bool{
+		"":            true,
+		"    ":        true,
+		"    ma":      true,
+		"map: it":     false,
+		"range: 1":    false,
+		"- ctx":       false,
+		"exec: x\n":   false,
+		"# a comment": false,
+	} {
+		if got := palette(before); got != want {
+			t.Errorf("palette(%q) = %v, want %v", before, got, want)
+		}
+	}
+	for before, want := range map[string]bool{
+		"map: ctx":    true,
+		"ctx":         true,
+		"map: ctx?":   true,
+		"map: myctx":  false,
+		"map: it.ctx": false,
+	} {
+		if got := ctxRef.MatchString(before); got != want {
+			t.Errorf("ctxRef(%q) = %v, want %v", before, got, want)
+		}
+	}
+}
+
+func TestReplEditKeepsThePoint(t *testing.T) {
+	r := newTestRepl(t)
+	drive(t, r, "range: 1..3", "map: it", "sum")
+	drive(t, r, ":e 1", `exec: '''`, "    seq 1 $it", `    '''`) // 1 line becomes 3
+	if got, want := r.s.Point(), 5; got != want {
+		t.Errorf("point after the edit: %d, want %d (the end)", got, want)
+	}
+	drive(t, r, ":1", ":e 3", ":show") // :1 is in the block: the point goes below it; a command cancels the edit
+	if r.editing != nil || r.s.Point() != 3 {
+		t.Errorf("after cancel: editing %v, point %d", r.editing, r.s.Point())
 	}
 }

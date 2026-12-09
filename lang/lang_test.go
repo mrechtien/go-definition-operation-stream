@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -59,14 +60,14 @@ func TestAddRejectsInvalidLines(t *testing.T) {
 
 func TestPendingBlockAndDef(t *testing.T) {
 	s := newSession(t)
-	p, err := s.Add(`exec: """`)
+	p, err := s.Add(`exec: '''`)
 	if err != nil || p.Block != 1 {
 		t.Fatalf("open block: pending %+v, err %v", p, err)
 	}
 	if p, _ = s.Add("echo hi"); p.Block != 1 {
 		t.Fatalf("block content: pending %+v", p)
 	}
-	if p, err = s.Add(`"""`); err != nil || p.Any() {
+	if p, err = s.Add(`'''`); err != nil || p.Any() {
 		t.Fatalf("closed block: pending %+v, err %v", p, err)
 	}
 
@@ -81,11 +82,14 @@ func TestPendingBlockAndDef(t *testing.T) {
 
 func TestUndoAndLoad(t *testing.T) {
 	s := newSession(t, "range: 1..3", "map: it * 2")
-	if l, ok := s.Undo(); !ok || l != "map: it * 2" {
-		t.Fatalf("undo: %q %v", l, ok)
+	if !s.Undo() || s.Text() != "range: 1..3\n" {
+		t.Fatalf("undo: %q", s.Text())
 	}
 	if err := s.Load("map: x\n"); err == nil {
 		t.Fatal("invalid text was loaded")
+	}
+	if err := s.Load(""); err != nil || len(s.Lines()) != 0 {
+		t.Fatalf("an empty file loads as an empty document: %q, %v", s.Lines(), err)
 	}
 	if err := s.Load("range: 1..2\nmap: it + 1\n"); err != nil {
 		t.Fatal(err)
@@ -113,6 +117,23 @@ func TestPreviewSample(t *testing.T) {
 	empty, err := newSession(t, "defs:", "    n=1").Preview(context.Background())
 	if err != nil || len(empty.Items) != 0 {
 		t.Errorf("a document without steps previews nothing: %+v %v", empty, err)
+	}
+}
+
+func TestPreviewShowsCtxPerItem(t *testing.T) {
+	s := newSession(t, "defs:", "    k=1", "set: ctx.arr = []", "range: 1..3", "set: ctx.arr += it", "    set: ctx.inner = it")
+	pv, err := s.Preview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range pv.Ctx {
+		got = append(got, eval.Text(c))
+	}
+	// constants that did not change and values set in sub-chains are not shown
+	want := []string{`{"arr":[1]}`, `{"arr":[1,2]}`, `{"arr":[1,2,3]}`}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ctx per item: %v, want %v", got, want)
 	}
 }
 
@@ -224,9 +245,9 @@ func TestCompleteContext(t *testing.T) {
 		"defs:",
 		"    size=3",
 		"range: 1..2",
-		"set: a = it",
+		"set: ctx.a = it",
 		"map: it",
-		"    set: inner = it",
+		"    set: ctx.inner = it",
 		"    map: it",
 	)
 	c := complete(s, "map: ctx.")
@@ -251,8 +272,18 @@ func TestCompleteContext(t *testing.T) {
 	if c := complete(s, "limit: "); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "literal values") {
 		t.Errorf("values get a hint only: %+v", c)
 	}
-	if c := complete(s, "set: "); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "new ctx name") {
-		t.Errorf("set name: %+v", c)
+	if c := complete(s, "set: "); !reflect.DeepEqual(candidates(c), []string{"ctx."}) || !strings.Contains(c.Hint, "a new ctx name") {
+		t.Errorf("set target: %+v", c)
+	}
+	if got := candidates(complete(s, "set: ctx.")); !reflect.DeepEqual(got, []string{"a", "size"}) {
+		t.Errorf("set: ctx. offers the known names to replace: %v", got)
+	}
+	if got := candidates(complete(s, "set: ctx.b = ctx.")); !reflect.DeepEqual(got, []string{"a", "size"}) {
+		t.Errorf("the expression of set: %v", got)
+	}
+	s2 := newSession(t, "values: 1", "set: ctx.total = it")
+	if got := candidates(complete(s2, "map: ctx.")); !reflect.DeepEqual(got, []string{"total"}) {
+		t.Errorf("a ctx.<name> set is known below: %v", got)
 	}
 }
 
@@ -261,7 +292,7 @@ func TestCompleteInDef(t *testing.T) {
 		"defs:",
 		"    size=3",
 		"def: scale; factor",
-		"    set: half = it / 2",
+		"    set: ctx.half = it / 2",
 	)
 	if got := candidates(complete(s, "    map: ctx.")); !reflect.DeepEqual(got, []string{"factor", "half"}) {
 		t.Errorf("def body sees params and its sets only: %v", got)
@@ -275,12 +306,365 @@ func TestCompleteInDef(t *testing.T) {
 }
 
 func TestCompleteValueLines(t *testing.T) {
-	s := newSession(t, "range: 1..2", "set: a = it", "map: it")
+	s := newSession(t, "range: 1..2", "set: ctx.a = it", "map: it")
 	if got := candidates(complete(s, "    - ctx.")); !reflect.DeepEqual(got, []string{"a"}) {
 		t.Errorf("value line of an expression operator: %v", got)
 	}
-	s = newSession(t, `exec: """`)
-	if c := complete(s, "echo $"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, `"""`) {
+	s = newSession(t, `exec: '''`)
+	if c := complete(s, "echo $"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, `'''`) {
 		t.Errorf("inside a block: %+v", c)
+	}
+}
+
+func TestUnitsOfGroupsValueLines(t *testing.T) {
+	lines := []string{
+		"set: ctx.a = 1",    // 0: an operator
+		"    - ctx.b = 2",   // 1: its value lines,
+		"    # a note",      // 2: a note between them,
+		"    - '''",         // 3: a ''' value
+		"        x",         // 4
+		"        '''",       // 5
+		"# after",           // 6: a note after the last value stays apart
+		"defs:",             // 7: constants are values of defs
+		"    n = 1",         // 8
+		"map: it",           // 9
+		"    - stray",       // 10: one more value line of map
+		`exec: '''`,         // 11: an operator's ''' value
+		"    - not a value", // 12
+		`    '''`,           // 13
+	}
+	want := []lang.Unit{{0, 6}, {6, 7}, {7, 9}, {9, 11}, {11, 14}}
+	if got := lang.UnitsOf(lines); !reflect.DeepEqual(got, want) {
+		t.Errorf("units %v, want %v", got, want)
+	}
+}
+
+func TestToggleComment(t *testing.T) {
+	unit := []string{
+		"    set: ctx.a = 1",
+		"        - ctx.b = 2",
+		"",
+		`        - '''`,
+		"            x",
+		`            '''`,
+	}
+	out := lang.ToggleComment(unit)
+	want := []string{
+		"    # set: ctx.a = 1",
+		"    #     - ctx.b = 2",
+		"    #",
+		`    #     - '''`,
+		"    #         x",
+		`    #         '''`,
+	}
+	if !reflect.DeepEqual(out, want) {
+		t.Fatalf("commented:\n%s", strings.Join(out, "\n"))
+	}
+	// commented out, it stays one unit, among other comments
+	doc := append(append([]string{"# a note", "map: it"}, out...), "    # another note", "count")
+	if got := lang.UnitsOf(doc); !reflect.DeepEqual(got, []lang.Unit{{0, 1}, {1, 2}, {2, 8}, {8, 9}, {9, 10}}) {
+		t.Errorf("units %v", got)
+	}
+	if back := lang.ToggleComment(out); !reflect.DeepEqual(back, unit) {
+		t.Errorf("put back:\n%s", strings.Join(back, "\n"))
+	}
+}
+
+func TestCommentSpan(t *testing.T) {
+	lines := []string{
+		"range: 1..2",  // 0
+		"    map: it",  // 1: its sub-chain
+		"    # a note", // 2
+		"",             // 3
+		"    sum",      // 4
+		"# after",      // 5
+		"count",        // 6
+	}
+	if got := lang.CommentSpan(lines, lang.Unit{From: 0, To: 1}); got != (lang.Unit{From: 0, To: 5}) {
+		t.Errorf("an operator goes with its sub-chain: %v", got)
+	}
+	if got := lang.CommentSpan(lines, lang.Unit{From: 6, To: 7}); got != (lang.Unit{From: 6, To: 7}) {
+		t.Errorf("without a sub-chain, the unit: %v", got)
+	}
+	out := lang.ToggleComment(lines[:5])
+	doc := append(out, lines[5:]...)
+	if got := lang.UnitsOf(doc); !reflect.DeepEqual(got, []lang.Unit{{0, 5}, {5, 6}, {6, 7}}) {
+		t.Errorf("commented out, they are one unit: %v\n%s", got, strings.Join(doc, "\n"))
+	}
+	if back := lang.ToggleComment(out); !reflect.DeepEqual(back, lines[:5]) {
+		t.Errorf("put back:\n%s", strings.Join(back, "\n"))
+	}
+}
+
+func TestValueLines(t *testing.T) {
+	s := newSession(t)
+	if err := s.Load("def: twice; n\n    map: it * ctx.n\ndef: same\n    map: it\nrange: 1..2"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"values": "", "set": "", "select": "", "twice": "", "defs": "", "def": "", "unknown": "",
+		"count":   "count takes no values",
+		"flatten": "flatten takes no values",
+		"same":    "same takes no values: def same has no params",
+		"map":     "map takes one value, written after the colon (map: <expr>), not on - lines",
+		"exec":    `exec takes one value, written after the colon (exec: <shell line>, or several lines as a ''' value after the colon), not on - lines`,
+	} {
+		got := ""
+		if err := s.ValueLines(name); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestPreviewRepeats(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "n")
+	count := `exec: n=$(cat '` + file + `' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '` + file + `'; echo $n`
+	s := newSession(t, `print: "run"`, count, "repeatIf: int(it) < 3; max=5")
+	s.Effects = lang.Allow
+	pv, err := s.Preview(context.Background())
+	if err != nil || pv.Repeats != 2 || len(pv.Items) != 1 || eval.Text(pv.Items[0].Value) != "3" {
+		t.Fatalf("got %+v, %v", pv, err)
+	}
+	if pv.Printed != "run\n" {
+		t.Errorf("the preview shows the last run's output: %q", pv.Printed)
+	}
+	// the next preview takes the command's last result from the cache
+	pv, err = s.Preview(context.Background())
+	if b, _ := os.ReadFile(file); err != nil || pv.Repeats != 0 || strings.TrimSpace(string(b)) != "3" {
+		t.Errorf("got %+v, %v, %s runs", pv, err, b)
+	}
+}
+
+func TestPreviewParallel(t *testing.T) {
+	s := newSession(t, "range: 1..40", "parallel: 4", "print", "map: it * 2", "merge", "sum")
+	pv, err := s.Preview(context.Background())
+	if err != nil || len(pv.Items) != 1 || eval.Text(pv.Items[0].Value) != "1640" || strings.Count(pv.Printed, "\n") != 40 {
+		t.Fatalf("got %+v, %v", pv, err)
+	}
+}
+
+const blockDoc = "range: 1..2\nexec: '''\n    echo $it\n    '''\nmap: it\nsum"
+
+func TestUnits(t *testing.T) {
+	s := newSession(t)
+	if err := s.Load(blockDoc); err != nil {
+		t.Fatal(err)
+	}
+	want := []lang.Unit{{0, 1}, {1, 4}, {4, 5}, {5, 6}}
+	if got := s.Units(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("units %v, want %v", got, want)
+	}
+	if u, ok := s.UnitAt(2); !ok || u != (lang.Unit{1, 4}) {
+		t.Errorf("a line inside a block belongs to the block: %v", u)
+	}
+
+	// the point moves by units and never lands inside a block
+	if s.Point() != 6 {
+		t.Fatalf("point starts at the end: %d", s.Point())
+	}
+	s.Move(-2)
+	if s.Point() != 4 {
+		t.Errorf("two up from the end: %d", s.Point())
+	}
+	s.Move(-1)
+	if s.Point() != 1 {
+		t.Errorf("up over the block: %d", s.Point())
+	}
+	s.MoveTo(2)
+	if s.Point() != 4 {
+		t.Errorf("into the block snaps after it: %d", s.Point())
+	}
+	if u, ok := s.Current(); !ok || u != (lang.Unit{1, 4}) {
+		t.Errorf("current: %v", u)
+	}
+	s.Move(-10)
+	if _, ok := s.Current(); ok || s.Point() != 0 {
+		t.Errorf("top: %d", s.Point())
+	}
+	s.Move(10)
+	if s.Point() != 6 {
+		t.Errorf("bottom: %d", s.Point())
+	}
+}
+
+func TestEditInTheMiddle(t *testing.T) {
+	s := newSession(t)
+	if err := s.Load("range: 1..3\nmap: it * 2\nsum"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s.MoveTo(1)
+	if _, err := s.Add("filter: it > 1"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Point() != 2 || s.Text() != "range: 1..3\nfilter: it > 1\nmap: it * 2\nsum\n" {
+		t.Fatalf("insert: point %d, %q", s.Point(), s.Text())
+	}
+	if pv, _ := s.Preview(ctx); !reflect.DeepEqual(values(pv.Items), []string{"10"}) {
+		t.Errorf("preview after insert: %v", values(pv.Items))
+	}
+
+	// a whole ''' value is one input
+	if _, err := s.Add("exec: '''\n    cat\n    '''"); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := s.Current(); u != (lang.Unit{2, 5}) {
+		t.Errorf("the block is the current unit: %v", u)
+	}
+	// an open value in the middle would swallow the lines below
+	if _, err := s.Add(`exec: '''`); err == nil || !strings.Contains(err.Error(), "not closed") {
+		t.Errorf("open block in the middle: %v", err)
+	}
+
+	if _, err := s.Replace(lang.Unit{1, 2}, "filter: it >"); err == nil {
+		t.Error("an invalid replacement was accepted")
+	}
+	if _, err := s.Replace(lang.Unit{1, 2}, "filter: it > 2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(lang.Unit{2, 5}); err != nil {
+		t.Fatal(err)
+	}
+	if s.Text() != "range: 1..3\nfilter: it > 2\nmap: it * 2\nsum\n" || s.Point() != 2 {
+		t.Fatalf("after replace and remove: point %d, %q", s.Point(), s.Text())
+	}
+
+	// removing what other lines need is refused
+	s2 := newSession(t)
+	if err := s2.Load("values:\n    - 1\nmap: it"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.Remove(lang.Unit{0, 1}); err == nil {
+		t.Error("removed an operator its value lines need")
+	}
+
+	// undo walks back through every change
+	for s.Undo() {
+	}
+	if s.Text() != "range: 1..3\nmap: it * 2\nsum\n" || s.Point() != 1 {
+		t.Errorf("undo to the start: point %d, %q", s.Point(), s.Text())
+	}
+	s.Clear()
+	if len(s.Lines()) != 0 || !s.Undo() || len(s.Lines()) != 3 {
+		t.Errorf("clear and undo: %q", s.Lines())
+	}
+}
+
+func TestOpenBlock(t *testing.T) {
+	for text, want := range map[string]bool{
+		"map: it":                      false,
+		`exec: '''`:                    true,
+		"exec: '''\n    echo\n    '''": false,
+		"values:\n    - '''\n      a":  true,
+		`# exec: '''`:                  false,
+	} {
+		if got := lang.OpenBlock(text); got != want {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestCompleteAtThePoint(t *testing.T) {
+	s := newSession(t)
+	if err := s.Load("range: 1..3\nset: ctx.a = it\nset: ctx.b = it\nmap: it"); err != nil {
+		t.Fatal(err)
+	}
+	s.MoveTo(2) // between the two sets: only a is known here
+	if got := candidates(complete(s, "map: ctx.")); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Errorf("ctx at the point: %v", got)
+	}
+}
+
+func TestPreviewPrintsWhatItShows(t *testing.T) {
+	var out bytes.Buffer
+	s := lang.NewSession(ops.Registry(), op.Env{Stdout: &out, Stderr: &out})
+	for _, l := range []string{"range: 1..11", `print: "n=%s", it`} {
+		if _, err := s.Add(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.SampleSize = 3
+	pv, err := s.Preview(context.Background())
+	if err != nil || !pv.More {
+		t.Fatalf("%+v, %v", pv, err)
+	}
+	if pv.Printed != "n=1\nn=2\nn=3\n" {
+		t.Errorf("printed %q", pv.Printed)
+	}
+
+	// an aggregation sees every item, so every print shows
+	if _, err := s.Add("count"); err != nil {
+		t.Fatal(err)
+	}
+	if pv, _ := s.Preview(context.Background()); !reflect.DeepEqual(values(pv.Items), []string{"11"}) || strings.Count(pv.Printed, "n=") != 11 {
+		t.Errorf("count: %v, printed %q", values(pv.Items), pv.Printed)
+	}
+	if out.Len() != 0 {
+		t.Errorf("a preview writes nothing itself: %q", out.String())
+	}
+}
+
+func TestSetUndoRedo(t *testing.T) {
+	s := newSession(t, "range: 1..3")
+	if err := s.Set([]string{"range: 1..3", "map: it * 2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set([]string{"map: x"}); err == nil {
+		t.Error("an invalid document must be refused")
+	}
+	if err := s.Set([]string{"exec: '''", "    echo"}); err == nil {
+		t.Error("an open ''' value must be refused")
+	}
+	if !s.Undo() || s.Text() != "range: 1..3\n" {
+		t.Fatalf("undo: %q", s.Text())
+	}
+	if !s.Redo() || s.Text() != "range: 1..3\nmap: it * 2\n" {
+		t.Fatalf("redo: %q", s.Text())
+	}
+	if s.Redo() {
+		t.Error("nothing left to redo")
+	}
+	s.Undo()
+	if _, err := s.Add("sum"); err != nil || s.Redo() {
+		t.Error("a new change drops what redo had")
+	}
+}
+
+func TestIndents(t *testing.T) {
+	s := newSession(t)
+	if err := s.Load("defs:\n    n=1\nrange: 1..3\n    set: ctx.a = it\n    exec: '''\n        echo\n        '''\nsum"); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		point  int
+		levels []int
+		indent int
+	}{
+		{0, []int{0}, 0},
+		{2, []int{4, 0}, 0},    // below defs: its value lines are no operators
+		{3, []int{4, 0}, 0},    // below range: its sub-chain, or the top
+		{4, []int{8, 4, 0}, 4}, // in the sub-chain
+		{7, []int{8, 4, 0}, 4}, // below the block, still in the sub-chain
+		{8, []int{4, 0}, 0},    // below sum
+	}
+	for _, c := range cases {
+		s.MoveTo(c.point)
+		if got := s.Indents(); !reflect.DeepEqual(got, c.levels) || s.Indent() != c.indent {
+			t.Errorf("point %d: levels %v indent %d, want %v %d", c.point, got, s.Indent(), c.levels, c.indent)
+		}
+	}
+	s.MoveTo(4)
+	for current, next := range map[int]int{8: 4, 4: 0, 0: 0, 6: 4, 12: 8} {
+		if got := s.Shallower(current); got != next {
+			t.Errorf("shallower than %d: %d, want %d", current, got, next)
+		}
+	}
+	for current, next := range map[int]int{0: 4, 4: 8, 8: 8, 6: 8, 12: 12} {
+		if got := s.Deeper(current); got != next {
+			t.Errorf("deeper than %d: %d, want %d", current, got, next)
+		}
 	}
 }

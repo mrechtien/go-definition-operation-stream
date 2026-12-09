@@ -23,6 +23,8 @@ type Completion struct {
 	Candidates []Candidate
 	// Hint describes what is expected where the cursor is.
 	Hint string
+	// Shell is set when the cursor is in a shell line (exec's input).
+	Shell bool
 }
 
 // Candidate is one possible completion.
@@ -34,12 +36,12 @@ type Candidate struct {
 	Group       string
 }
 
-// Groups of candidates.
+// Groups of candidates. Operators are grouped by their kind (initiating,
+// intermediate, terminal).
 const (
-	GroupOperators = "operators"
-	GroupDefs      = "defs"
-	GroupKeywords  = "keywords"
-	GroupContext   = "ctx"
+	GroupDefs     = "defs"
+	GroupKeywords = "keywords"
+	GroupContext  = "ctx"
 )
 
 var (
@@ -55,12 +57,13 @@ func (s *Session) Complete(line string, cursor int) Completion {
 		cursor = len(line)
 	}
 	before := line[:cursor]
-	doc, pending, err := spec.ParseDraft(s.Text())
+	// the line goes at the point: only the lines above it are its context
+	doc, pending, err := spec.ParseDraft(s.textBefore())
 	if err != nil {
 		return Completion{Hint: "the document has an error: " + err.Error()}
 	}
 	if pending.Block > 0 {
-		return Completion{Hint: `inside a """ value, which is text as written; end it with """`}
+		return Completion{Hint: `inside a ''' value, which is text as written; end it with '''`}
 	}
 	indent := width(before)
 	rest := strings.TrimLeft(before, " \t")
@@ -110,7 +113,7 @@ func (c completer) operators(prefix string) Completion {
 		if d.Usage != "" {
 			value += ": "
 		}
-		add(value, describe(d), GroupOperators)
+		add(value, describe(d), d.Kind.String())
 		if d.Name == prefix {
 			out.Hint = usageHint(d)
 		}
@@ -152,12 +155,18 @@ func (c completer) input(name, text string) Completion {
 			return Completion{Hint: name + " takes no values"}
 		}
 		if name == "set" && !strings.Contains(text, "=") {
-			return Completion{Hint: hint + ": <name> is a new ctx name"}
+			// the target: a new name, or a known one to replace
+			comp := c.setTarget(text)
+			comp.Hint = hint + ": a new ctx name, or a known one to replace or extend with += or [<key>] (" + c.ctxSummary("ctx.") + "); it is read-only"
+			return comp
 		}
 		comp := c.expression(text)
 		comp.Hint = hint + "; " + c.exprSyntax()
 		return comp
 	case op.Raw:
+		if !d.Shell {
+			return Completion{Hint: hint + "; the text as written, a value per line, or a ''' value for several lines"}
+		}
 		comp := c.shell(text)
 		comp.Hint = hint + "; " + c.shellSyntax()
 		return comp
@@ -210,15 +219,44 @@ func (c completer) expression(text string) Completion {
 	return out
 }
 
-// shell completes $variables in a shell line.
-func (c completer) shell(text string) Completion {
-	m := shellVar.FindStringSubmatch(text)
-	if m == nil {
-		return Completion{}
+// setTarget completes the ctx.<name> that set assigns to.
+func (c completer) setTarget(text string) Completion {
+	if m := ctxMember.FindStringSubmatch(text); m != nil {
+		return c.ctxNames(m[1])
 	}
-	out := c.ctxNames(m[1])
-	if strings.HasPrefix(eval.It, m[1]) {
-		out.Candidates = append([]Candidate{{Value: eval.It, Description: "the item", Group: GroupContext}}, out.Candidates...)
+	prefix := strings.TrimSpace(text)
+	if strings.HasPrefix(eval.Ctx+".", prefix) {
+		return Completion{Prefix: prefix, Candidates: []Candidate{{Value: eval.Ctx + ".", Description: "the chain's context", Group: GroupContext}}}
+	}
+	return Completion{}
+}
+
+// shell completes a shell line: $variables (it and the ctx names), command
+// names in command position, and paths.
+func (c completer) shell(text string) Completion {
+	// in a ''' value, only its last line is being typed
+	if i := strings.LastIndex(text, "\n"); i >= 0 {
+		text = text[i+1:]
+	} else {
+		text = strings.TrimPrefix(text, `'''`)
+	}
+	if m := shellVar.FindStringSubmatch(text); m != nil {
+		out := c.ctxNames(m[1])
+		if strings.HasPrefix(eval.It, m[1]) {
+			out.Candidates = append([]Candidate{{Value: eval.It, Description: "the item", Group: GroupContext}}, out.Candidates...)
+		}
+		out.Shell = true
+		return out
+	}
+	word, command := shellWord(text)
+	out := Completion{Prefix: word, Shell: true}
+	switch {
+	case strings.ContainsAny(word, "$`"):
+		// expanded by the shell: nothing to complete
+	case command && !strings.Contains(word, "/"):
+		out.Candidates = c.s.shellCommands(word)
+	default:
+		out.Candidates = c.s.shellPaths(word, command)
 	}
 	return out
 }
@@ -305,11 +343,47 @@ func (c completer) defBody(name string) ([]string, []spec.Step) {
 	return nil, nil
 }
 
-// lastOperator returns the operator of the last line that is one.
+// textBefore is the document above the point.
+func (s *Session) textBefore() string {
+	if s.point == 0 {
+		return ""
+	}
+	return strings.Join(s.lines[:s.point], "\n") + "\n"
+}
+
+// ValueLines says why the operator name, used at the point, takes no
+// values on `- ` lines, or is nil if it does: defs: and def: do, a def's
+// call does if the def has params, a builtin if its arity allows it. A name
+// not known there is not refused: checking the document tells.
+func (s *Session) ValueLines(name string) error {
+	switch name {
+	case spec.KeywordConsts, spec.KeywordOperator:
+		return nil
+	}
+	if doc, _, err := spec.ParseDraft(s.textBefore()); err == nil {
+		for _, o := range doc.Operators {
+			if o.Name == name {
+				if len(o.Params) == 0 {
+					return fmt.Errorf("%s takes no values: def %s has no params", name, name)
+				}
+				return nil
+			}
+		}
+	}
+	if d, ok := s.reg.Lookup(name); ok {
+		if err := d.ValueLinesError(); err != nil {
+			return fmt.Errorf("%s %w", name, err)
+		}
+	}
+	return nil
+}
+
+// lastOperator returns the operator of the last line above the point that
+// is one.
 func (s *Session) lastOperator() (string, bool) {
-	for i := len(s.lines) - 1; i >= 0; i-- {
+	for i := s.point - 1; i >= 0; i-- {
 		t := strings.TrimSpace(s.lines[i])
-		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "-") || t == `"""` {
+		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "-") || t == `'''` {
 			continue
 		}
 		name, _, _ := strings.Cut(t, ":")
@@ -328,9 +402,8 @@ func setNames(st spec.Step) []string {
 	}
 	var out []string
 	for _, v := range all {
-		name, _, ok := strings.Cut(v, "=")
-		if name = strings.TrimSpace(name); ok && eval.ValidName(name) {
-			out = append(out, name)
+		if a, err := eval.ParseAssignment(v); err == nil {
+			out = append(out, a.Name)
 		}
 	}
 	return out
@@ -357,12 +430,15 @@ func usageHint(d op.Def) string {
 }
 
 func describe(d op.Def) string {
-	tags := []string{d.Kind.String()}
+	var tags []string
 	if d.ShortCircuit {
 		tags = append(tags, "short-circuit")
 	}
 	if d.Effects {
 		tags = append(tags, "effects")
+	}
+	if len(tags) == 0 {
+		return d.Doc
 	}
 	return d.Doc + " [" + strings.Join(tags, ", ") + "]"
 }

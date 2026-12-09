@@ -3,24 +3,27 @@
 //
 // The borders data cannot cross:
 //
-//   - The top-level chain sees the document's constants (defs, overridable
-//     per run) in ctx.
+//   - Every chain level has one ctx (an eval.Context), shared by all its
+//     steps: what `set` puts there for one item, later items and steps see.
+//     The top-level ctx starts with the document's constants (defs,
+//     overridable per run), fresh for every run.
 //   - Steps indented below a step form a sub-chain. It runs once per item
-//     that step emits and shares that item's ctx; values it sets in ctx stay
-//     inside. Its results continue down the outer chain with the ctx they
-//     had before entering it.
-//   - A declared operator (def) sees only the item's value and the params its
-//     caller passes, never the caller's ctx. Its results get the caller's ctx
-//     back.
+//     that step emits, with a copy of the outer ctx as it is at that moment:
+//     values it sets stay inside.
+//   - A declared operator (def) runs with a ctx of only the params its
+//     caller passes, never the caller's ctx.
 package engine
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/mrechtien/fluent-shell-commands/eval"
 	"github.com/mrechtien/fluent-shell-commands/op"
@@ -55,6 +58,8 @@ func New(reg *op.Registry, env op.Env) *Engine {
 	if env.Stderr == nil {
 		env.Stderr = os.Stderr
 	}
+	// steps in parallel lanes write at the same time
+	env.Stdout, env.Stderr = syncWriter(env.Stdout), syncWriter(env.Stderr)
 	if len(env.Shell) == 0 {
 		env.Shell = []string{"sh", "-c"}
 	}
@@ -103,6 +108,12 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 		defs:     map[string]*spec.Operator{},
 		compiled: map[string]stream.Stage{},
 		building: map[string]bool{},
+		closing:  map[string]string{},
+	}
+	for _, d := range e.reg.Defs() {
+		if d.Until != "" {
+			c.closing[d.Until] = d.Name
+		}
 	}
 	for i := range doc.Operators {
 		d := &doc.Operators[i]
@@ -128,8 +139,58 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 }
 
 // Stream returns the output of the document's chain. overrides replace
-// constants for this run; only declared constants can be overridden.
+// constants; only declared constants can be overridden. Every run of the
+// stream starts from a fresh ctx.
 func (p *Program) Stream(overrides map[string]any) (stream.Stream, error) {
+	start, err := p.Context(overrides)
+	if err != nil {
+		return nil, err
+	}
+	initial := start.Map()
+	return p.Runs(func(int) *eval.Context { return eval.NewContext(initial) }), nil
+}
+
+// Runs returns the output of the document's chain, run with the ctx fresh
+// returns. When a step asks to repeat (op.RepeatError), the run stops and a
+// new one starts from the chain's start with a fresh ctx, as long as the
+// step's limits allow; past them, the stream fails. fresh is called before
+// each run with its number, from 0; what earlier runs emitted is not taken
+// back.
+func (p *Program) Runs(fresh func(run int) *eval.Context) stream.Stream {
+	return func(ctx context.Context, yield func(stream.Item) bool) error {
+		began := time.Now()
+		repeats := map[string]int{}
+		for run := 0; ; run++ {
+			err := p.Run(fresh(run))(ctx, yield)
+			var r *op.RepeatError
+			if !errors.As(err, &r) {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			repeats[r.At]++
+			n := repeats[r.At]
+			if r.Max > 0 && n > r.Max {
+				return fmt.Errorf("%s: repeatIf: still true after %s", r.At, plural(r.Max, "repeat"))
+			}
+			if r.Timeout > 0 && time.Since(began) >= r.Timeout {
+				return fmt.Errorf("%s: repeatIf: still true after %v (%s)", r.At, r.Timeout, plural(n-1, "repeat"))
+			}
+		}
+	}
+}
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// Context returns the ctx a run starts with: the constants, with overrides
+// replacing them.
+func (p *Program) Context(overrides map[string]any) (*eval.Context, error) {
 	declared := map[string]bool{}
 	for _, c := range p.consts {
 		declared[c.Name] = true
@@ -139,22 +200,52 @@ func (p *Program) Stream(overrides map[string]any) (stream.Stream, error) {
 			return nil, fmt.Errorf("unknown constant %q: declare it under defs: to make it settable", k)
 		}
 	}
-	scope := stream.Vars{}
-	for _, c := range p.consts {
-		v, overridden := overrides[c.Name]
+	c := eval.NewContext(nil)
+	for _, k := range p.consts {
+		v, overridden := overrides[k.Name]
 		if !overridden {
 			var err error
-			if v, err = p.constValue(c); err != nil {
+			if v, err = p.constValue(k); err != nil {
 				return nil, err
 			}
 		}
-		scope = scope.With(c.Name, v)
+		c.Set(k.Name, v)
 	}
+	return c, nil
+}
+
+// Run returns the output of the document's chain, run with c as the
+// top-level ctx. c changes as the stream runs.
+func (p *Program) Run(c *eval.Context) stream.Stream {
 	// The seed is a single empty item: sources emit once for it.
 	out := p.chain(stream.Items(stream.Item{}))
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
-		return out(eval.WithScope(ctx, scope), yield)
-	}, nil
+		return out(eval.WithCtx(ctx, c), yield)
+	}
+}
+
+// syncWriter makes w safe to write to from several goroutines. A file is
+// left as it is: commands get it as their own stderr, and its writes do not
+// interleave within a line.
+func syncWriter(w io.Writer) io.Writer {
+	if _, ok := w.(*os.File); ok {
+		return w
+	}
+	if _, ok := w.(*lockedWriter); ok {
+		return w
+	}
+	return &lockedWriter{w: w}
+}
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // StepError locates a failure in the document.
@@ -187,14 +278,30 @@ type compiler struct {
 	defs     map[string]*spec.Operator
 	compiled map[string]stream.Stage
 	building map[string]bool
+	// closing maps the steps that close blocks to the ones that open them
+	closing map[string]string
 }
 
 // steps compiles a chain. A step's indented children run as a sub-chain per
 // item the step emits, unless the step is Nested and takes them as its body.
 func (c *compiler) steps(steps []spec.Step) (stream.Stage, error) {
 	stages := make([]stream.Stage, 0, len(steps))
-	for _, s := range steps {
-		st, nested, err := c.step(s)
+	closes := map[int]bool{} // the steps that close a block
+	for i := 0; i < len(steps); i++ {
+		s := steps[i]
+		var rest []spec.Step
+		if until, ok := c.closing[s.Op]; ok && !closes[i] && !c.isDef(s.Op) {
+			return nil, &StepError{Line: s.Line, Op: s.Op, Err: fmt.Errorf("closes a block, but no %s opens one before it at this level", until)}
+		}
+		if def, ok := c.reg.Lookup(s.Op); ok && def.Until != "" && !c.isDef(s.Op) {
+			end := blockEnd(steps, i, def.Until)
+			rest = steps[i+1 : end]
+			if end < len(steps) {
+				closes[end] = true
+			}
+			i = end - 1 // the steps of the block are the opener's
+		}
+		st, nested, err := c.step(s, rest)
 		if err != nil {
 			return nil, err
 		}
@@ -204,13 +311,36 @@ func (c *compiler) steps(steps []spec.Step) (stream.Stage, error) {
 			if err != nil {
 				return nil, err
 			}
-			stages = append(stages, stream.Each(sub))
+			stages = append(stages, child(sub))
 		}
 	}
 	return stream.Pipe(stages...), nil
 }
 
-func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
+// blockEnd returns the index of the step that closes the block steps[i]
+// opens, or len(steps): blocks of the same kind nest.
+func blockEnd(steps []spec.Step, i int, until string) int {
+	depth := 0
+	for j := i + 1; j < len(steps); j++ {
+		switch steps[j].Op {
+		case steps[i].Op:
+			depth++
+		case until:
+			if depth == 0 {
+				return j
+			}
+			depth--
+		}
+	}
+	return len(steps)
+}
+
+func (c *compiler) isDef(name string) bool {
+	_, ok := c.defs[name]
+	return ok
+}
+
+func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested bool, err error) {
 	if d, ok := c.defs[s.Op]; ok {
 		st, err := c.call(d, s)
 		return st, false, err
@@ -219,11 +349,16 @@ func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 	if !ok {
 		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: errors.New("unknown operator")}
 	}
+	if s.ValueLines() > 0 {
+		if err := def.ValueLinesError(); err != nil {
+			return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
+		}
+	}
 	elements, err := elementsOf(s, def.Input)
 	if err != nil {
 		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
 	}
-	st, err = def.Build(&arg{step: s, elements: elements, c: c}, c.env)
+	st, err = def.Build(&arg{step: s, elements: elements, rest: rest, c: c}, c.env)
 	if err != nil {
 		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
 	}
@@ -251,9 +386,19 @@ func (c *compiler) def(name string) (stream.Stage, error) {
 	return st, nil
 }
 
+// child runs body once per item, each time with a copy of the ctx it is
+// running in: what body sets stays inside.
+func child(body stream.Stage) stream.Stage {
+	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+		run := body(stream.Items(it))
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			return run(eval.WithCtx(ctx, eval.CtxOf(ctx).Copy()), yield)
+		}
+	})
+}
+
 // call builds the use of a def: per item, evaluate the params in the
-// caller's view, run the body with a ctx made of the params only, and hand
-// the results back with the caller's ctx.
+// caller's view and run the body with a ctx made of the params only.
 func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
 	fail := func(err error) (stream.Stage, error) { return nil, &StepError{Line: s.Line, Op: s.Op, Err: err} }
 
@@ -271,18 +416,15 @@ func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
 	}
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		return func(ctx context.Context, yield func(stream.Item) bool) error {
-			scope := stream.Vars{}
+			scope := eval.NewContext(nil)
 			for _, name := range d.Params {
 				v, err := params[name].Eval(ctx, it)
 				if err != nil {
 					return fmt.Errorf("param %s: %w", name, err)
 				}
-				scope = scope.With(name, v)
+				scope.Set(name, v)
 			}
-			inner := eval.WithScope(ctx, scope)
-			return body(stream.Items(stream.Item{Value: it.Value}))(inner, func(out stream.Item) bool {
-				return yield(stream.Item{Value: out.Value, Vars: it.Vars})
-			})
+			return body(stream.Items(it))(eval.WithCtx(ctx, scope), yield)
 		}
 	}), nil
 }
@@ -349,8 +491,23 @@ func located(st stream.Stage, s spec.Step) stream.Stage {
 type arg struct {
 	step     spec.Step
 	elements []string
+	rest     []spec.Step
 	c        *compiler
 }
+
+func (a *arg) Branches() ([]stream.Stage, error) {
+	var out []stream.Stage
+	for _, s := range a.step.Children {
+		b, err := a.c.steps([]spec.Step{s})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+func (a *arg) Rest() (stream.Stage, error) { return a.c.steps(a.rest) }
 
 func (a *arg) Elements() []string { return append([]string(nil), a.elements...) }
 func (a *arg) Pos() string        { return fmt.Sprintf("line %d", a.step.Line) }
@@ -359,7 +516,11 @@ func (a *arg) Compile() (stream.Stage, error) {
 	if len(a.step.Children) == 0 {
 		return nil, errors.New("expects steps indented below it")
 	}
-	return a.c.steps(a.step.Children)
+	body, err := a.c.steps(a.step.Children)
+	if err != nil {
+		return nil, err
+	}
+	return child(body), nil
 }
 
 func sortedKeys(m map[string]any) []string {

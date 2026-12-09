@@ -36,7 +36,7 @@ install:
 run:
 	$(GO) run ./cmd/sot run $(FILE) $(ARGS)
 
-## repl: build a chain line by line; make repl FILE=x.sot starts from a file
+## repl: edit a chain in the full-screen editor; make repl FILE=x.sot opens a file
 repl: build
 	$(SOT) repl $(if $(filter command line,$(origin FILE)),$(FILE))
 

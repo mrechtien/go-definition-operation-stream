@@ -5,11 +5,15 @@
 package lang
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/mrechtien/fluent-shell-commands/engine"
 	"github.com/mrechtien/fluent-shell-commands/eval"
@@ -51,14 +55,19 @@ type Session struct {
 	env op.Env
 
 	lines []string
+	point int     // where Add inserts, see Point
+	undo  []state // earlier versions, for Undo
+	redo  []state // versions Undo took back, for Redo
 
 	// Effects decides whether previews run steps with effects.
 	Effects Policy
 	// SampleSize is how many items a preview collects.
 	SampleSize int
 
+	mu       sync.Mutex               // guards approved and memo: previews may run in the background
 	approved map[string]bool          // steps with effects the user allowed
 	memo     map[string][]stream.Item // their results, per step and input
+	commands []string                 // the executables on $PATH, for completion
 }
 
 // NewSession starts an empty document.
@@ -83,33 +92,12 @@ func (s *Session) Text() string {
 // Lines returns the document's lines.
 func (s *Session) Lines() []string { return append([]string(nil), s.lines...) }
 
-// Add checks line in the context of the document and appends it. A line
-// that makes the document invalid is rejected and not added. The returned
-// Pending tells what the document still lacks, e.g. the end of a """ block.
-func (s *Session) Add(line string) (spec.Pending, error) {
-	line = strings.TrimRight(line, " \t\r\n")
-	text := s.Text() + line + "\n"
-	_, pending, err := s.check(text)
-	if err != nil {
-		return pending, err
-	}
-	s.lines = append(s.lines, line)
-	return pending, nil
-}
-
-// Undo removes the last line and returns it.
-func (s *Session) Undo() (string, bool) {
-	if len(s.lines) == 0 {
-		return "", false
-	}
-	last := s.lines[len(s.lines)-1]
-	s.lines = s.lines[:len(s.lines)-1]
-	return last, true
-}
-
-// Reset empties the document; approvals and cached results are dropped too.
+// Reset empties the document; the undo history, approvals and cached
+// results are dropped too.
 func (s *Session) Reset() {
-	s.lines = nil
+	s.lines, s.point, s.undo, s.redo = nil, 0, nil, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.approved = map[string]bool{}
 	s.memo = map[string][]stream.Item{}
 }
@@ -121,7 +109,10 @@ func (s *Session) Load(text string) error {
 		return err
 	}
 	s.Reset()
-	s.lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if text = strings.TrimRight(text, "\n"); text != "" {
+		s.lines = strings.Split(text, "\n")
+	}
+	s.point = len(s.lines)
 	return nil
 }
 
@@ -135,7 +126,7 @@ func (s *Session) Pending() spec.Pending {
 func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 	doc, pending, err := spec.ParseDraft(text)
 	if err != nil || pending.Block > 0 {
-		// lines inside an open """ block are content: nothing to compile yet
+		// lines inside an open block are content: nothing to compile yet
 		return doc, pending, err
 	}
 	_, err = engine.New(s.reg, s.env).Compile(doc)
@@ -144,12 +135,18 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 
 // Run returns the complete document's output, running every step for real:
 // no preview policy, no cached results.
-func (s *Session) Run() (stream.Stream, error) {
+func (s *Session) Run() (stream.Stream, error) { return s.RunTo(s.env.Stdout, s.env.Stderr) }
+
+// RunTo is Run with what the chain prints going to stdout, and what its
+// commands write to stderr to stderr.
+func (s *Session) RunTo(stdout, stderr io.Writer) (stream.Stream, error) {
 	doc, err := spec.Parse(s.Text())
 	if err != nil {
 		return nil, err
 	}
-	p, err := engine.New(s.reg, s.env).Compile(doc)
+	env := s.env
+	env.Stdout, env.Stderr = stdout, stderr
+	p, err := engine.New(s.reg, env).Compile(doc)
 	if err != nil {
 		return nil, err
 	}
@@ -159,10 +156,19 @@ func (s *Session) Run() (stream.Stream, error) {
 // Preview is a sample of what the document produces.
 type Preview struct {
 	Items []stream.Item
+	// Printed is what the chain printed while producing the items shown,
+	// and Stderr what its commands wrote to stderr.
+	Printed, Stderr string
+	// Ctx holds, per item, the top-level ctx values that differ from the
+	// constants the run started with, as they were when the item came out.
+	Ctx []map[string]any
 	// More is set when the document produces more than the sample.
 	More bool
 	// Blocked is the step with effects the preview stopped before, if any.
 	Blocked *BlockedError
+	// Repeats is how often repeatIf ran the chain again; the preview shows
+	// the last run.
+	Repeats int
 }
 
 // BlockedError reports a step with effects that the policy did not allow.
@@ -178,71 +184,139 @@ func (e *BlockedError) Error() string {
 }
 
 // Approve allows the blocked step to run in previews from now on.
-func (s *Session) Approve(b *BlockedError) { s.approved[b.key] = true }
+func (s *Session) Approve(b *BlockedError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.approved[b.key] = true
+}
 
 // Preview runs the document on a sample. Nothing is previewed while the
-// document has no steps or a """ block is open.
+// document has no steps or a block is open.
 func (s *Session) Preview(ctx context.Context) (Preview, error) {
-	doc, pending, err := spec.ParseDraft(s.Text())
+	return s.Previewer()(ctx)
+}
+
+// Previewer returns the preview of the document as it is now, with the
+// current policy and sample size, to run later. It may run on another
+// goroutine while the session changes.
+func (s *Session) Previewer() func(context.Context) (Preview, error) {
+	text, policy, n := s.Text(), s.Effects, s.SampleSize
+	return func(ctx context.Context) (Preview, error) { return s.preview(ctx, text, policy, n) }
+}
+
+func (s *Session) preview(ctx context.Context, text string, policy Policy, n int) (Preview, error) {
+	doc, pending, err := spec.ParseDraft(text)
 	if err != nil || pending.Block > 0 || len(doc.Steps) == 0 {
 		return Preview{}, err
 	}
-	p, err := engine.New(s.reg, s.env).WithHook(s.gate).Compile(doc)
+	// What the chain prints is held back, so it can be cut to the items
+	// the preview shows: one more item is pulled only to tell whether more
+	// follow.
+	var printed, stderr bytes.Buffer
+	env := s.env
+	env.Stdout, env.Stderr = &printed, &stderr
+	repeating := false // in a run after a repeat, commands run again
+	p, err := engine.New(s.reg, env).WithHook(s.gate(policy, func() bool { return repeating })).Compile(doc)
 	if err != nil {
 		return Preview{}, err
 	}
-	out, err := p.Stream(nil)
+	start, err := p.Context(nil)
 	if err != nil {
 		return Preview{}, err
 	}
-	n := s.SampleSize
+	initial := start.Map()
 	if n <= 0 {
 		n = DefaultSampleSize
 	}
-	items, err := stream.Collect(ctx, stream.Limit(n+1)(out))
+	var pv Preview
+	var c *eval.Context
+	cut := -1
+	// a repeat (repeatIf) starts the sample over: it shows the last run
+	out := p.Runs(func(run int) *eval.Context {
+		c = eval.NewContext(initial)
+		pv, cut, repeating = Preview{Repeats: run}, -1, run > 0
+		printed.Reset()
+		stderr.Reset()
+		return c
+	})
+	err = out(ctx, func(it stream.Item) bool {
+		if len(pv.Items) == n {
+			pv.More = true
+			return false
+		}
+		pv.Items = append(pv.Items, it)
+		pv.Ctx = append(pv.Ctx, changed(initial, c.Map()))
+		if len(pv.Items) == n {
+			cut = printed.Len()
+		}
+		return true
+	})
+	shown := printed.Bytes()
+	if pv.More {
+		shown = shown[:cut]
+	}
+	pv.Printed, pv.Stderr = string(shown), stderr.String()
 	var blocked *BlockedError
 	if errors.As(err, &blocked) {
-		return Preview{Blocked: blocked}, nil
+		return Preview{Blocked: blocked, Printed: pv.Printed, Stderr: pv.Stderr, Repeats: pv.Repeats}, nil
 	}
 	if err != nil {
 		return Preview{}, err
-	}
-	pv := Preview{Items: items}
-	if len(items) > n {
-		pv.Items, pv.More = items[:n], true
 	}
 	return pv, nil
 }
 
 // gate wraps steps with effects: they run only if the policy allows, and
-// their results are cached per input, so previews do not repeat them.
-func (s *Session) gate(def op.Def, step spec.Step, stage stream.Stage) stream.Stage {
+// their results are cached per input, so previews do not repeat them. While
+// fresh reports true (a run after repeatIf, which waits for something to
+// change), they run again and update the cache.
+func (s *Session) gate(policy Policy, fresh func() bool) engine.Hook {
+	return func(def op.Def, step spec.Step, stage stream.Stage) stream.Stage {
+		return s.gated(policy, fresh, def, step, stage)
+	}
+}
+
+func (s *Session) gated(policy Policy, fresh func() bool, def op.Def, step spec.Step, stage stream.Stage) stream.Stage {
 	if !def.Effects {
 		return stage
 	}
-	written := step.Op + ": " + strings.Join(append([]string{step.Inline}, step.Values...), " | ")
-	stepKey := fmt.Sprintf("%d\x00%s", step.Line, written)
+	var parts []string
+	for _, v := range append([]string{step.Inline}, step.Values...) {
+		if v = strings.TrimSpace(v); v != "" {
+			parts = append(parts, strings.ReplaceAll(v, "\n", " ⏎ "))
+		}
+	}
+	written := step.Op + ": " + strings.Join(parts, " | ")
+	// the command, not its line: moving it does not ask again
+	stepKey := written
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		return func(ctx context.Context, yield func(stream.Item) bool) error {
 			key := stepKey + "\x00" + inputKey(ctx, it)
+			s.mu.Lock()
 			out, cached := s.memo[key]
+			allowed := s.allowed(policy, stepKey)
+			s.mu.Unlock()
+			cached = cached && !fresh()
 			if !cached {
-				if !s.allowed(stepKey) {
+				if !allowed {
 					return &BlockedError{Line: step.Line, Op: step.Op, Text: strings.TrimSpace(written), key: stepKey}
 				}
 				var err error
 				if out, err = stream.Collect(ctx, stage(stream.Items(it))); err != nil {
 					return err
 				}
+				s.mu.Lock()
 				s.memo[key] = out
+				s.mu.Unlock()
 			}
 			return stream.Items(out...)(ctx, yield)
 		}
 	})
 }
 
-func (s *Session) allowed(stepKey string) bool {
-	switch s.Effects {
+// allowed is called with s.mu held.
+func (s *Session) allowed(policy Policy, stepKey string) bool {
+	switch policy {
 	case Allow:
 		return true
 	case Deny:
@@ -253,6 +327,17 @@ func (s *Session) allowed(stepKey string) bool {
 
 // inputKey identifies what a step sees of an item: its value and its ctx.
 func inputKey(ctx context.Context, it stream.Item) string {
-	b, _ := json.Marshal([]any{it.Value, eval.Context(ctx, it)})
+	b, _ := json.Marshal([]any{it.Value, eval.CtxOf(ctx).Map()})
 	return string(b)
+}
+
+// changed returns the values of now that are not in start, or differ.
+func changed(start, now map[string]any) map[string]any {
+	out := map[string]any{}
+	for name, v := range now {
+		if was, ok := start[name]; !ok || !reflect.DeepEqual(was, v) {
+			out[name] = v
+		}
+	}
+	return out
 }

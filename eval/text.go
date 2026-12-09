@@ -65,12 +65,18 @@ type Binding struct {
 
 // ParseBinding reads `name = expression`.
 func ParseBinding(s string) (Binding, error) {
+	return parseBinding(s, "name = expression", func(name string) (string, error) {
+		return name, CheckName(name)
+	})
+}
+
+func parseBinding(s, form string, target func(string) (string, error)) (Binding, error) {
 	name, src, ok := strings.Cut(s, "=")
 	if !ok || strings.HasPrefix(src, "=") {
-		return Binding{}, fmt.Errorf("expected name = expression, got %q", s)
+		return Binding{}, fmt.Errorf("expected %s, got %q", form, s)
 	}
-	name = strings.TrimSpace(name)
-	if err := CheckName(name); err != nil {
+	name, err := target(strings.TrimSpace(name))
+	if err != nil {
 		return Binding{}, err
 	}
 	e, err := Compile(src)

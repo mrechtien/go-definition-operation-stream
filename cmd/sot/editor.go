@@ -1,0 +1,426 @@
+package main
+
+import (
+	"errors"
+	"strings"
+	"unicode"
+
+	"github.com/mrechtien/fluent-shell-commands/lang"
+	"github.com/mrechtien/fluent-shell-commands/spec"
+)
+
+// rowKind is what a line of an edited unit is.
+type rowKind int
+
+const (
+	// opRow is the operator line.
+	opRow rowKind = iota
+	// valueRow is a `- ` value line of the operator (under defs:, a
+	// name=value line).
+	valueRow
+	// contentRow is a line of a block value's text.
+	contentRow
+	// closerRow is the ''' that closes a value; it is not edited.
+	closerRow
+	// noteRow is a comment or blank line within the unit.
+	noteRow
+)
+
+// erow is a line being edited: a fixed prefix (its indentation, and `- `
+// for a value line) and the text after it, which is what can be edited.
+type erow struct {
+	kind   rowKind
+	indent int
+	dash   bool
+	text   []rune
+}
+
+func (r erow) prefix() string {
+	p := strings.Repeat(" ", r.indent)
+	if r.dash {
+		p += "- "
+	}
+	return p
+}
+
+func (r erow) String() string {
+	if r.kind == closerRow {
+		return r.prefix() + `'''`
+	}
+	return r.prefix() + string(r.text)
+}
+
+// editor holds the unit being edited, with a cursor in the text of a row.
+type editor struct {
+	rows     []erow
+	row, col int
+	// valueLines says why an operator takes no `- ` value lines; nil: all
+	// do
+	valueLines func(name string) error
+}
+
+// errNoOperator is addLine's answer for a line that is not an operator,
+// such as a comment.
+var errNoOperator = errors.New("only an operator takes value lines")
+
+// newEditor reads the lines of a unit: an operator line with the lines
+// that belong to it. Value lines go one level below the operator, the
+// lines of a block value one level below the line that opens it.
+func newEditor(lines []string) editor {
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	first := lines[0]
+	ind := indentOf(first)
+	rows := []erow{{kind: opRow, indent: ind, text: []rune(strings.TrimLeft(first, " "))}}
+	name, _, _ := strings.Cut(strings.TrimSpace(first), ":")
+	consts := strings.TrimSpace(name) == spec.KeywordConsts
+	// content reads the lines of a block value from line i on, up to its
+	// closing ''', keeping their indentation relative to each other.
+	content := func(i, base int) int {
+		j := i
+		for j < len(lines) && strings.TrimSpace(lines[j]) != `'''` {
+			j++
+		}
+		common := -1
+		for _, l := range lines[i:j] {
+			if strings.TrimSpace(l) != "" && (common < 0 || indentOf(l) < common) {
+				common = indentOf(l)
+			}
+		}
+		for _, l := range lines[i:j] {
+			rows = append(rows, erow{kind: contentRow, indent: base, text: []rune(strip(l, max(common, 0)))})
+		}
+		if j < len(lines) {
+			rows = append(rows, erow{kind: closerRow, indent: base})
+			j++
+		}
+		return j
+	}
+	i := 1
+	if lang.OpenBlock(first) {
+		i = content(1, ind+lang.IndentStep)
+	}
+	for i < len(lines) {
+		l := lines[i]
+		t := strings.TrimSpace(l)
+		i++
+		switch {
+		case strings.HasPrefix(t, "#") || t == "":
+			rows = append(rows, erow{kind: noteRow, indent: indentOf(l), text: []rune(strings.TrimLeft(l, " "))})
+		case strings.HasPrefix(t, "-"):
+			v := strings.TrimSpace(t[1:])
+			rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep, dash: true, text: []rune(v)})
+			if v == `'''` {
+				i = content(i, ind+2*lang.IndentStep)
+			}
+		case consts:
+			rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep, text: []rune(t)})
+		default:
+			rows = append(rows, erow{kind: noteRow, indent: indentOf(l), text: []rune(strings.TrimLeft(l, " "))})
+		}
+	}
+	e := editor{rows: rows}
+	e.row = e.lastEditable()
+	e.col = len(e.rows[e.row].text)
+	return e
+}
+
+// lineEditor edits a single line of free text, such as a command.
+func lineEditor(text string) editor {
+	return editor{rows: []erow{{kind: noteRow, text: []rune(text)}}, col: len([]rune(text))}
+}
+
+// strip removes up to n leading spaces.
+func strip(line string, n int) string {
+	i := 0
+	for i < n && i < len(line) && line[i] == ' ' {
+		i++
+	}
+	return line[i:]
+}
+
+// lines returns the unit as document lines. Empty value lines are left
+// out: a `- ` without a value means nothing.
+func (e *editor) lines() []string {
+	var out []string
+	for _, r := range e.rows {
+		if r.kind == valueRow && strings.TrimSpace(string(r.text)) == "" {
+			continue
+		}
+		out = append(out, strings.TrimRight(r.String(), " "))
+	}
+	return out
+}
+
+func (e *editor) text() string { return string(e.rows[e.row].text) }
+
+func (e *editor) cur() *erow { return &e.rows[e.row] }
+
+// typed is the text of the cursor's row up to the cursor.
+func (e *editor) typed() string { return string(e.cur().text[:e.col]) }
+
+func (e *editor) editable(i int) bool { return e.rows[i].kind != closerRow }
+
+func (e *editor) lastEditable() int {
+	for i := len(e.rows) - 1; i > 0; i-- {
+		if e.editable(i) {
+			return i
+		}
+	}
+	return 0
+}
+
+// insert types s at the cursor. In a block value's text, newlines start new
+// lines of it; elsewhere they become spaces.
+func (e *editor) insert(s string) {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if e.cur().kind != contentRow {
+		s = strings.ReplaceAll(s, "\n", " ")
+	}
+	parts := strings.Split(s, "\n")
+	r := e.cur()
+	tail := append([]rune(nil), r.text[e.col:]...)
+	r.text = append(r.text[:e.col], []rune(parts[0])...)
+	e.col = len(r.text)
+	for _, p := range parts[1:] {
+		e.openRow(erow{kind: contentRow, indent: e.cur().indent, text: []rune(p)})
+	}
+	e.cur().text = append(e.cur().text, tail...)
+}
+
+// openRow inserts r below the cursor's row and moves to its end.
+func (e *editor) openRow(r erow) {
+	e.rows = append(e.rows[:e.row+1], append([]erow{r}, e.rows[e.row+1:]...)...)
+	e.row++
+	e.col = len(r.text)
+}
+
+// deleteBack removes n runes before the cursor.
+func (e *editor) deleteBack(n int) {
+	n = min(n, e.col)
+	r := e.cur()
+	r.text = append(r.text[:e.col-n], r.text[e.col:]...)
+	e.col -= n
+}
+
+// backspace deletes the rune before the cursor. At the start of a line, an
+// empty value or comment line goes away, and a line of a value's text
+// joins the one above.
+func (e *editor) backspace() {
+	if e.col > 0 {
+		e.deleteBack(1)
+		return
+	}
+	r := e.cur()
+	if e.row == 0 || r.kind == opRow {
+		return
+	}
+	prev := e.rows[e.row-1]
+	switch {
+	case r.kind == contentRow && prev.kind == contentRow:
+		e.col = len(prev.text)
+		e.rows[e.row-1].text = append(prev.text, r.text...)
+		e.removeRow()
+	case len(r.text) == 0 && r.kind != contentRow:
+		e.removeRow()
+		e.col = len(e.cur().text)
+	case len(r.text) == 0 && prev.kind != contentRow:
+		e.removeRow() // the first line of a value's text, when there are more
+		e.col = len(e.cur().text)
+	}
+}
+
+// removeRow drops the cursor's row; the cursor goes to the row above.
+func (e *editor) removeRow() {
+	e.rows = append(e.rows[:e.row], e.rows[e.row+1:]...)
+	e.row--
+	for e.row > 0 && !e.editable(e.row) {
+		e.row--
+	}
+	e.col = min(e.col, len(e.cur().text))
+}
+
+func (e *editor) del() {
+	r := e.cur()
+	if e.col < len(r.text) {
+		r.text = append(r.text[:e.col], r.text[e.col+1:]...)
+		return
+	}
+	if r.kind == contentRow && e.row+1 < len(e.rows) && e.rows[e.row+1].kind == contentRow {
+		r.text = append(r.text, e.rows[e.row+1].text...)
+		e.rows = append(e.rows[:e.row+1], e.rows[e.row+2:]...)
+	}
+}
+
+func (e *editor) left() {
+	if e.col > 0 {
+		e.col--
+	} else if e.up() {
+		e.col = len(e.cur().text)
+	}
+}
+
+func (e *editor) right() {
+	if e.col < len(e.cur().text) {
+		e.col++
+	} else if e.down() {
+		e.col = 0
+	}
+}
+
+// up moves to the editable row above, if there is one.
+func (e *editor) up() bool {
+	for i := e.row - 1; i >= 0; i-- {
+		if e.editable(i) {
+			e.row, e.col = i, min(e.col, len(e.rows[i].text))
+			return true
+		}
+	}
+	return false
+}
+
+// down moves to the editable row below, if there is one.
+func (e *editor) down() bool {
+	for i := e.row + 1; i < len(e.rows); i++ {
+		if e.editable(i) {
+			e.row, e.col = i, min(e.col, len(e.rows[i].text))
+			return true
+		}
+	}
+	return false
+}
+
+func (e *editor) home() {
+	// first to the text after leading blanks, then to the start
+	lead := len(e.cur().text) - len(strings.TrimLeft(string(e.cur().text), " "))
+	if e.col != lead {
+		e.col = lead
+	} else {
+		e.col = 0
+	}
+}
+
+func (e *editor) end() { e.col = len(e.cur().text) }
+
+func (e *editor) wordLeft() {
+	r := e.cur().text
+	for e.col > 0 && !isWord(r[e.col-1]) {
+		e.col--
+	}
+	for e.col > 0 && isWord(r[e.col-1]) {
+		e.col--
+	}
+}
+
+func (e *editor) wordRight() {
+	r := e.cur().text
+	for e.col < len(r) && !isWord(r[e.col]) {
+		e.col++
+	}
+	for e.col < len(r) && isWord(r[e.col]) {
+		e.col++
+	}
+}
+
+func (e *editor) deleteWordBack() {
+	at := e.col
+	e.wordLeft()
+	n := at - e.col
+	e.col = at
+	e.deleteBack(n)
+}
+
+func (e *editor) killToStart() { e.deleteBack(e.col) }
+
+func (e *editor) killToEnd() { e.cur().text = e.cur().text[:e.col] }
+
+func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
+
+// shift moves the whole unit by delta columns, not below 0.
+func (e *editor) shift(delta int) {
+	if e.rows[0].indent+delta < 0 {
+		delta = -e.rows[0].indent
+	}
+	for i := range e.rows {
+		e.rows[i].indent = max(0, e.rows[i].indent+delta)
+	}
+}
+
+// opens reports whether row i opens a block value whose text is not there
+// yet.
+func (e *editor) opens(i int) bool {
+	r := e.rows[i]
+	if r.kind != opRow && r.kind != valueRow {
+		return false
+	}
+	if !lang.OpenBlock(r.String()) {
+		return false
+	}
+	return i+1 >= len(e.rows) || (e.rows[i+1].kind != contentRow && e.rows[i+1].kind != closerRow)
+}
+
+// expand opens the text of the block value that row i starts, with its
+// closing line, and moves into it.
+func (e *editor) expand(i int) {
+	base := e.rows[i].indent + lang.IndentStep
+	e.row = i
+	e.openRow(erow{kind: contentRow, indent: base})
+	e.rows = append(e.rows[:e.row+1], append([]erow{{kind: closerRow, indent: base}}, e.rows[e.row+1:]...)...)
+}
+
+// addLine adds a line to the unit below the cursor's: within a block value
+// (or on the line that opens it), a line of its text; otherwise a value
+// line of the operator, if it takes values.
+func (e *editor) addLine() error {
+	r := e.cur()
+	switch {
+	case r.kind == contentRow:
+		// split the line at the cursor, keeping its indentation
+		lead := len(r.text) - len(strings.TrimLeft(string(r.text), " "))
+		tail := []rune(strings.TrimLeft(string(r.text[e.col:]), " "))
+		r.text = r.text[:e.col]
+		e.openRow(erow{kind: contentRow, indent: r.indent, text: append([]rune(strings.Repeat(" ", lead)), tail...)})
+		e.col = lead
+	case (r.kind == opRow || r.kind == valueRow) && lang.OpenBlock(r.String()):
+		if e.opens(e.row) {
+			e.expand(e.row)
+			return nil
+		}
+		e.openRow(erow{kind: contentRow, indent: e.rows[e.row+1].indent})
+	default:
+		op := e.rows[0]
+		name, _, _ := strings.Cut(strings.TrimSpace(string(op.text)), ":")
+		name = strings.TrimSpace(name)
+		if !spec.ValidWord(name) {
+			return errNoOperator // a comment, a blank line
+		}
+		if e.valueLines != nil {
+			if err := e.valueLines(name); err != nil {
+				return err
+			}
+		}
+		consts := name == spec.KeywordConsts
+		e.openRow(erow{kind: valueRow, indent: op.indent + lang.IndentStep, dash: !consts})
+	}
+	return nil
+}
+
+// completing is the line completion reads for the cursor's row, up to the
+// cursor: a value line or a line of a block value is read as the text after
+// its operator's colon, so completion knows whose value it is.
+func (e *editor) completing() string {
+	r := e.cur()
+	if r.kind != valueRow && r.kind != contentRow {
+		return r.prefix() + e.typed()
+	}
+	op := e.rows[0]
+	name, _, _ := strings.Cut(string(op.text), ":")
+	head := strings.Repeat(" ", op.indent) + strings.TrimSpace(name) + ": "
+	if r.kind == valueRow {
+		return head + e.typed()
+	}
+	return head + `'''` + "\n" + string(r.text[:e.col])
+}
+
+func indentOf(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }

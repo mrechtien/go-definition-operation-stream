@@ -7,7 +7,7 @@
 #
 
 range: 1..4
-    set: base = it
+    set: ctx.base = it
     # values are never expressions: to compute a range, build it with map
     map: 1..ctx.base
     flatten

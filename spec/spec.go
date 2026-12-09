@@ -10,13 +10,13 @@
 //	                               split at ; is up to the operator
 //	    - value                    one more value for the operator above
 //	                               (never split)
-//	    - """                      a value spanning several lines
+//	    - '''                      a value spanning several lines
 //	      line 1
 //	      line 2
-//	      """
-//	operator: """                  the same, as the operator's only value
+//	      '''
+//	operator: '''                  the same, as the operator's only value
 //	    ...
-//	    """
+//	    '''
 //	operator                       an operator without values
 //	    operator: ...              an indented operator starts a sub-chain
 //
@@ -45,7 +45,15 @@ const (
 	KeywordOperator = "def"
 )
 
-const blockQuote = `"""`
+const blockQuote = `'''`
+
+// oldBlockQuote is how blocks were written before; it is refused with a
+// hint, so it is not taken as a value.
+const oldBlockQuote = `"""`
+
+func oldBlock(num int) error {
+	return fmt.Errorf(`line %d: a block is written between %s lines (%s is no longer used)`, num, blockQuote, oldBlockQuote)
+}
 
 // Document is a parsed file.
 type Document struct {
@@ -56,11 +64,17 @@ type Document struct {
 	// group, if it is a def; a line indented below the document's end goes
 	// into that def's body.
 	EndsInDef string
+	// Blocks are the lines of each block value, from the line that opens it
+	// to the one that closes it (or the last line, while it is open).
+	Blocks []Span
 }
+
+// Span is a range of lines, both inclusive, counted from 1.
+type Span struct{ From, To int }
 
 // Pending describes what a draft still lacks to be a complete document.
 type Pending struct {
-	// Block is the line where a """ value starts that is not closed yet,
+	// Block is the line where a block value starts that is not closed yet,
 	// or 0.
 	Block int
 	// Defs are operator declarations without a body yet. They are left out
@@ -91,9 +105,12 @@ type Step struct {
 	Op string
 	// Inline is the text after the colon, trimmed and not split.
 	Inline string
-	// Values are the `- ` lines and """ blocks, in order; a block that
+	// Values are the `- ` lines and blocks, in order; a block that
 	// follows the colon comes first.
 	Values []string
+	// Block is set when the operator's line opens a block value: the first
+	// of Values. The others are written on `- ` lines.
+	Block bool
 	// Children are the steps indented below this one.
 	Children []Step
 	Line     int
@@ -106,6 +123,14 @@ var word = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 // ValidWord reports whether s can name an operator.
 func ValidWord(s string) bool { return word.MatchString(s) }
 
+// ValueLines is how many values are written on `- ` lines.
+func (s Step) ValueLines() int {
+	if s.Block {
+		return len(s.Values) - 1
+	}
+	return len(s.Values)
+}
+
 // node is a step while the tree is being built.
 type node struct {
 	step     Step
@@ -113,7 +138,7 @@ type node struct {
 	children []*node
 }
 
-// block is a """ value being read.
+// block is a block value being read.
 type block struct {
 	owner *node
 	start int
@@ -127,7 +152,7 @@ func Parse(src string) (*Document, error) {
 	case err != nil:
 		return nil, err
 	case pending.Block > 0:
-		return nil, fmt.Errorf(`line %d: """ is not closed`, pending.Block)
+		return nil, fmt.Errorf(`line %d: ''' is not closed`, pending.Block)
 	case len(pending.Defs) > 0:
 		d := pending.Defs[0]
 		return nil, fmt.Errorf("line %d: def %s has no operators indented below it", d.Line, d.Name)
@@ -137,7 +162,7 @@ func Parse(src string) (*Document, error) {
 	return doc, nil
 }
 
-// ParseDraft reads a document that may still be being written: an open """
+// ParseDraft reads a document that may still be being written: an open block
 // value or a def without body is reported as pending instead of failing,
 // and a document without steps is accepted. Anything else that is wrong is
 // an error, as with Parse.
@@ -146,16 +171,22 @@ func ParseDraft(src string) (*Document, Pending, error) {
 	stack := []*node{root}
 	var last *node   // the step the next `- ` line belongs to
 	var consts *node // the open `defs:` block, if any
-	var open *block  // the open """ value, if any
+	var open *block  // the open ''' value, if any
+	var blocks []Span
+	lastLine := 0
 
 	for i, raw := range strings.Split(src, "\n") {
 		num := i + 1
+		if raw != "" {
+			lastLine = num
+		}
 		line := strings.TrimRight(raw, " \t\r")
 		text := strings.TrimLeft(line, " \t")
 
 		if open != nil {
 			if text == blockQuote {
 				open.owner.step.Values = append(open.owner.step.Values, dedent(open.lines))
+				blocks = append(blocks, Span{open.start, num})
 				open = nil
 			} else {
 				open.lines = append(open.lines, line)
@@ -179,6 +210,9 @@ func ParseDraft(src string) (*Document, Pending, error) {
 				return nil, Pending{}, fmt.Errorf("line %d: a value line needs an operator above it", num)
 			}
 			value := strings.TrimSpace(text[1:])
+			if value == oldBlockQuote {
+				return nil, Pending{}, oldBlock(num)
+			}
 			if value == blockQuote {
 				open = &block{owner: last, start: num}
 			} else if value != "" {
@@ -212,8 +246,12 @@ func ParseDraft(src string) (*Document, Pending, error) {
 	var pending Pending
 	if open != nil {
 		pending.Block = open.start
+		blocks = append(blocks, Span{open.start, max(lastLine, open.start)})
 	}
 	doc, defs, err := document(root.children)
+	if doc != nil {
+		doc.Blocks = blocks
+	}
 	pending.Defs = defs
 	return doc, pending, err
 }
@@ -256,7 +294,7 @@ func dedent(lines []string) string {
 	return strings.Join(out, "\n")
 }
 
-// parseOperator reads `word`, `word:`, `word: text` or `word: """`.
+// parseOperator reads `word`, `word:`, `word: text`, or a word whose line opens a block.
 func parseOperator(text string, num int) (s Step, opensBlock bool, err error) {
 	name, rest, hasValues := strings.Cut(text, ":")
 	name = strings.TrimSpace(name)
@@ -267,7 +305,11 @@ func parseOperator(text string, num int) (s Step, opensBlock bool, err error) {
 		return Step{}, false, fmt.Errorf("line %d: invalid operator name %q", num, name)
 	}
 	s = Step{Op: name, Line: num}
+	if strings.TrimSpace(rest) == oldBlockQuote {
+		return Step{}, false, oldBlock(num)
+	}
 	if strings.TrimSpace(rest) == blockQuote {
+		s.Block = true
 		return s, true, nil
 	}
 	s.Inline = strings.TrimSpace(rest)

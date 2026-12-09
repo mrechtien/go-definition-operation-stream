@@ -9,7 +9,7 @@ range: 1..20
 # intermediate: keep multiples of 3
 filter: it % 3 == 0
 # print shows information without changing the stream
-print: "found " + str(it)
+print: "found %d", it
 # map changes the item: square it
 map: it * it
 # short-circuit: take 4 items, then stop the range

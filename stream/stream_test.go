@@ -33,7 +33,7 @@ func values(t *testing.T, s Stream) []any {
 	return out
 }
 
-func double(_ context.Context, it Item) (Item, error) { return it.WithValue(it.Value.(int) * 2), nil }
+func double(_ context.Context, it Item) (Item, error) { return Of(it.Value.(int) * 2), nil }
 func odd(_ context.Context, it Item) (bool, error)    { return it.Value.(int)%2 == 1, nil }
 
 func TestPipe(t *testing.T) {
@@ -93,31 +93,12 @@ func TestErrorsStopTheStream(t *testing.T) {
 	}
 }
 
-func TestEachKeepsVarsInside(t *testing.T) {
-	in := Items(Item{Value: 1, Vars: NewVars(map[string]any{"outer": "kept"})})
-	body := Map(func(_ context.Context, it Item) (Item, error) {
-		return Item{Value: it.Value, Vars: it.Vars.With("inner", true).With("outer", "changed")}, nil
-	})
-	items, err := Collect(context.Background(), Each(body)(in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	vars := items[0].Vars
-	if v, _ := vars.Get("outer"); v != "kept" {
-		t.Errorf("outer = %v, want kept", v)
-	}
-	if _, ok := vars.Get("inner"); ok {
-		t.Error("inner var escaped from Each")
-	}
-}
-
-func TestVarsAreImmutable(t *testing.T) {
-	a := NewVars(map[string]any{"x": 1})
-	b := a.With("x", 2)
-	if v, _ := a.Get("x"); v != 1 {
-		t.Fatalf("With changed the original: %v", v)
-	}
-	if v, _ := b.Get("x"); v != 2 {
-		t.Fatalf("With did not bind: %v", v)
+func TestEachRunsBodyPerItem(t *testing.T) {
+	// the body sees one item at a time: a limit inside applies per item
+	items, err := Collect(context.Background(), Each(func(in Stream) Stream {
+		return FlatMap(func(_ context.Context, it Item) Stream { return Items(it, it, it) })(in)
+	})(Items(Of(1), Of(2))))
+	if err != nil || len(items) != 6 {
+		t.Fatalf("got %v, %v", items, err)
 	}
 }

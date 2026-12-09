@@ -1,0 +1,33 @@
+#
+# Collecting across items in ctx.
+#
+#   sot run examples/06-collections.sot
+#   sot run examples/06-collections.sot -def text="b a b c"
+#
+# ctx belongs to the chain, not to an item: every step of a chain shares it,
+# so what set puts there for one item, the next items see.
+#
+
+defs:
+    text="the quick fox jumps over the lazy fox"
+
+# an empty map and an empty list to fill
+set: ctx.counts = {}
+    - ctx.shout = []
+
+map: ctx.text
+split
+
+# per word: count it, and append it to the list
+set: ctx.counts[it] = (ctx.counts[it] ?? 0) + 1
+    - ctx.shout += upper(it)
+
+# after a terminal, ctx still holds what all items put there
+count
+print: "%d words, %d different", it, len(ctx.counts)
+map: join(ctx.shout, " ")
+print
+map: ctx.counts
+flatten
+sort: it.key
+map: it.key + ": " + str(it.value)

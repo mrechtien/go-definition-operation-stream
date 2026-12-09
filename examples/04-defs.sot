@@ -15,7 +15,7 @@ def: times; factor
 
 # defs can use other defs
 def: row; n
-    set: row = it
+    set: ctx.row = it
     map: 1..ctx.n
     flatten
     times: factor = ctx.row
@@ -23,7 +23,7 @@ def: row; n
 
 map: 1..ctx.size
 flatten
-set: row_no = it
+set: ctx.row_no = it
 # the caller decides what the def sees
 row: n = ctx.size
 # ctx.row_no survived the call; ctx.row (set inside) did not leak out

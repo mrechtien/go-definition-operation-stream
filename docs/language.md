@@ -10,7 +10,7 @@ aggregate them. Shell commands are operators like any other, so existing tools (
 go run ./cmd/sot run examples/01-basics.sot
 go run ./cmd/sot run examples/02-shell.sot -def text="a b a"
 go run ./cmd/sot check examples/05-curl-json.sot   # validate only
-go run ./cmd/sot repl                              # build a chain line by line
+go run ./cmd/sot repl                              # build a chain in a full-screen editor
 go run ./cmd/sot ops                               # list the operators
 ```
 
@@ -43,7 +43,7 @@ responsibilities apart: data, code and shell lines never mix.
 
 | Input | Operators | The text after the colon is |
 |---|---|---|
-| Values | `values`, `range`, `read`, `join`, `split`, `limit`, `skip`, `defs` | a list of literal values, split at `;`. Values are never expressions. |
+| Values | `values`, `range`, `read`, `join`, `split`, `limit`, `skip`, `last`, `defs` | a list of literal values, split at `;`. Values are never expressions. |
 | Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
 | Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
 
@@ -71,31 +71,52 @@ Values come in three forms:
        - a
        - b; still one value
    ```
-3. **Block:** a value spanning several lines, between `"""` lines. It can be
+3. **Block:** a value spanning several lines, between `'''` lines. It can be
    an operator's only value, or one of the `- ` values. The content's common
-   indentation is removed; `#` and `-` lines inside are content.
+   indentation is removed; `#` and `-` lines inside are content, and so are
+   double quotes, so JSON can be written as it is. (Blocks used to be written
+   between `"""` lines; that form is refused with a hint now.)
 
    ```
-   exec: """
+   exec: '''
        for i in 1 2 3; do
            echo "$i"
        done
-       """
+       '''
    ```
 
-Forms 1 and 2 can be combined; the single-line values come first. A
+Forms 1 and 2 can be combined; the single-line values come first. Only
+operators that take several values have `- ` lines: `values`, `read`, `set`,
+`fromjson`, `fromyaml`, `select`, `defs:`, `def:` and calls of defs with
+params. An operator that takes one value (`map`, `filter`, `exec`, `limit`,
+...) takes it after the colon, or as a block opened there (`exec: '''`); one
+that takes none (`count`, `flatten`, ...) has nothing after its colon. A
 `"double-quoted"` value is a string with Go escapes (`"\n"`), so a separator
 can be a space: `join: " "`. In data (`values`, constants, `-def`), numbers,
 `true`/`false` and JSON lists or objects are recognized, and anything else is
 the text as written.
 
-For operators that take one expression or raw text, forms 2 and 3 are how to
-write it on its own line. Several `- ` lines are several expressions, as in
-`set` with one binding per line:
+**Options.** Some operators also take options among their values, written
+`name=value`, with the value read as data. A quoted value is never an option,
+and `sot ops` shows each operator's options in its usage:
 
 ```
-set: id = it.id
-    - name = upper(it.name)
+read: "data.txt"                  # the whole file as one string
+read: "data.txt"; lines=true      # one item per line (\n or \r\n)
+read: "data.txt"; separator=","   # one item per part; a final "," adds no empty part
+values: "a.txt"; "b.txt"
+read: lines=true                  # the path comes from each item
+```
+
+Split this way, a file is read part by part, so `limit` stops reading early.
+
+An operator that takes one expression or raw text takes it after the colon;
+a long one goes into a block opened there (`filter: '''`). `set` takes several
+expressions, one binding per `- ` line:
+
+```
+set: ctx.id = it.id
+    - ctx.name = upper(it.name)
 ```
 
 ### Declarations
@@ -125,14 +146,58 @@ def: name; param1; param2
 
 Every step sees two names:
 
-- `it`: the current item's value.
-- `ctx`: the context, a map of named values. It holds the document's constants
-  (in a def: its params) plus whatever `set` added to the item.
+- `it`: the current item's value. It is read-only: `map` is how an item
+  changes, and `set: it = ...` is an error.
+- `ctx`: the context, a map of named values. There is one per chain level, not
+  per item. It starts with the document's constants (in a def: its params) and
+  holds whatever `set` puts there. Every step of the chain shares it, so what
+  `set` puts in `ctx` for one item, the next items see.
+
+`ctx.name` reads a value, and `set` writes one with the same notation:
+
+```
+set: ctx.total = it.price * it.count
+filter: ctx.total > 100
+```
+
+Because `ctx` lives as long as the chain runs, it can collect across items:
+
+```
+set: ctx.seen = {}
+    - ctx.order = []
+values: b; a; b
+set: ctx.seen[it] = (ctx.seen[it] ?? 0) + 1
+    - ctx.order += it
+count
+map: {"counts": ctx.seen, "order": ctx.order}
+```
 
 Reading `ctx.name` when there's no `name` in `ctx` is an error, so a typo or
 a value from outside the current scope can't go unnoticed. `ctx?.name` reads
 an optional value (nil when missing), for example
 `ctx?.limit ?? 10`.
+
+What `set` can write:
+
+| Line | Effect |
+|---|---|
+| `ctx.name = <expr>` | bind a name, new or existing; `[]` is an empty list, `{}` an empty map |
+| `ctx.name += <expr>` | append to a list (a list value is one element), add to a number, join to a string |
+| `ctx.map[<key>] = <expr>`, `ctx.map.key = <expr>` | set a key of a map; keys are strings |
+| `ctx.list[<n>] = <expr>` | replace an element; `-1` is the last one. `+=` is how a list grows |
+| `ctx.a.b[0].c += <expr>` | paths go to any depth |
+
+- **Names must exist:** everything on the path but the last map key must exist,
+  and so must the target of `+=`. A missing name, key or position is an error,
+  as when reading.
+- **Lines run in order:** each `- ` line sees what the lines before it set.
+- **Always `ctx.<name>`:** a ctx name is written the same way when set as
+  when read, so `set: id = ...` is an error (write `set: ctx.id = ...`).
+  `it` and `ctx` are reserved names, so `set: it = ...` and `ctx.it` are
+  errors too, and `it` always means the item.
+- **Values never change in place:** setting inside a list or map copies it.
+  So a value from the item (`set: ctx.m = it`, then `ctx.m.a = 1`) changes in
+  `ctx` only, never in the item.
 
 Operators such as `map`, `filter` and `sort` take an
 [expr-lang](https://expr-lang.org/docs/language-definition) expression, which
@@ -140,13 +205,22 @@ uses Go-like syntax. Builtins such as `upper`, `split`, `len`, `filter`, `map`
 and `toJSON` are available, plus:
 
 - `str(x)`: the text form of `x`
+- `sprintf(format, args...)`: Go's `fmt.Sprintf`, with lists and maps
+  formatted as JSON: `sprintf("%03d", it)`
 
-`map` and `print` both take an expression; they differ in what happens to
-the stream:
+`map` and `print` differ in what happens to the stream:
 
 - `map: "id=" + str(it)` replaces the item's value with the result.
-- `print: "id=" + str(it)` writes the result to stdout and passes the item
-  on unchanged, value and `ctx`. Without an expression it prints the item.
+- `print` writes a line to stdout and passes the item on unchanged, value
+  and `ctx`. It prints one of:
+  - a value: `print: ctx.user` prints its text form, with lists and maps
+    (`print: ctx` too) as JSON;
+  - a format and its arguments: `print: "id=%v (%s)", it, ctx.name`, like
+    Go's `fmt.Sprintf`. The format comes first and must be a
+    `"string literal"`, so data is never taken for formatting verbs. `%s`,
+    `%v` and `%q` take any value in its text form; `%d`, `%.2f`, `%x` and the
+    other verbs work as in Go;
+  - without arguments, the item.
 
 Only operators that take an expression evaluate one; there are no
 placeholders inside values or shell lines. A shell line reads `it` and `ctx`
@@ -156,7 +230,7 @@ through environment variables (see [Shell commands](#shell-commands)).
 
 ```
 range: 1..4
-    set: base = it
+    set: ctx.base = it
     map: 1..ctx.base
     flatten
     map: it * it
@@ -168,14 +242,15 @@ Commands indented below a step form its sub-chain:
 
 - **Per item:** the sub-chain runs once for every item the step emits. So
   `sum` above adds up one row at a time: 1, 5, 14, 30.
-- **Shared ctx, copied:** the sub-chain sees the item's `ctx`. Anything it
-  sets is a copy and stays inside: `ctx.base` doesn't exist after the
-  sub-chain.
+- **ctx copied in:** each run gets a copy of the outer `ctx` as it is at that
+  moment. Anything it sets stays in the copy: `ctx.base` doesn't exist after
+  the sub-chain, and each run starts again from the outer `ctx`.
 - **Results continue:** what the sub-chain emits flows on to the next step of
-  the outer chain, with the `ctx` the item had before entering.
+  the outer chain, which goes on with its own `ctx`.
 
-A chain without indentation behaves the same: every step shares one `ctx` that
-`set` extends as items flow down.
+So `ctx` is passed down a chain level by reference and into an indented chain
+as a copy. Each run of a document (`sot run`, each preview) starts with a
+fresh `ctx` holding the constants.
 
 ## Defs
 
@@ -187,8 +262,8 @@ range: 1..3
 times: factor = it + 1
 ```
 
-A def call passes the caller's item value as `it`. Its `ctx` holds only the
-params, each evaluated as an expression in the caller's view. A def can't see
+A def call passes the caller's item value as `it`. Each call gets a new `ctx`
+holding only the params, each evaluated as an expression in the caller's view. A def can't see
 the caller's `ctx`, and nothing it sets comes back out. Defs can call other
 defs, but not themselves. A def can't take the name of a builtin.
 
@@ -199,13 +274,14 @@ defs, but not themselves. A def can't take the name of a builtin.
 - **The line:** everything after the colon, taken as written and run with
   `sh -c`. It is never split, so `;` works as in any shell:
   `exec: for i in 1 2 3; do echo "$i"; done`. Write longer scripts as a
-  `"""` block.
+  `'''` block.
 - **Input:** the item's value, as text, is the command's stdin.
 - **Environment:** `it` and every `ctx` value are environment variables:
   `exec: curl -sf "$base/users/$it" | jq .name`. The shell does the quoting,
   so a value can't change the command line.
 - **Output:** stdout becomes the item's new value, with a single trailing
-  newline removed. Use `lines`, `split` or `fromjson` to reshape it.
+  newline removed. Use `lines`, `split`, `fromjson` or `fromyaml` to
+  reshape it.
 - **Failure:** a non-zero exit stops the run with an error naming the step's
   line.
 
@@ -218,71 +294,298 @@ Commands and relative paths resolve against the `.sot` file's directory.
 | Kind | Operators |
 |---|---|
 | Initiating | `range`, `values`, `read`, `exec` |
-| Intermediate | `map`, `print`, `set`, `filter`, `fromjson`, `tojson`, `lines`, `split`, `flatten` |
-| Intermediate, stateful | `distinct`, `skip`, `sort`, `reverse` |
+| Intermediate | `map`, `print`, `set`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten` |
+| Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
+| Flow | `pause`, `repeatIf`, `parallel`, `merge` |
 | Terminal | `count`, `sum`, `min`, `max`, `collect`, `join`, `groupBy`, `reduce`, `discard` |
+
+**JSON and YAML.** `fromjson` parses each item's text as JSON, `fromyaml`
+as YAML, emitting one item per YAML document (`---` separates them). Given
+the text after the colon, they parse that instead and emit what it holds,
+so no `values:` is needed before them. Like an initiating operator, they
+then emit it once at the start of a chain, and once per incoming item
+elsewhere. The text is taken as written (a `;` does not split it), each
+`- ` line is one more text, and a `'''` value holds a longer one. A given
+text that does not parse is an error when the document loads.
+
+```
+fromyaml: '''
+    name: sot
+    tags: [stream, shell]
+    '''
+map: it.name + " " + join(it.tags, ",")
+
+fromjson: {"ids": [1, 2, 3]}
+map: it.ids
+flatten
+```
+
+YAML gives the same kinds of values as JSON: dates and times stay the text
+they are written as, and keys that are not text (`1: one`) become text.
+Unlike JSON numbers, which are all decimals, YAML integers stay integers.
+
+**Selecting parts.** `select` picks parts of a structured value (parsed
+JSON or YAML, or lists and maps built with `map`), each part one item:
+
+| Selector | Selects |
+|---|---|
+| `.` | the item itself |
+| `.a.b.c` | a path of map keys (the leading `.` may be left out: `a.b`) |
+| `.a.(b\|c)` | several keys: the value of each, one item per key |
+| `.*` | every child, whatever the structure: each value of a map (in key order), each element of a list |
+| `.list[]` | every element of a list |
+| `.list[2]`, `.list[-1]` | one element; a negative index counts from the end |
+| `.list[1:3]`, `.list[:2]`, `.list[1:]` | the elements from the first index (inclusive) to the second (exclusive); a missing start is 0, a missing end the end of the list, and negative ones count from the end |
+| `.map{}` | every entry of a map, as `{key, value}` (`it.key`, `it.value` after it), sorted by key |
+| `.map{b}`, `.map{(b\|c)}` | the entries of some keys, in the order given |
+
+Steps combine: `.users[].name` is the name of every user, `.users[0]{(name|age)}`
+the entries of two keys of the first one, and `.*[1]{}` the entries of the
+second element under every top-level key. A name with a blank, a `"` or one of
+`. * [ ] { } ( ) |` in it is written in double quotes, with Go escapes:
+`.meta."page size"`, `.headers{("Content-Type"|"X-Id")}`. A key or index that
+is not there selects nothing, so `.(a|b)` emits only the keys that exist and
+`.a.b` nothing when `a` is missing. Selecting from a value of another kind,
+such as a key of a list, is an error, except below a `*`: it takes whatever is
+there, so `.*[1]` skips the top-level values that are not lists. Several selectors, on `- ` lines, emit
+their parts one after the other.
+
+```
+fromjson: {"users": [{"name": "ann", "age": 31}, {"name": "bob", "age": 27}]}
+select: .users[-1].name          # bob
+```
+
+**Pausing and repeating.** `pause` waits before passing each item on:
+`pause: 1000` for one second, `pause: 50..100` for a random 50 to 100
+milliseconds (both inclusive).
+
+`repeatIf` repeats the whole chain while its expression is true:
+
+```
+pause: 1000
+exec: curl -sf "$base/job/42" | jq -r .state
+repeatIf: it != "done"; max=30; timeout=60000
+```
+
+- For each item, the expression is evaluated. If it is false, the item
+  passes on. If it is true, the run stops: what runs is cancelled (commands
+  too), and the chain runs again from the document's start, with a fresh ctx
+  from the constants. That holds for a `repeatIf` in a sub-chain or a def,
+  too.
+- `max=<n>` allows at most n repeats; `timeout=<ms>` allows repeating only so
+  many milliseconds after the first run started. One of them is required, so
+  nothing repeats forever; with both, the first reached ends it. Past a
+  limit, the run fails: `line 3: repeatIf: still true after 30 repeats`. The
+  options come after the expression, separated by `;`, or on `- ` lines.
+- Each run is new, so what changes between runs comes from outside: a
+  command's output, a file, the time. Use `pause` to wait between tries.
+- Items that went past `repeatIf` before it stopped a run were passed on
+  already, and the next run passes them again. Put `repeatIf` before the steps
+  that should see only the run that holds.
+- In the editor's preview, a repeat starts the sample over, so it shows the
+  last run, and the title tells how many repeats it took. Commands with
+  effects run again in each repeat instead of coming from the preview's
+  cache.
+
+**Parallel lanes.** `parallel` runs the steps after it, up to `merge`, in
+lanes at the same time. `merge` ends the block: what the lanes emit goes on
+as one stream again, in no particular order. Without `merge`, the block lasts
+to the end of its chain (or sub-chain).
+
+```
+range: 1..8
+parallel: 4                       # 4 lanes; each item goes to the next free one
+exec: sleep 1; echo $((it * it))
+merge
+map: int(it)
+sum
+```
+
+With steps indented below it, each of them is a branch. A branch is the
+indented step with what is indented below it; the steps after `parallel`, up
+to `merge`, run in each branch after it. Which branches get an item is
+written after the colon:
+
+- `all` (the default): every branch gets every item.
+- `single`: each item goes to one branch, the first that is free.
+
+There are as many lanes as branches: the number can be left out. `1` runs the
+branches one after the other, which holds the items until the input ends:
+with `all` each branch gets all of them, with `single` the first branch the
+first item, the second the second, and so on. Any other number than the
+branch count is an error. Both go after the colon, in any order:
+`parallel: 1; single`.
+
+```
+exec: curl -sf "$base/user/42"
+fromjson
+parallel:
+    map: it.name
+    map: it.email
+        map: lower(it)
+merge
+
+parallel: single                  # two mirrors share the downloads
+    exec: curl -sf "$mirror1/$it"
+    exec: curl -sf "$mirror2/$it"
+merge
+```
+
+With `all`, a branch's first step decides what goes on in it, so items can be
+routed: `filter` by a condition, `select` by the parts of a structured item.
+
+```
+parallel: all
+    filter: it.kind == "image"
+        exec: convert-image "$it"
+    filter: it.kind != "image"
+        print
+merge
+
+fromjson: {"users": [...], "orders": [...]}
+parallel: all
+    select: .users[]
+        map: "user " + it.name
+    select: .orders[]
+        map: "order " + str(it.id)
+merge
+```
+
+- Everything in a lane runs per lane: a terminal such as `count` gives one
+  result per lane, `sort` and `distinct` see only their lane's items. Put
+  them after `merge` to see all items: `parallel: 4`, `count`, `merge`,
+  `sum` counts everything.
+- Each item enters a lane with a copy of ctx as it was when the item came,
+  like a sub-chain. What `set` does in a lane stays in it; after `merge`, ctx
+  is the chain's.
+- The steps before `parallel` and after `merge` run as usual, one item at a
+  time. An error in a lane, a `limit` after `merge` or a cancelled run stops
+  all lanes. `repeatIf` in a lane repeats the whole document.
+- Blocks nest: `merge` ends the nearest `parallel` before it at the same
+  level. A `merge` without one is an error.
+- What lanes print can interleave between lines, not within one.
 
 Initiating operators run once per incoming item, so one in the middle of a
 chain acts like a flat-map: `values: a; b` emits both values for each item.
 Terminal operators emit one result item, and steps after them work on that
-result (`count`, then `map: it * 2`). Results computed from many items (`count`, `sum`, ...) drop
-the values `set` added; the document's constants (in a def: its params) stay in
-`ctx`. `first`, `min` and `max` keep the `ctx` of the item they pick.
+result (`count`, then `map: it * 2`). `ctx` holds what `set` put there for
+all the items before, so a result can be combined with it:
+`count`, then `map: [it, ctx.seen]`.
 
 ## Building a chain interactively
 
-`sot repl [file]` builds a document line by line. Each line is checked
-against the lines above it, exactly as `sot check` would check the whole
-file. A line that makes the document invalid is rejected and not added.
-After each accepted line, the chain runs on a sample, and every item is shown
-with what the chain put into its ctx:
+`sot repl [file]` opens a full-screen editor for a document. The document is
+on top and the preview of its output below it. Every change is checked
+against the whole document, exactly as `sot check` would check the file. A
+change that would make the document invalid is refused, and the editor stays
+in the mode it was in, so the change can be fixed or cancelled. After each
+change, the chain runs on a sample in the background. Every item shows with
+the ctx values the chain set:
 
 ```
-sot> range: 1..3
-  = 1
-  = 2
-  = 3
-sot> map: x
-  error: line 2: map: "x": unknown name "x": use it or ctx.<name>
-sot> set: sq = it * it
-  = 1    (ctx: sq=1)
-  = 2    (ctx: sq=4)
-  = 3    (ctx: sq=9)
-sot> map: ctx.nope + 1
-  error: line 3: map: "ctx.nope + 1": ctx has no "nope" (ctx: sq)
-sot> :undo
-  removed: map: ctx.nope + 1
-sot> map: it + ctx.sq
+ sot · chain.sot * · effects in previews: ask
+     1  range: 1..3
+▸    2  set: ctx.sq = it * it
+     3  map: it + ctx.sq
+── preview: 3 items ─────────────────────────────
   = 2    (ctx: sq=1)
   = 6    (ctx: sq=4)
-  = 12    (ctx: sq=9)
+  = 12   (ctx: sq=9)
+
+↑↓ focus  e/⏎ edit  a/A add after/before  ⇧⏎ add at same level  d delete ...
 ```
 
-`map: x` is wrong whatever the data, so it is rejected. Whether ctx holds a
-name is known only when the chain runs, so `map: ctx.nope + 1` is kept and
-its preview shows the error.
+The editor works on units. A unit is an operator line together with the
+lines that belong to it: its `- ` value lines (with the notes between them),
+its `'''` value, and under `defs:` the constant lines. A unit is focused,
+edited, moved, copied and deleted as a whole: moving an operator moves its
+value lines with it. Other lines (notes, blank lines) are units of their own.
+The editor has three modes.
 
-A line inside an open `"""` value is content (the prompt shows `...>`), and a
-`def:` waits for its body. Commands start with a colon: `:show`, `:undo`,
-`:preview [n]`, `:effects ask|on|off`, `:run`, `:save [file]`,
-`:load <file>`, `:clear`, `:ops`, `:help` and `:quit`.
+**Focus.** One unit is highlighted with `▸`. Keys act on it:
 
-**Tab** completes what the language knows: operator names, def names, the
-keywords, def params, and the ctx names known at that point. Those are
-constants, the `set` names of the steps above in the same chain and the chains
-around it, and inside a def only its params and sets. Values and expressions
-are the user's own text, so for those Tab shows a hint instead: the
-operator's usage, that `it` is the item and `ctx.<name>` its context, and the
-ctx names known there.
+| Key | Does |
+|---|---|
+| ↑ ↓ (k j), Home End (g G), PgUp PgDn | move the focus |
+| e, Enter | edit the unit |
+| a, A | add a line after or before it. After a unit, the new line starts at the level of the operator above it. |
+| Shift-Enter (Alt-Enter) | edit the unit with a new line at its end: a `- ` value line, or a line of its `'''` text. Only for operators that take several values; after a note, a new line instead. |
+| d | delete it |
+| # | comment it out: all its lines, and the sub-chain indented below it (which would otherwise belong to the operator above). The commented-out lines stay one unit, and `#` again puts them back. |
+| m | move it: ↑↓ move it past other units, Tab and Shift-Tab change its level, Enter accepts, Esc puts it back. While moving, it shows as `[ line ]`. |
+| c | copy it: like move, for a copy placed below it |
+| Tab, Shift-Tab | indent it one level in or out, as far as the levels that fit there |
+| z, Z | undo, redo |
+| y, n | allow or refuse a command with effects in previews, when the preview asks |
+| Ctrl-S, Ctrl-R | save; run the document for real in the terminal (Enter comes back) |
+| `:` | a command: `:w [file]`, `:load <file>`, `:effects ask\|on\|off`, `:run`, `:clear`, `:q`, `:q!` |
+| ?, q | the keys; quit (with unsaved changes, press q twice) |
+
+**Edit.** The unit gets room above and below. A hint under the line says
+what the operator expects, including the ctx names known there.
+
+Each line has a fixed prefix that is not edited: its indentation, and `- `
+for a value line. Value lines go one level below their operator, the lines
+of a `'''` value one level below the line that opens it, and the closing
+`'''` goes with them; the cursor skips it. Lines of a `'''` value keep their
+indentation relative to each other.
+
+| Key | Does |
+|---|---|
+| Enter | accept. Right after `: '''` or `- '''` whose text is not there yet, it opens the text instead, with its closing `'''`. |
+| Esc | cancel: the document stays as it was when the edit began, or when Shift-Enter last added a line |
+| Shift-Enter (Alt-Enter) | add a line to the unit: in a `'''` text (or on the line that opens it), a new line of the text, splitting the line at the cursor; anywhere else, a new `- ` value line below (under `defs:`, a constant line). What is there is accepted first, so Esc later drops only the new line. Before a value line it must be valid, otherwise the error shows and the cursor stays; an operator that takes no values (`count`, `flatten`, ...) gets none, and one that takes one value (`map`, `filter`, ...) takes it on its line. A value line left empty is dropped when accepting. |
+| Tab | complete, like `.` (see below): on a new, empty line the operators, then an operator name, a ctx name, a shell word. A single candidate is inserted; several are listed after inserting what they share. Where there is nothing to complete and no text before the cursor, indent: the unit one level in. In a `'''` text's leading blanks, indent the line. |
+| Shift-Tab | the unit one level out; in a `'''` text, the line |
+| ← → ↑ ↓, Home End (Ctrl-A Ctrl-E), Alt-← Alt-→ | move the cursor; Home goes to the text after the indentation first |
+| Backspace, Delete, Ctrl-W, Ctrl-U, Ctrl-K | delete a character, a word, to the start, to the end. At the start of an empty value line, Backspace removes the line; at the start of a line of a `'''` text, it joins it to the line above. |
+
+Shift-Enter can only be told apart from Enter where the terminal reports it
+(the kitty keyboard protocol: kitty, WezTerm, Ghostty, foot, recent iTerm2
+and others). Alt-Enter does the same everywhere.
+
+**`.` and Tab complete.** Once text is typed, Tab completes whatever is
+being typed. No operator starts with a `.`. Typed where an operator
+starts, `.` lists the operators instead of being typed. The list is grouped
+by kind, has descriptions, and also offers def names and the keywords.
+Typing on filters the list (`ra` leaves `range`). After `ctx`, `.` is typed
+as usual and lists the ctx names known there: constants, the names `set`
+binds in the steps above, in the same chain and the chains around it, and
+inside a def only its params and sets. In a list, Tab, Shift-Tab and the
+arrows step through the candidates, Enter takes one and Esc closes it.
+
+**Shell lines.** In `exec`'s shell line, once its text has
+begun, and in the lines of an `exec` `'''` value, Tab completes the way a
+shell does:
+
+- the first word of a command (also after `|`, `;`, `&&`, `$(` and
+  `A=1 `): shell builtins and the executables on `$PATH`;
+- other words, and commands written with a `/`: files and directories. They
+  are relative to the document's directory, and `~/` is your home directory.
+  Hidden files show only after a `.`. Spaces and other special characters
+  are escaped (`my\ file`), or kept inside an open quote (`"my file"`);
+- after `$`: `it` and the ctx names known at that point.
+
+A single match is inserted. Several are listed after inserting what they
+share. In a line's leading blanks, Tab still indents. Completing a command's
+subcommands or flags (`git che` to `checkout`) is not offered.
+
+Whether ctx holds a name is known only when the chain runs. So
+`map: ctx.nope + 1` is accepted, and the preview shows the error (`z` undoes
+it).
 
 **Effects.** A preview never runs an operator with effects (`exec`) without
-asking. It asks once per line, and a changed line asks again. A line's results
-are cached per input, so the next previews do not repeat the command.
-`:effects on` runs them without asking, and `:effects off` never runs them.
-`:run` runs the whole document for real, without sample or cache. When input
-is piped in (`sot repl < lines.txt`), nothing is asked: previews stop before
-such an operator unless `:effects on` is given.
+asking. The preview pane asks once per command (`y` or `n`), and a changed
+command asks again. Its results are cached per input, so the next previews
+do not repeat the command. `:effects on` runs them without asking, and
+`:effects off` never runs them. Ctrl-R runs the whole document for real,
+without sample or cache.
+
+**Piped input.** When input is not a terminal (`sot repl < lines.txt`), each
+line read goes into the document, and `:` commands (`:e`, `:d`, `:u`,
+`:preview`, `:run`, `:save`, ...) act on it. Nothing is asked: previews stop
+before an operator with effects unless `:effects on` is given.
 
 ## Architecture
 
@@ -297,13 +600,13 @@ cmd/sot ──> lang ──> engine ──> spec   (.sot text -> document)
 | Package | Responsibility | Knows nothing about |
 |---|---|---|
 | `stream` | `Item`, immutable `Vars`, `Stream`, `Stage`, and the generic operations (`Map`, `Filter`, `FlatMap`, `Limit`, `Aggregate`, `Each`, ...) | Everything else |
-| `eval` | Expressions, `it`/`ctx`, scopes, reading literal values | The document syntax, operators |
+| `eval` | Expressions, `it`/`ctx`, the ctx of a chain level, `set` assignments, reading literal values | The document syntax, operators |
 | `op` | `Def`, `Kind`, `Arg`, `Env`, `Registry` | The document syntax, the builtins |
 | `spec` | Parsing `.sot` text into a tree of steps, structural checks | What operators mean, how their text is split |
 | `engine` | Compiles a document against a registry, splits each operator's text by its input kind, resolves constants, enforces the scope borders, runs it | Specific operators |
 | `ops` | The builtin operators | The document syntax |
 | `lang` | Language services for building a document: line-by-line checks, previews with the effects policy and cache, completion and hints | Terminals, editors |
-| `cmd/sot` | The command-line interface; `repl` is a readline front end to `lang` | |
+| `cmd/sot` | The command-line interface; `repl` is a full-screen editor (Bubble Tea) on top of `lang` | |
 
 **Execution model.** A `Stream` is a function that pushes items to a callback
 and stops when the callback returns `false`. That's how short-circuiting works
@@ -354,7 +657,8 @@ process (runs commands, writes files, calls the network): previews then ask
 before running it.
 
 An operator with `Nested: true` takes the steps indented below it as its own
-body, through `arg.Compile()`, instead of the default per-item sub-chain. That
+body, through `arg.Compile()`, instead of the default sub-chain. The body
+runs once per item it receives, each time with a copy of the ctx. That
 is the hook for control-flow operators such as `parallel` or `switch`.
 
 ## Open points

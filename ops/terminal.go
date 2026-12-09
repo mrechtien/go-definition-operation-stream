@@ -18,20 +18,20 @@ import (
 func terminals() []op.Def {
 	E, V := op.Expression, op.Values
 	return []op.Def{
-		{Name: "count", Kind: op.Terminal, Doc: "the number of items", Build: buildCount},
-		{Name: "sum", Kind: op.Terminal, Input: E, Usage: "[expr]", Doc: "the sum of the values (or of the expression)", Build: buildSum},
-		{Name: "min", Kind: op.Terminal, Input: E, Usage: "[key expr]", Doc: "the item with the smallest value (or key)", Build: buildMinMax(-1)},
-		{Name: "max", Kind: op.Terminal, Input: E, Usage: "[key expr]", Doc: "the item with the largest value (or key)", Build: buildMinMax(1)},
-		{Name: "collect", Kind: op.Terminal, Doc: "all values as one list", Build: buildCollect},
-		{Name: "join", Kind: op.Terminal, Input: V, Usage: "[separator]", Doc: `all values as text, joined by the separator (default ", ")`, Build: buildJoin},
-		{Name: "groupBy", Kind: op.Terminal, Input: E, Usage: "<key expr>", Doc: "a map from key to the list of values with that key", Build: buildGroupBy},
-		{Name: "reduce", Kind: op.Terminal, Input: E, Usage: "<expr>", Doc: "fold the values, starting with the first; the expression sees the result so far as ctx.acc", Build: buildReduce},
-		{Name: "discard", Kind: op.Terminal, Doc: "consume all items and emit nothing", Build: buildDiscard},
+		{Name: "count", Kind: op.Terminal, Arity: op.NoValues, Doc: "the number of items", Build: buildCount},
+		{Name: "sum", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "[expr]", Doc: "the sum of the values (or of the expression)", Build: buildSum},
+		{Name: "min", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "[key expr]", Doc: "the item with the smallest value (or key)", Build: buildMinMax(-1)},
+		{Name: "max", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "[key expr]", Doc: "the item with the largest value (or key)", Build: buildMinMax(1)},
+		{Name: "collect", Kind: op.Terminal, Arity: op.NoValues, Doc: "all values as one list", Build: buildCollect},
+		{Name: "join", Kind: op.Terminal, Arity: op.OneValue, Input: V, Usage: "[separator]", Doc: `all values as text, joined by the separator (default ", ")`, Build: buildJoin},
+		{Name: "groupBy", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "<key expr>", Doc: "a map from key to the list of values with that key", Build: buildGroupBy},
+		{Name: "reduce", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "<expr>", Doc: "fold the values, starting with the first; the expression sees the result so far as ctx.acc", Build: buildReduce},
+		{Name: "discard", Kind: op.Terminal, Arity: op.NoValues, Doc: "consume all items and emit nothing", Build: buildDiscard},
 		// short-circuiting
-		{Name: "first", Kind: op.Terminal, Input: E, ShortCircuit: true, Usage: "[expr]", Doc: "the first item (for which the expression is true)", Build: buildFirst},
-		{Name: "anyMatch", Kind: op.Terminal, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for some item", Build: buildMatch(true, true)},
-		{Name: "allMatch", Kind: op.Terminal, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for every item", Build: buildMatch(false, false)},
-		{Name: "noneMatch", Kind: op.Terminal, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for no item", Build: buildMatch(true, false)},
+		{Name: "first", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "[expr]", Doc: "the first item (for which the expression is true)", Build: buildFirst},
+		{Name: "anyMatch", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for some item", Build: buildMatch(true, true)},
+		{Name: "allMatch", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for every item", Build: buildMatch(false, false)},
+		{Name: "noneMatch", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for no item", Build: buildMatch(true, false)},
 	}
 }
 
@@ -188,7 +188,7 @@ func buildReduce(arg op.Arg, _ op.Env) (stream.Stage, error) {
 			if !s.started {
 				return state{it.Value, true}, true, nil
 			}
-			acc, err := e.Eval(ctx, stream.Item{Value: it.Value, Vars: it.Vars.With("acc", s.acc)})
+			acc, err := e.EvalWith(ctx, it, map[string]any{"acc": s.acc})
 			return state{acc, true}, err == nil, err
 		},
 		func(s state) (stream.Item, bool, error) { return stream.Of(s.acc), s.started, nil }), nil

@@ -167,6 +167,33 @@ func Skip(n int) Stage {
 	}
 }
 
+// Last passes the last n items, in order, once the input has ended. It
+// keeps only n items at a time.
+func Last(n int) Stage {
+	return func(in Stream) Stream {
+		return func(ctx context.Context, yield func(Item) bool) error {
+			if n <= 0 {
+				return each(ctx, in, func(Item) (bool, error) { return true, nil })
+			}
+			ring := make([]Item, 0, n)
+			next := 0 // where the next item goes once ring is full
+			err := each(ctx, in, func(it Item) (bool, error) {
+				if len(ring) < n {
+					ring = append(ring, it)
+				} else {
+					ring[next] = it
+					next = (next + 1) % n
+				}
+				return true, nil
+			})
+			if err != nil {
+				return err
+			}
+			return Items(append(ring[next:], ring[:next]...)...)(ctx, yield)
+		}
+	}
+}
+
 // TakeWhile passes items while f returns true, then stops the upstream
 // (short-circuit).
 func TakeWhile(f func(context.Context, Item) (bool, error)) Stage {
@@ -249,14 +276,7 @@ func Aggregate[S any](
 }
 
 // Each runs body as a separate sub-stream for every item, seeded with that
-// item. The items body emits carry the vars of the item that went in, so
-// bindings made inside body do not escape it.
+// item.
 func Each(body Stage) Stage {
-	return FlatMap(func(_ context.Context, it Item) Stream {
-		return func(ctx context.Context, yield func(Item) bool) error {
-			return body(Items(it))(ctx, func(out Item) bool {
-				return yield(Item{Value: out.Value, Vars: it.Vars})
-			})
-		}
-	})
+	return FlatMap(func(_ context.Context, it Item) Stream { return body(Items(it)) })
 }

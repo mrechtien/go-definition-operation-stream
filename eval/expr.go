@@ -2,7 +2,9 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -28,6 +30,89 @@ var functions = []expr.Option{
 		}
 		return Text(args[0]), nil
 	}, new(func(any) string)),
+	expr.Function("sprintf", func(args ...any) (any, error) {
+		format, ok := args[0].(string)
+		if !ok {
+			return nil, fmt.Errorf("sprintf expects a format string first, got %T", args[0])
+		}
+		return Sprintf(format, args[1:]...), nil
+	}, new(func(string, ...any) string)),
+}
+
+// Sprintf formats like fmt.Sprintf, except that %s, %v and %q take any
+// value in its text form, the way values are printed everywhere else:
+// numbers as written, lists and maps as JSON. The other verbs (%d, %f, %x,
+// ...) work as in Go, width, precision and flags included.
+func Sprintf(format string, args ...any) string {
+	wrapped := make([]any, len(args))
+	for i, a := range args {
+		wrapped[i] = formatArg{a}
+	}
+	return fmt.Sprintf(format, wrapped...)
+}
+
+// formatArg formats a value for Sprintf.
+type formatArg struct{ v any }
+
+func (a formatArg) Format(f fmt.State, verb rune) {
+	switch verb {
+	case 's', 'v', 'q':
+		if verb == 'v' {
+			verb = 's'
+		}
+		fmt.Fprintf(f, fmt.FormatString(f, verb), Text(a.v))
+	default:
+		fmt.Fprintf(f, fmt.FormatString(f, verb), a.v)
+	}
+}
+
+// CompilePrint compiles what print takes: one expression, whose value is
+// printed in its text form (lists and maps as JSON), or a format and its
+// arguments, as with CompileFormat:
+//
+//	ctx.user
+//	"found %d in %s", it, ctx.file
+func CompilePrint(args string) (*Expr, error) {
+	single, err := Compile(args)
+	if err == nil {
+		if _, literal := single.prog.Node().(*ast.StringNode); !literal {
+			return single, nil
+		}
+	}
+	format, ferr := CompileFormat(args)
+	if ferr != nil && err != nil && !strings.HasPrefix(strings.TrimSpace(args), `"`) {
+		if _, list := Compile("[" + args + "]"); list != nil {
+			return nil, err // not a list of values either: the expression is wrong
+		}
+	}
+	return format, ferr
+}
+
+// CompileFormat compiles the arguments of a Sprintf call: a format, which
+// must be a "string literal", then expressions, separated by commas:
+//
+//	"found %d in %s", it, ctx.file
+//
+// A literal format means data can never be taken for formatting verbs.
+func CompileFormat(args string) (*Expr, error) {
+	args = strings.TrimSpace(args)
+	if !strings.HasPrefix(args, `"`) {
+		return nil, fmt.Errorf(`expected a "format" string first, then expressions: "found %%d", it; got %q`, args)
+	}
+	e, err := Compile("sprintf(" + args + ")")
+	if err != nil {
+		if inner := errors.Unwrap(err); inner != nil {
+			err = inner // the expr error, without the sprintf( ) wrapper's source
+		}
+		return nil, fmt.Errorf(`expected "format", <expr>, ...; got %q: %w`, args, err)
+	}
+	if call, ok := e.prog.Node().(*ast.CallNode); !ok || len(call.Arguments) == 0 {
+		return nil, fmt.Errorf(`expected "format", <expr>, ...; got %q`, args)
+	} else if _, literal := call.Arguments[0].(*ast.StringNode); !literal {
+		return nil, fmt.Errorf(`the format must be a "string literal", got %q`, args)
+	}
+	e.src = args
+	return e, nil
 }
 
 // Compile parses and compiles src. Besides functions and names declared
@@ -60,10 +145,29 @@ func MustCompile(src string) *Expr {
 // String returns the source of the expression.
 func (e *Expr) String() string { return e.src }
 
+// Env returns every name visible to an expression evaluated for it.
+func Env(ctx context.Context, it stream.Item) map[string]any {
+	return map[string]any{It: it.Value, Ctx: CtxOf(ctx).Map()}
+}
+
 // Eval evaluates the expression for it.
 func (e *Expr) Eval(ctx context.Context, it stream.Item) (any, error) {
-	env := Env(ctx, it)
-	c := env[Ctx].(map[string]any)
+	return e.run(it, CtxOf(ctx).Map())
+}
+
+// EvalWith evaluates the expression for it with extra values in ctx, which
+// shadow those of the same name. ctx itself is not changed.
+func (e *Expr) EvalWith(ctx context.Context, it stream.Item, extra map[string]any) (any, error) {
+	c := maps.Clone(CtxOf(ctx).Map())
+	if c == nil {
+		c = map[string]any{}
+	}
+	maps.Copy(c, extra)
+	return e.run(it, c)
+}
+
+func (e *Expr) run(it stream.Item, c map[string]any) (any, error) {
+	env := map[string]any{It: it.Value, Ctx: c}
 	for _, name := range e.reqs {
 		if _, ok := c[name]; !ok {
 			return nil, fmt.Errorf("%q: ctx has no %q (ctx: %s)", e.src, name, keys(c))

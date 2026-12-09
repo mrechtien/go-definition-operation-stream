@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 func sources() []op.Def {
 	return []op.Def{
 		{
-			Name: "range", Kind: op.Initiating, Input: op.Values, Usage: "<from>..<to>[..<step>]",
+			Name: "range", Kind: op.Initiating, Arity: op.OneValue, Input: op.Values, Usage: "<from>..<to>[..<step>]",
 			Doc:   "emit the integers from..to, both inclusive (computed bounds: map: 1..ctx.n, then flatten)",
 			Build: buildRange,
 		},
@@ -31,12 +32,12 @@ func sources() []op.Def {
 			Build: buildValues,
 		},
 		{
-			Name: "read", Kind: op.Initiating, Input: op.Values, Usage: "[path]",
-			Doc:   "emit the content of a file as one string; without a path, the item is the path",
+			Name: "read", Kind: op.Initiating, Input: op.Values, Usage: `[path]; [lines=true | separator="<sep>"]`,
+			Doc:   "emit a file's content as one string, one item per line, or one item per separated part; without a path, the item is the path",
 			Build: buildRead,
 		},
 		{
-			Name: "exec", Kind: op.Initiating, Input: op.Raw, Effects: true, Usage: "<shell line>",
+			Name: "exec", Kind: op.Initiating, Arity: op.OneValue, Input: op.Raw, Shell: true, Effects: true, Usage: "<shell line>",
 			Doc:   "run a shell line per item and emit its stdout; the item is its stdin, `it` and ctx values are in its environment",
 			Build: buildExec,
 		},
@@ -72,7 +73,7 @@ func buildRange(arg op.Arg, _ op.Env) (stream.Stage, error) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if !yield(it.WithValue(i)) {
+				if !yield(stream.Of(i)) {
 					return nil
 				}
 			}
@@ -93,38 +94,117 @@ func buildValues(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		items := make([]stream.Item, len(values))
 		for i, v := range values {
-			items[i] = it.WithValue(v)
+			items[i] = stream.Of(v)
 		}
 		return stream.Items(items...)
 	}), nil
 }
 
 func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
-	fixed, err := optArg(arg)
+	positional, opts, err := options(arg, "lines", "separator")
 	if err != nil {
 		return nil, err
 	}
-	fixed = eval.Unquote(fixed)
-	return stream.Map(func(_ context.Context, it stream.Item) (stream.Item, error) {
-		p := fixed
-		if p == "" {
-			p = eval.Text(it.Value)
+	if len(positional) > 1 {
+		return nil, fmt.Errorf("expects at most one path, got %q", positional)
+	}
+	fixed := ""
+	if len(positional) == 1 {
+		fixed = eval.Unquote(positional[0])
+	}
+	split, err := readSplit(opts)
+	if err != nil {
+		return nil, err
+	}
+	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			p := fixed
+			if p == "" {
+				p = eval.Text(it.Value)
+			}
+			if env.Dir != "" && !filepath.IsAbs(p) {
+				p = filepath.Join(env.Dir, p)
+			}
+			if split == nil {
+				data, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				yield(stream.Of(string(data)))
+				return nil
+			}
+			// read part by part, so a short-circuit downstream stops reading
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			sc := bufio.NewScanner(f)
+			sc.Buffer(make([]byte, 64<<10), maxReadPart)
+			sc.Split(split)
+			for sc.Scan() {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if !yield(stream.Of(sc.Text())) {
+					return nil
+				}
+			}
+			if err := sc.Err(); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
+			return nil
 		}
-		if env.Dir != "" && !filepath.IsAbs(p) {
-			p = filepath.Join(env.Dir, p)
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return it, err
-		}
-		return it.WithValue(string(data)), nil
 	}), nil
+}
+
+// maxReadPart is the largest line or part read accepts.
+const maxReadPart = 256 << 20
+
+// readSplit returns how read splits a file per its options; nil means not
+// at all.
+func readSplit(opts map[string]any) (bufio.SplitFunc, error) {
+	lines, hasLines := opts["lines"]
+	sep, hasSep := opts["separator"]
+	switch {
+	case hasLines && hasSep:
+		return nil, fmt.Errorf("lines and separator exclude each other")
+	case hasLines:
+		on, ok := lines.(bool)
+		if !ok {
+			return nil, fmt.Errorf("lines expects true or false, got %v", lines)
+		}
+		if on {
+			return bufio.ScanLines, nil // also drops the \r of \r\n
+		}
+	case hasSep:
+		s, ok := sep.(string)
+		if !ok || s == "" {
+			return nil, fmt.Errorf(`separator expects a non-empty "string", got %v`, sep)
+		}
+		return splitOn([]byte(s)), nil
+	}
+	return nil, nil
+}
+
+// splitOn splits at every occurrence of sep. A separator at the very end
+// does not start another, empty part.
+func splitOn(sep []byte) bufio.SplitFunc {
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.Index(data, sep); i >= 0 {
+			return i + len(sep), data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
 }
 
 func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
 	line, err := oneArg(arg)
 	if err != nil {
-		return nil, fmt.Errorf(`expects one shell line (write several lines as a """ block): %w`, err)
+		return nil, fmt.Errorf(`expects one shell line (write several lines as a ''' block): %w`, err)
 	}
 	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
 		argv := append(append([]string{}, env.Shell...), line)
@@ -140,7 +220,7 @@ func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
 		if err := cmd.Run(); err != nil {
 			return it, fmt.Errorf("command %q: %w", line, err)
 		}
-		return it.WithValue(strings.TrimSuffix(stdout.String(), "\n")), nil
+		return stream.Of(strings.TrimSuffix(stdout.String(), "\n")), nil
 	}), nil
 }
 
@@ -149,7 +229,7 @@ func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
 // quoting.
 func commandEnv(ctx context.Context, it stream.Item) []string {
 	env := os.Environ()
-	for name, v := range eval.Context(ctx, it) {
+	for name, v := range eval.CtxOf(ctx).Map() {
 		env = append(env, name+"="+eval.Text(v))
 	}
 	return append(env, eval.It+"="+eval.Text(it.Value))

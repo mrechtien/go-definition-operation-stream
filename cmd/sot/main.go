@@ -30,8 +30,8 @@ import (
 const usage = `usage:
   sot run   <file> [-def name=value ...]   run the file's chain
   sot check <file>                         validate a file without running it
-  sot repl  [file]                         build a chain line by line, with
-                                           completion and previews
+  sot repl  [file]                         edit a chain in a full-screen editor,
+                                           with completion and live previews
   sot ops                                  list the builtin operators
 `
 

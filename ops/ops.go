@@ -12,7 +12,9 @@ package ops
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/mrechtien/fluent-shell-commands/eval"
 	"github.com/mrechtien/fluent-shell-commands/op"
@@ -24,6 +26,8 @@ func Builtins() []op.Def {
 	var defs []op.Def
 	defs = append(defs, sources()...)
 	defs = append(defs, intermediates()...)
+	defs = append(defs, flow()...)
+	defs = append(defs, parallelOps()...)
 	defs = append(defs, terminals()...)
 	return defs
 }
@@ -85,6 +89,34 @@ func argInt(arg op.Arg) (int, error) {
 		return 0, fmt.Errorf("expects a non-negative integer, got %q", s)
 	}
 	return n, nil
+}
+
+// options separates an operator's values into positional ones and options
+// written as name=value, with the value read as a literal. Only the allowed
+// names are accepted, each at most once. A quoted value is never an option,
+// so "a=b.txt" is positional.
+func options(arg op.Arg, allowed ...string) ([]string, map[string]any, error) {
+	var positional []string
+	opts := map[string]any{}
+	for _, el := range arg.Elements() {
+		name, value, ok := strings.Cut(el, "=")
+		name = strings.TrimSpace(name)
+		if !ok || strings.HasPrefix(name, `"`) || !eval.ValidName(name) {
+			positional = append(positional, el)
+			continue
+		}
+		if !slices.Contains(allowed, name) {
+			if len(allowed) == 0 {
+				return nil, nil, fmt.Errorf("takes no options, got %q", name)
+			}
+			return nil, nil, fmt.Errorf("unknown option %q (options: %s)", name, strings.Join(allowed, ", "))
+		}
+		if _, dup := opts[name]; dup {
+			return nil, nil, fmt.Errorf("option %q is given twice", name)
+		}
+		opts[name] = eval.Literal(value)
+	}
+	return positional, opts, nil
 }
 
 // argExpr compiles the single argument as an expression.
