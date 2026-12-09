@@ -131,7 +131,7 @@ func TestTUIEditsAUnit(t *testing.T) {
 	m := newTestTUI(t, "set: ctx.a = 1", "  - ctx.b = 2", "map: ctx.b")
 	m.press("e")
 	if len(m.ed.rows) != 2 || m.ed.row != 1 || m.ed.text() != "ctx.b = 2" {
-		t.Fatalf("an operator is edited with its value lines: %+v, row %d", m.ed.rows, m.ed.row)
+		t.Fatalf("an operation is edited with its value lines: %+v, row %d", m.ed.rows, m.ed.row)
 	}
 	// the indentation and "- " are not part of the text
 	m.press("backspace")
@@ -145,7 +145,7 @@ func TestTUIEditsAUnit(t *testing.T) {
 	}
 	m.ed.end()
 	m.press("3", "enter")
-	// value lines are put one level below their operator
+	// value lines are put one level below their operation
 	wantLines(t, m, "set: ctx.a = 1", "    - ctx.b = 3", "map: ctx.b")
 }
 
@@ -200,7 +200,7 @@ func TestTUIEscDropsOnlyTheNewLine(t *testing.T) {
 	wantLines(t, m, "set: ctx.a = 1")
 }
 
-func TestTUINoValueLinesForOperatorsWithoutValues(t *testing.T) {
+func TestTUINoValueLinesForOperationsWithoutValues(t *testing.T) {
 	m := newTestTUI(t, "values: a", "count")
 	m.press("G", "alt+enter")
 	if m.mode != focusMode || !m.isErr || !strings.Contains(m.msg, "count takes no values") {
@@ -213,7 +213,7 @@ func TestTUINoValueLinesForOperatorsWithoutValues(t *testing.T) {
 	m.press("esc")
 	wantLines(t, m, "values: a", "count")
 
-	// an operator with one value takes it on its line only
+	// an operation with one value takes it on its line only
 	m = newTestTUI(t, "values: a", "map: it")
 	m.press("G", "e", "alt+enter")
 	if len(m.ed.rows) != 1 || !strings.Contains(m.msg, "map takes one value, written after the colon") {
@@ -264,7 +264,7 @@ func TestTUICompletesValueLines(t *testing.T) {
 	m := newTestTUI(t, "set: ctx.n = 1", "set: ctx.m = 2")
 	m.press("G", "alt+enter", "ctx.")
 	if m.menu == nil || m.menu.items[0].Value != "n" {
-		t.Errorf("a value line completes for its operator: %+v (hint %q)", m.menu, m.hint)
+		t.Errorf("a value line completes for its operation: %+v (hint %q)", m.menu, m.hint)
 	}
 }
 
@@ -286,7 +286,7 @@ func TestTUIMoveCopyDeleteUndo(t *testing.T) {
 	wantLines(t, m, "range: 1..3", "sum", "map: it * 2")
 }
 
-func TestTUIMovesValueLinesWithTheirOperator(t *testing.T) {
+func TestTUIMovesValueLinesWithTheirOperation(t *testing.T) {
 	m := newTestTUI(t, "range: 1..2", "set: ctx.a = 1", "    - ctx.b = 2", "map: it + ctx.b")
 	m.press("down", "m", "down", "enter")
 	wantLines(t, m, "range: 1..2", "map: it + ctx.b", "set: ctx.a = 1", "    - ctx.b = 2")
@@ -301,7 +301,7 @@ func TestTUIRefusedMoveStays(t *testing.T) {
 	m := newTestTUI(t, "range: 1..2", "    map: it")
 	m.press("G", "m", "up", "enter")
 	if m.mode != moveMode || !m.isErr {
-		t.Errorf("a sub-chain above its operator is refused: mode %v, message %q", m.mode, m.msg)
+		t.Errorf("a sub-chain above its operation is refused: mode %v, message %q", m.mode, m.msg)
 	}
 	m.press("esc")
 	wantLines(t, m, "range: 1..2", "    map: it")
@@ -322,8 +322,8 @@ func TestTUICommentsOutUnits(t *testing.T) {
 	m.press("#", "down", "#", "G", "#")
 	wantLines(t, m, "range: 1..3", "set: ctx.a = 1", "    - ctx.b = 2", "map: it * 2")
 
-	// an operator goes with its sub-chain, which would otherwise belong to
-	// the operator above
+	// an operation goes with its sub-chain, which would otherwise belong to
+	// the operation above
 	m = newTestTUI(t, "values: 10", "range: 1..2", "    map: it * 2", "    sum", "count")
 	m.press("down", "#")
 	wantLines(t, m, "values: 10", "# range: 1..2", "#     map: it * 2", "#     sum", "count")
@@ -336,7 +336,7 @@ func TestTUICommentsOutUnits(t *testing.T) {
 
 func TestTUITabCompletesOrIndents(t *testing.T) {
 	m := newTestTUI(t, "set: ctx.n = 1")
-	// on a new line, tab lists the operators
+	// on a new line, tab lists the operations
 	m.press("a", "tab")
 	if m.menu == nil || m.ed.text() != "" || m.ed.rows[0].indent != 0 {
 		t.Fatalf("menu %v, text %q, indent %d", m.menu, m.ed.text(), m.ed.rows[0].indent)
@@ -362,7 +362,7 @@ func TestTUITabCompletesOrIndents(t *testing.T) {
 	}
 	m.press("esc")
 
-	// in a value line, tab completes for its operator
+	// in a value line, tab completes for its operation
 	m = newTestTUI(t, "set: ctx.n = 1", "set: ctx.m = 2")
 	m.press("G", "alt+enter", "ctx", "tab")
 	if m.ed.cur().kind != valueRow || m.ed.text() != "ctx." {
@@ -392,7 +392,7 @@ func TestTUIDot(t *testing.T) {
 	m := newTestTUI(t, "set: ctx.n = 1")
 	m.press("a", ".")
 	if m.menu == nil || m.ed.text() != "" {
-		t.Fatalf("at the start, . lists the operators: menu %v, text %q", m.menu, m.ed.text())
+		t.Fatalf("at the start, . lists the operations: menu %v, text %q", m.menu, m.ed.text())
 	}
 	m.press("ra")
 	if m.menu == nil || len(m.menu.items) != 1 || m.menu.items[0].Value != "range: " {
@@ -522,7 +522,7 @@ func TestTUIMovesWithinTheView(t *testing.T) {
 	m.press("f2", "m", "down", "enter") // past ops.twice, not past ops:
 	wantLines(t, m, "def:", "    size=3", "ops:", "    twice", "        map: it * 2", "ops.twice", "range: 1..3")
 
-	// an operator under ops: moves with its body, past the others
+	// an operation under ops: moves with its body, past the others
 	m = newTestTUI(t, "ops:", "    a", "        map: it", "    b: n", "        map: it * ctx.n", "range: 1..2")
 	m.press("f3", "down", "m", "down", "enter")
 	wantLines(t, m, "ops:", "    b: n", "        map: it * ctx.n", "    a", "        map: it", "range: 1..2")
@@ -645,35 +645,35 @@ func TestTUIFocusesConstants(t *testing.T) {
 func TestTUIAddsOps(t *testing.T) {
 	m := newTestTUI(t, "def:", "    n=1", "range: 1..3")
 	m.press("f3")
-	wantScreen(t, m, []string{"F3 OPS", "▸       ops:   (e, ⏎ or a adds an operator)", "⋯ 2 lines of def: (F4)"}, nil)
+	wantScreen(t, m, []string{"F3 OPS", "▸       ops:   (e, ⏎ or a adds an operation)", "⋯ 2 lines of def: (F4)"}, nil)
 	if m.dirty() {
 		t.Error("showing the ops: row does not change the document")
 	}
 	m.press("d")
-	if !strings.Contains(m.msg, "ops: is written with its first operator") {
+	if !strings.Contains(m.msg, "ops: is written with its first operation") {
 		t.Errorf("d on the ops: row: %q", m.msg)
 	}
 
-	// ops: is fixed: the edit starts on its first operator, below def:
+	// ops: is fixed: the edit starts on its first operation, below def:
 	m.press("a")
 	if m.ed.row != 1 || !m.ed.rows[0].fixed {
 		t.Fatalf("row %d, rows %+v", m.ed.row, m.ed.rows)
 	}
-	if !strings.Contains(m.hint, "declares an operator under ops:") {
+	if !strings.Contains(m.hint, "declares an operation under ops:") {
 		t.Errorf("hint %q", m.hint)
 	}
 	m.press("x: n", "enter")
 	wantLines(t, m, "def:", "    n=1", "ops:", "    x: n", "range: 1..3")
 	if u, _ := m.focused(); u.From != 3 || m.view != lang.OpsSection {
-		t.Errorf("the operator is focused: %+v, view %v", u, m.view)
+		t.Errorf("the operation is focused: %+v, view %v", u, m.view)
 	}
-	// its body goes below it, the next operator at its level
+	// its body goes below it, the next operation at its level
 	m.press("a", "map: it * ctx.n", "enter")
 	wantLines(t, m, "def:", "    n=1", "ops:", "    x: n", "        map: it * ctx.n", "range: 1..3")
 	m.press("a", "shift+tab", "y", "enter", "a", "count", "enter")
 	wantLines(t, m, "def:", "    n=1", "ops:", "    x: n", "        map: it * ctx.n", "    y", "        count", "range: 1..3")
 
-	// e on ops: does not edit it; d deletes an operator with its body,
+	// e on ops: does not edit it; d deletes an operation with its body,
 	// the last one ops: with it
 	m.press("g", "e")
 	if m.mode != focusMode || !strings.Contains(m.msg, "ops: is fixed") {
@@ -710,10 +710,10 @@ func TestTUIAddBeforeAHeadAddsBelowIt(t *testing.T) {
 	wantLines(t, m, "def:", "    n=1", "ops:", "    x", "range: 1..3")
 }
 
-func TestTUIRefusesTakenOperatorNames(t *testing.T) {
+func TestTUIRefusesTakenOperationNames(t *testing.T) {
 	doc := []string{"ops:", "    x", "        count", "range: 1..3"}
 	for _, tc := range []struct{ name, msg string }{
-		{"map", "line 2: ops: map has the name of a builtin operator"},
+		{"map", "line 2: ops: map has the name of a builtin operation"},
 		{"x", "ops: x is declared twice"},
 	} {
 		m := newTestTUI(t, doc...)
@@ -732,14 +732,14 @@ func TestTUIRefusesTakenOperatorNames(t *testing.T) {
 	// on the ops: row shown before ops: is written, too
 	m := newTestTUI(t, "range: 1..3")
 	m.press("f3", "a", "map", "enter")
-	if m.mode != editMode || !strings.Contains(m.msg, "map has the name of a builtin operator") {
+	if m.mode != editMode || !strings.Contains(m.msg, "map has the name of a builtin operation") {
 		t.Errorf("mode %v, message %q", m.mode, m.msg)
 	}
 
-	// and when an operator with a body is renamed
+	// and when an operation with a body is renamed
 	m = newTestTUI(t, doc...)
 	m.press("f3", "down", "e", "backspace", "count", "enter")
-	if m.mode != editMode || !strings.Contains(m.msg, "count has the name of a builtin operator") {
+	if m.mode != editMode || !strings.Contains(m.msg, "count has the name of a builtin operation") {
 		t.Errorf("mode %v, message %q", m.mode, m.msg)
 	}
 }
@@ -796,4 +796,26 @@ func TestTUIBrokenIncludeIsReported(t *testing.T) {
 	}
 	m.press("f5")
 	wantScreen(t, m, []string{"includes: error", "line 2: inc: gone.sot: no such file"}, nil)
+}
+
+func TestTUIKeepsAParallelDraft(t *testing.T) {
+	m := newTestTUI(t, "values: 1")
+	m.press("G", "a", "parallel: lanes = 2", "enter")
+	m.press("a", "    map: it", "enter")
+	if m.mode != focusMode {
+		t.Fatalf("the line is kept: mode %v, message %q", m.mode, m.msg)
+	}
+	wantLines(t, m, "values: 1", "parallel: lanes = 2", "    map: it")
+	if !strings.Contains(screen(m), "✗    2  parallel: lanes = 2") {
+		t.Errorf("the line is marked:\n%s", screen(m))
+	}
+	m.press("k")
+	if msg := m.messageLine(new(int), new(int), 0); !strings.Contains(msg, "line 2: parallel: has 1 branches indented below it") {
+		t.Errorf("the focused line tells why: %q", msg)
+	}
+	m.press("j", "a", "map: it * 2", "enter") // at the indentation of the line above
+	wantLines(t, m, "values: 1", "parallel: lanes = 2", "    map: it", "    map: it * 2")
+	if strings.Contains(screen(m), "✗") || len(m.invalid) != 0 {
+		t.Errorf("fixed by the branches below: %v\n%s", m.invalid, screen(m))
+	}
 }

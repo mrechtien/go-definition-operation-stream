@@ -12,7 +12,7 @@ import (
 )
 
 // UndeclaredError reports constants that steps read but no def: declares,
-// and operators that steps call but no ops: declares, such as one that was
+// and operations that steps call but no ops: declares, such as one that was
 // renamed or removed while still in use.
 type UndeclaredError struct {
 	Refs []Ref
@@ -20,7 +20,7 @@ type UndeclaredError struct {
 	Consts, Ops []string
 }
 
-// Ref is a constant read, or a declared operator called, by the step at
+// Ref is a constant read, or a declared operation called, by the step at
 // Line.
 type Ref struct {
 	// File is the included file of the step, or "" for the document.
@@ -73,8 +73,8 @@ var (
 	shellConst = regexp.MustCompile(`\$\{?` + eval.ShellDefs + `([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
-// checkDefs finds the constants the document reads and the operators it
-// calls, in the chain and in the declared operators, that it does not
+// checkDefs finds the constants the document reads and the operations it
+// calls, in the chain and in the declared operations, that it does not
 // declare.
 func checkDefs(reg *op.Registry, doc *spec.Document) error {
 	e := &UndeclaredError{}
@@ -83,7 +83,7 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 		consts[k.Name] = true
 		e.Consts = append(e.Consts, k.Name)
 	}
-	for _, o := range doc.Operators {
+	for _, o := range doc.Operations {
 		defs[o.Name] = true
 		e.Ops = append(e.Ops, o.Name)
 	}
@@ -97,7 +97,7 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 			}
 		}
 	}
-	// a constant's operator line reads the constants above it
+	// a constant's operation line reads the constants above it
 	above := map[string]bool{}
 	for _, k := range doc.Consts {
 		if k.Chain != nil {
@@ -114,7 +114,7 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 			walk(s.Children)
 		}
 	}
-	for _, o := range doc.Operators {
+	for _, o := range doc.Operations {
 		walk(o.Steps)
 	}
 	walk(doc.Steps)

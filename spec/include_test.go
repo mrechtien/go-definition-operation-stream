@@ -58,7 +58,7 @@ func TestResolve(t *testing.T) {
 	for _, k := range r.Consts {
 		consts = append(consts, At(k.File, k.Line)+" "+k.Name)
 	}
-	for _, o := range r.Operators {
+	for _, o := range r.Operations {
 		ops = append(ops, At(o.File, o.Line)+" "+o.Name)
 	}
 	// b first, as a includes it, once only; then a, c, the document
@@ -68,8 +68,8 @@ func TestResolve(t *testing.T) {
 	if want := []string{"lib/a.sot: line 6 twice", "c.sot: line 4 half"}; !reflect.DeepEqual(ops, want) {
 		t.Errorf("ops %q", ops)
 	}
-	if r.Consts[0].Chain.File != "lib/b.sot" || r.Operators[0].Steps[0].File != "lib/a.sot" {
-		t.Errorf("steps know their file: %+v %+v", r.Consts[0].Chain, r.Operators[0].Steps[0])
+	if r.Consts[0].Chain.File != "lib/b.sot" || r.Operations[0].Steps[0].File != "lib/a.sot" {
+		t.Errorf("steps know their file: %+v %+v", r.Consts[0].Chain, r.Operations[0].Steps[0])
 	}
 	if shape(r.Steps) != "values(1)" {
 		t.Errorf("an included chain does not run: %s", shape(r.Steps))

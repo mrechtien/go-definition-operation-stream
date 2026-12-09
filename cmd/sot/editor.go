@@ -13,9 +13,9 @@ import (
 type rowKind int
 
 const (
-	// opRow is the operator line.
+	// opRow is the operation line.
 	opRow rowKind = iota
-	// valueRow is a `- ` value line of the operator (under def:, a
+	// valueRow is a `- ` value line of the operation (under def:, a
 	// name=value line).
 	valueRow
 	// contentRow is a line of a block value's text.
@@ -34,7 +34,7 @@ type erow struct {
 	dash   bool
 	text   []rune
 	// fixed is set on a def: or ops: line: it heads its constants or
-	// operators and is not edited
+	// operations and is not edited
 	fixed bool
 }
 
@@ -57,17 +57,17 @@ func (r erow) String() string {
 type editor struct {
 	rows     []erow
 	row, col int
-	// valueLines says why an operator takes no `- ` value lines; nil: all
+	// valueLines says why an operation takes no `- ` value lines; nil: all
 	// do
 	valueLines func(name string) error
 }
 
-// errNoOperator is addLine's answer for a line that is not an operator,
+// errNoOperation is addLine's answer for a line that is not an operation,
 // such as a comment.
-var errNoOperator = errors.New("only an operator takes value lines")
+var errNoOperation = errors.New("only an operation takes value lines")
 
-// newEditor reads the lines of a unit: an operator line with the lines
-// that belong to it. Value lines go one level below the operator, the
+// newEditor reads the lines of a unit: an operation line with the lines
+// that belong to it. Value lines go one level below the operation, the
 // lines of a block value one level below the line that opens it.
 func newEditor(lines []string) editor {
 	if len(lines) == 0 {
@@ -79,7 +79,7 @@ func newEditor(lines []string) editor {
 	name, _, _ := strings.Cut(strings.TrimSpace(first), ":")
 	consts := strings.TrimSpace(name) == spec.KeywordConsts
 	switch strings.TrimSpace(first) {
-	case spec.KeywordConsts + ":", spec.KeywordOperator + ":", spec.KeywordIncludes + ":":
+	case spec.KeywordConsts + ":", spec.KeywordOperation + ":", spec.KeywordIncludes + ":":
 		rows[0].fixed = true
 	}
 	// content reads the lines of a block value from line i on, up to its
@@ -132,7 +132,7 @@ func newEditor(lines []string) editor {
 	}
 	if rows[0].fixed && len(rows) == 1 {
 		// a def:, ops: or inc: line alone: room for its first constant,
-		// operator or path
+		// operation or path
 		rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep, dash: strings.TrimSpace(name) == spec.KeywordIncludes})
 	}
 	e := editor{rows: rows}
@@ -395,8 +395,8 @@ func (e *editor) expand(i int) {
 
 // addLine adds a line to the unit below the cursor's: within a block value
 // (or on the line that opens it, while its text is not there), a line of
-// its text; on an operator line that opens one, its first line; otherwise a
-// value line of the operator, if it takes values, after the cursor's value
+// its text; on an operation line that opens one, its first line; otherwise a
+// value line of the operation, if it takes values, after the cursor's value
 // and its text.
 func (e *editor) addLine() error {
 	r := e.cur()
@@ -430,11 +430,11 @@ func (e *editor) addLine() error {
 		op := e.rows[0]
 		name, _, _ := strings.Cut(strings.TrimSpace(string(op.text)), ":")
 		name = strings.TrimSpace(name)
-		if !spec.ValidOperator(name) {
-			return errNoOperator // a comment, a blank line
+		if !spec.ValidOperation(name) {
+			return errNoOperation // a comment, a blank line
 		}
-		if op.fixed && name == spec.KeywordOperator {
-			return errors.New("an operator's body goes on lines of its own: ⏎ accepts it, then a adds them below it")
+		if op.fixed && name == spec.KeywordOperation {
+			return errors.New("an operation's body goes on lines of its own: ⏎ accepts it, then a adds them below it")
 		}
 		if e.valueLines != nil {
 			if err := e.valueLines(name); err != nil {
@@ -477,7 +477,7 @@ func (e *editor) lineOf(i int) int {
 
 // completing is the line completion reads for the cursor's row, up to the
 // cursor: a value line or a line of a block value is read as the text after
-// its operator's colon, so completion knows whose value it is.
+// its operation's colon, so completion knows whose value it is.
 func (e *editor) completing() string {
 	r := e.cur()
 	if r.kind != valueRow && r.kind != contentRow {

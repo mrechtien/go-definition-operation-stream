@@ -1,4 +1,4 @@
-// Command sot runs Streaming Operator Tasks: chains of operators, shell
+// Command sot runs Streaming Operation Tasks: chains of operations, shell
 // commands among them, described in .sot files.
 //
 //	sot run   <file> [-def name=value ...]
@@ -34,7 +34,7 @@ const usage = `usage:
   sot check <file>                         validate a file without running it
   sot edit  [file]                         edit a chain in a full-screen editor,
                                            with completion and live previews
-  sot ops                                  list the builtin operators
+  sot ops                                  list the builtin operations
   sot help                                 show this
 Each command can be shortened to its first letter: sot r, c, e, o, h.
 `

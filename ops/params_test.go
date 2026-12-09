@@ -13,9 +13,9 @@ func TestOpsParams(t *testing.T) {
 		{"defaults", decl + "values: 1\nops.wrap: s = \"a\"", "<a>"},
 		{"inline list", decl + "values: 1\nops.wrap: s = \"a\"; pre = \"[\"; post = \"]\"", "[a]"},
 		{"value lines", decl + "values: 1\nops.wrap:\n    - s = \"a\"\n    - post = \"!\"", "<a!"},
-		{"operator line", decl + "values: 1\nops.wrap: s = exec: echo hi", "<hi>"},
-		{"operator line keeps its ;", "ops:\n    show: l; n = 0\n        map: [ctx.l, ctx.n]\nvalues: 1\nops.show: l = values: \"x\"; \"y\"; n = 2\ntojson", `[["x","y"],2]`},
-		{"an operator line sees the item", decl + "values: 5\nops.wrap: s = map: str(it * 10)", "<50>"},
+		{"operation line", decl + "values: 1\nops.wrap: s = exec: echo hi", "<hi>"},
+		{"operation line keeps its ;", "ops:\n    show: l; n = 0\n        map: [ctx.l, ctx.n]\nvalues: 1\nops.show: l = values: \"x\"; \"y\"; n = 2\ntojson", `[["x","y"],2]`},
+		{"an operation line sees the item", decl + "values: 5\nops.wrap: s = map: str(it * 10)", "<50>"},
 		{"template", decl + "values: 5\nops.wrap: s = \"n={{it}}\"", "<n=5>"},
 		{"a default reads the caller", "ops:\n    get: key = it.k\n        map: ctx.key\nvalues: {\"k\": 3}\nops.get", "3"},
 	}
@@ -39,7 +39,7 @@ func TestOpsParams(t *testing.T) {
 		"unknown":       `op wrap has no param "nope"`,
 		"twice":         "param s is given twice",
 		"not a param":   `expected <param> = <value>, got "\"a\""`,
-		"bad op line":   `param s: "nosuch" is not an operator`,
+		"bad op line":   `param s: "nosuch" is not an operation`,
 		"no value":      "param s: filter gave no value",
 		"empty default": "param a: the default value is missing after =",
 	}

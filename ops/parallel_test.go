@@ -139,7 +139,7 @@ func TestParallelPrintAndCancel(t *testing.T) {
 
 func TestRepeatIfInALane(t *testing.T) {
 	line, file := counter(t)
-	got, err := run(t, ops.Registry(), line+"\nparallel: lanes = 2\nrepeatIf: when = int(it) < 3; max = 5\ngather", nil)
+	got, err := run(t, ops.Registry(), line+"\nparallel: lanes = 2\nrepeatIf: predicate = int(it) < 3; max = 5\ngather", nil)
 	if err != nil || got != "3" || runs(t, file) != "3" {
 		t.Fatalf("got %q, %v after %s runs", got, err, runs(t, file))
 	}

@@ -37,13 +37,13 @@ full-screen editor instead (? there lists its keys).
   :show               the document, with line numbers
   :preview [n]        preview again, optionally with n items
   :effects [ask|on|off]
-                      whether previews run operators with effects (exec):
+                      whether previews run operations with effects (exec):
                       ask once per command (default), always, or never
   :run                run the document for real, without sample or cache
   :save [file]        write the document to file (default: the loaded one)
   :load <file>        replace the document with a file
   :clear              start over with an empty document (:u brings it back)
-  :ops                list the operators
+  :ops                list the operations
   :help               this help
   :quit               leave (or Ctrl-D)
 `
@@ -161,7 +161,7 @@ func (r *repl) handle(input string) (quit bool) {
 	case pending.Block > 0:
 		// wait for the end of the value
 	case len(pending.Defs) > 0:
-		fmt.Fprintf(r.out, "  ops.%s: indent its operators below it\n", pending.Defs[0].Name)
+		fmt.Fprintf(r.out, "  ops.%s: indent its operations below it\n", pending.Defs[0].Name)
 	case strings.HasPrefix(trimmed, "#"):
 	default:
 		r.preview()
@@ -315,7 +315,7 @@ func (r *repl) show() {
 	io.WriteString(r.out, b.String())
 }
 
-// preview prints a sample of the document's output. Operators with effects
+// preview prints a sample of the document's output. Operations with effects
 // are asked for, once per command, unless the policy says otherwise.
 func (r *repl) preview() {
 	for {
@@ -429,7 +429,7 @@ func editCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 }
 
 // scripted reads the lines from input that is not a terminal, e.g. a pipe.
-// Previews do not ask; they stop before operators with effects unless
+// Previews do not ask; they stop before operations with effects unless
 // `:effects on` says otherwise.
 func scripted(r *repl, in io.Reader) error {
 	sc := bufio.NewScanner(in)
@@ -446,8 +446,8 @@ func scripted(r *repl, in io.Reader) error {
 // completes.
 var ctxRef = regexp.MustCompile(`(^|[^A-Za-z0-9_.])(ctx|def)\??$`)
 
-// palette reports whether "." typed after before opens the operator
-// palette: where an operator starts, also after the start of its name.
+// palette reports whether "." typed after before opens the operation
+// palette: where an operation starts, also after the start of its name.
 func palette(before string) bool {
 	if strings.Contains(before, "\n") {
 		return false // the later lines of a ''' value are free text

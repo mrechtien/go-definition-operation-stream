@@ -10,7 +10,7 @@
 //   - Steps indented below a step form a sub-chain. It runs once per item
 //     that step emits, with a copy of the outer ctx as it is at that moment:
 //     values it sets stay inside.
-//   - A declared operator (def) runs with a ctx of only the params its
+//   - A declared operation (def) runs with a ctx of only the params its
 //     caller passes, never the caller's ctx.
 package engine
 
@@ -78,7 +78,7 @@ type Program struct {
 	chain     stream.Stage
 }
 
-// constant is a constant of the document, with the compiled operator line
+// constant is a constant of the document, with the compiled operation line
 // that computes it, if it is computed.
 type constant struct {
 	spec.Const
@@ -118,7 +118,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 		reg:      e.reg,
 		env:      e.env,
 		hook:     e.hook,
-		defs:     map[string]*spec.Operator{},
+		defs:     map[string]*spec.Operation{},
 		compiled: map[string]stream.Stage{},
 		building: map[string]bool{},
 		closing:  map[string]string{},
@@ -128,10 +128,10 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 			c.closing[d.Until] = d.Name
 		}
 	}
-	for i := range doc.Operators {
-		d := &doc.Operators[i]
+	for i := range doc.Operations {
+		d := &doc.Operations[i]
 		if _, clash := e.reg.Lookup(d.Name); clash {
-			return nil, fmt.Errorf("%s: ops: %s has the name of a builtin operator", spec.At(d.File, d.Line), d.Name)
+			return nil, fmt.Errorf("%s: ops: %s has the name of a builtin operation", spec.At(d.File, d.Line), d.Name)
 		}
 		if _, dup := c.defs[d.Name]; dup {
 			return nil, fmt.Errorf("%s: ops: %s is declared twice", spec.At(d.File, d.Line), d.Name)
@@ -139,7 +139,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 		c.defs[d.Name] = d
 	}
 	// Compile every def, also unused ones, so mistakes surface early.
-	for _, d := range doc.Operators {
+	for _, d := range doc.Operations {
 		if _, err := c.def(d.Name); err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 			continue
 		}
 		if _, builtin := c.reg.Lookup(k.Chain.Op); !builtin && !c.isDef(k.Chain.Op) {
-			return nil, fmt.Errorf(`%s: def: %s: %q is neither a value nor an operator: a string is written in "quotes"`, spec.At(k.File, k.Line), k.Name, k.Chain.Op)
+			return nil, fmt.Errorf(`%s: def: %s: %q is neither a value nor an operation: a string is written in "quotes"`, spec.At(k.File, k.Line), k.Name, k.Chain.Op)
 		}
 		st, _, err := c.step(*k.Chain, nil)
 		if err != nil {
@@ -163,10 +163,10 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	// last, so a MissingParamError or an UndeclaredError means everything
+	// last, so an IncompleteError or an UndeclaredError means everything
 	// else is fine
-	if len(c.missing) > 0 {
-		return nil, &MissingParamError{Missing: c.missing}
+	if len(c.incomplete) > 0 {
+		return nil, &IncompleteError{Steps: c.incomplete}
 	}
 	if err := checkDefs(e.reg, doc); err != nil {
 		return nil, err
@@ -243,7 +243,7 @@ func (p *Program) checkOverrides(overrides map[string]any) error {
 
 // Defs returns the constants a run reads as def.<name>, with overrides
 // replacing them. They are worked out in the order they are declared: a
-// literal is read, an operator line runs (with the constants above it) and
+// literal is read, an operation line runs (with the constants above it) and
 // its output is the value: its one item, or a list of all of them.
 func (p *Program) Defs(ctx context.Context, overrides map[string]any) (map[string]any, error) {
 	if err := p.checkOverrides(overrides); err != nil {
@@ -312,7 +312,7 @@ func (e *StepError) Error() string {
 }
 func (e *StepError) Unwrap() error { return e.Err }
 
-// constValue works out a constant: an operator line runs, with the
+// constValue works out a constant: an operation line runs, with the
 // constants above it; $NAME is the environment variable NAME; a number may
 // group its digits with , ; any other text is a literal.
 func (p *Program) constValue(ctx context.Context, c constant, above map[string]any) (any, error) {
@@ -363,13 +363,13 @@ type compiler struct {
 	reg      *op.Registry
 	env      op.Env
 	hook     Hook
-	defs     map[string]*spec.Operator
+	defs     map[string]*spec.Operation
 	compiled map[string]stream.Stage
 	building map[string]bool
 	// closing maps the steps that close blocks to the ones that open them
 	closing map[string]string
-	// missing are the required params not given, in the order found
-	missing []string
+	// incomplete are the steps a draft may still fix, in the order found
+	incomplete []*StepError
 }
 
 // steps compiles a chain. A step's indented children run as a sub-chain per
@@ -425,7 +425,7 @@ func blockEnd(steps []spec.Step, i int, until string) int {
 	return len(steps)
 }
 
-// isDef reports whether the operator name calls a declared one: ops.<name>.
+// isDef reports whether the operation name calls a declared one: ops.<name>.
 func (c *compiler) isDef(name string) bool {
 	_, ok := spec.CalledDef(name)
 	return ok
@@ -443,9 +443,9 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	}
 	def, ok := c.reg.Lookup(s.Op)
 	if !ok {
-		err := errors.New("unknown operator")
+		err := errors.New("unknown operation")
 		if _, isDef := c.defs[s.Op]; isDef {
-			err = fmt.Errorf("unknown operator: an operator declared with ops: is called as %s%s", spec.DefCall, s.Op)
+			err = fmt.Errorf("unknown operation: an operation declared with ops: is called as %s%s", spec.DefCall, s.Op)
 		}
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
@@ -465,6 +465,12 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 		}
 	}
 	st, err = def.Build(a, c.env)
+	if pending, ok := errors.AsType[*op.PendingError](err); ok {
+		// the rest is checked: lines below may still fix it, in an editor
+		se := &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: pending.Err}
+		c.incomplete = append(c.incomplete, se)
+		return stream.Fail(se), def.Nested, nil
+	}
 	if err != nil {
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
@@ -505,7 +511,7 @@ func child(body stream.Stage) stream.Stage {
 
 // call builds the use of a def: per item, evaluate the params in the
 // caller's view and run the body with a ctx made of the params only.
-func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
+func (c *compiler) call(d *spec.Operation, s spec.Step) (stream.Stage, error) {
 	fail := func(err error) (stream.Stage, error) {
 		return nil, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
@@ -537,7 +543,7 @@ func (c *compiler) call(d *spec.Operator, s spec.Step) (stream.Stage, error) {
 	}), nil
 }
 
-// elementsOf reads a step's values the way its operator's Input asks for.
+// elementsOf reads a step's values the way its operation's Input asks for.
 func elementsOf(s spec.Step, input op.Input) ([]string, error) {
 	var out []string
 	switch {

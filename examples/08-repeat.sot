@@ -1,6 +1,6 @@
 #
 # repeatIf runs the whole chain again, from its start and with a fresh ctx,
-# while its when expression is true for an item: here, until a die shows 6. Its
+# while its predicate is true for an item: here, until a die shows 6. Its
 # max and timeout keep it from repeating forever. pause waits, here a
 # random 10 to 30 milliseconds before each roll.
 #
@@ -9,5 +9,5 @@
 
 pause: 10..30
 exec: n=$(od -An -N1 -tu1 /dev/urandom); echo $((n % 6 + 1))
-repeatIf: when = it != "6"; max = 200; timeout = "20s"
+repeatIf: predicate = it != "6"; max = 200; timeout = "20s"
 map: "rolled a " + it

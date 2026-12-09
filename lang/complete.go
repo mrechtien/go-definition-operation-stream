@@ -15,7 +15,7 @@ import (
 // Completion is what can be offered for the text before the cursor.
 //
 // Candidates are offered only where the language knows the choices:
-// operator names, and the ctx names known at that point. Values and
+// operation names, and the ctx names known at that point. Values and
 // expressions are the user's own text; for those, Hint describes the
 // syntax.
 type Completion struct {
@@ -31,13 +31,13 @@ type Completion struct {
 // Candidate is one possible completion.
 type Candidate struct {
 	// Value replaces Prefix; it already includes what follows it, such as
-	// ": " after an operator that takes input.
+	// ": " after an operation that takes input.
 	Value       string
 	Description string
 	Group       string
 }
 
-// Groups of candidates. Operators are grouped by their kind (initiating,
+// Groups of candidates. Operations are grouped by their kind (initiating,
 // intermediate, terminal).
 const (
 	GroupDefs     = "def"
@@ -77,10 +77,10 @@ func (s *Session) Complete(line string, cursor int) Completion {
 	case strings.HasPrefix(rest, "#"):
 		return Completion{}
 	case rest == "-" || strings.HasPrefix(rest, "- "):
-		// a value line belongs to the operator above
-		name, ok := s.lastOperator()
+		// a value line belongs to the operation above
+		name, ok := s.lastOperation()
 		if !ok {
-			return Completion{Hint: "a value line needs an operator above it"}
+			return Completion{Hint: "a value line needs an operation above it"}
 		}
 		return c.input(name, strings.TrimPrefix(strings.TrimPrefix(rest, "-"), " "))
 	}
@@ -93,39 +93,39 @@ func (s *Session) Complete(line string, cursor int) Completion {
 	return c.line(rest)
 }
 
-// line completes an operator line: its name, or what follows the colon.
+// line completes an operation line: its name, or what follows the colon.
 func (c completer) line(rest string) Completion {
 	name, text, hasColon := strings.Cut(rest, ":")
 	if !hasColon {
-		return c.operators(rest)
+		return c.operations(rest)
 	}
 	return c.input(strings.TrimSpace(name), strings.TrimLeft(text, " "))
 }
 
-const constHint = `def: one name=value per line: a number (123, 1,234.5), "a string" in quotes ("{{def.a}}" puts a value in), true or false, $ENV_VAR, JSON, an expression such as def.a + 1, or an operator line that computes it, such as exec: date +%Y`
+const constHint = `def: one name=value per line: a number (123, 1,234.5), "a string" in quotes ("{{def.a}}" puts a value in), true or false, $ENV_VAR, JSON, an expression such as def.a + 1, or an operation line that computes it, such as exec: date +%Y`
 
 // constLine completes a line of a def: block, name=value. The value may be
-// an operator line, which is completed like one in the chain.
+// an operation line, which is completed like one in the chain.
 func (c completer) constLine(text string) Completion {
 	_, value, ok := strings.Cut(text, "=")
 	value = strings.TrimLeft(value, " ")
 	if !ok || value == "" || strings.ContainsAny(value[:1], "\"0123456789+-.$[{") {
 		return Completion{Hint: constHint}
 	}
-	if _, _, isOp, _ := spec.OperatorValue(value, 0); isOp {
+	if _, _, isOp, _ := spec.OperationValue(value, 0); isOp {
 		sub := c
 		sub.indent = 1 // no keywords: a value is not a declaration
 		out := sub.line(value)
-		if out.Hint == "" || strings.Contains(out.Hint, "is not an operator") {
+		if out.Hint == "" || strings.Contains(out.Hint, "is not an operation") {
 			out.Hint = constHint
 		}
 		return out
 	}
-	// an expression, or an operator's name being typed
+	// an expression, or an operation's name being typed
 	out := c.expression(value)
-	if operatorPrefix(value) {
+	if operationPrefix(value) {
 		out.Prefix = value
-		out.Candidates = append(out.Candidates, c.operatorsOnly(value).Candidates...)
+		out.Candidates = append(out.Candidates, c.operationsOnly(value).Candidates...)
 	}
 	out.Hint = or(out.Hint, constHint)
 	return out
@@ -140,26 +140,26 @@ type completer struct {
 }
 
 // inDef reports whether a line at this indentation goes into the body of
-// the operator declared last under the ops: that ends the document.
+// the operation declared last under the ops: that ends the document.
 func (c completer) inDef() bool { return c.doc.EndsInDef != "" && c.indent > c.doc.DefIndent }
 
 // declaring reports whether a line at this indentation declares an
-// operator under the ops: that ends the document.
+// operation under the ops: that ends the document.
 func (c completer) declaring() bool {
 	return c.doc.EndsInOps && c.indent > 0 && (c.doc.DefIndent < 0 || c.indent <= c.doc.DefIndent)
 }
 
-const declHint = "name: param; ... declares an operator under ops:, called as ops.<name>; its body goes indented below it, where ctx holds only the params"
+const declHint = "name: param; ... declares an operation under ops:, called as ops.<name>; its body goes indented below it, where ctx holds only the params"
 
-// declaration completes a line that declares an operator: nothing to
+// declaration completes a line that declares an operation: nothing to
 // complete, but a hint, and a warning if the name is taken.
 func (c completer) declaration(text string) Completion {
 	name, _, _ := strings.Cut(text, ":")
 	name = strings.TrimSpace(name)
 	if _, ok := c.s.reg.Lookup(name); ok {
-		return Completion{Hint: fmt.Sprintf("%s is a builtin operator: an operator declared under ops: needs a name of its own", name)}
+		return Completion{Hint: fmt.Sprintf("%s is a builtin operation: an operation declared under ops: needs a name of its own", name)}
 	}
-	for _, o := range c.doc.Operators {
+	for _, o := range c.doc.Operations {
 		if o.Name == name {
 			return Completion{Hint: fmt.Sprintf("ops.%s is declared already, in line %d", name, o.Line)}
 		}
@@ -177,8 +177,8 @@ func (c completer) has(keyword string) bool {
 	return false
 }
 
-// operators completes an operator name being typed.
-func (c completer) operators(prefix string) Completion {
+// operations completes an operation name being typed.
+func (c completer) operations(prefix string) Completion {
 	var out Completion
 	out.Prefix = prefix
 	add := func(value, desc, group string) {
@@ -211,8 +211,8 @@ func (c completer) operators(prefix string) Completion {
 		if !c.has(spec.KeywordIncludes) {
 			add(spec.KeywordIncludes+":", "include the def: and ops: of other files, one - path per indented line", GroupKeywords)
 		}
-		if !c.has(spec.KeywordOperator) {
-			add(spec.KeywordOperator+":", "declare operators, once: each indented below it as name: params, with its body below that; called as ops.<name>", GroupKeywords)
+		if !c.has(spec.KeywordOperation) {
+			add(spec.KeywordOperation+":", "declare operations, once: each indented below it as name: params, with its body below that; called as ops.<name>", GroupKeywords)
 		}
 	}
 	return out
@@ -223,7 +223,7 @@ func (c completer) input(name, text string) Completion {
 	switch name {
 	case spec.KeywordConsts:
 		return c.constLine(text)
-	case spec.KeywordOperator:
+	case spec.KeywordOperation:
 		// ops: alone, or a declaration row under it in the editor
 		return c.declaration(text)
 	case spec.KeywordIncludes:
@@ -239,7 +239,7 @@ func (c completer) input(name, text string) Completion {
 	}
 	d, ok := c.s.reg.Lookup(name)
 	if !ok {
-		return Completion{Hint: fmt.Sprintf("%q is not an operator", name)}
+		return Completion{Hint: fmt.Sprintf("%q is not an operation", name)}
 	}
 	hint := usageHint(d)
 	switch d.Input {
@@ -383,11 +383,11 @@ func (c completer) constants(replace, prefix string) Completion {
 
 // defs returns the defs of the whole document, also those declared below
 // the point; if it does not parse, those above.
-func (c completer) defs() []spec.Operator {
+func (c completer) defs() []spec.Operation {
 	if doc, pending, err := spec.ParseDraft(c.s.Text()); err == nil {
-		return append(c.s.resolved(doc).Operators, pending.Defs...)
+		return append(c.s.resolved(doc).Operations, pending.Defs...)
 	}
-	return append(c.s.resolved(c.doc).Operators, c.pending.Defs...)
+	return append(c.s.resolved(c.doc).Operations, c.pending.Defs...)
 }
 
 // consts returns the constants of the whole document, also those declared
@@ -482,7 +482,7 @@ func (c completer) visible() []ctxName {
 }
 
 func (c completer) defBody(name string) ([]string, []spec.Step) {
-	for _, o := range c.doc.Operators {
+	for _, o := range c.doc.Operations {
 		if o.Name == name {
 			return o.Params, o.Steps
 		}
@@ -503,18 +503,18 @@ func (s *Session) textBefore() string {
 	return strings.Join(s.lines[:s.point], "\n") + "\n"
 }
 
-// ValueLines says why the operator name, used at the point, takes no
+// ValueLines says why the operation name, used at the point, takes no
 // values on `- ` lines, or is nil if it does: def: and ops: do, a call of a declared op
 // does if the op has params, a builtin if its arity allows it. A name
 // not known there is not refused: checking the document tells.
 func (s *Session) ValueLines(name string) error {
 	switch name {
-	case spec.KeywordConsts, spec.KeywordOperator, spec.KeywordIncludes:
+	case spec.KeywordConsts, spec.KeywordOperation, spec.KeywordIncludes:
 		return nil
 	}
 	if called, ok := spec.CalledDef(name); ok {
 		if doc, _, err := spec.ParseDraft(s.Text()); err == nil {
-			for _, o := range doc.Operators {
+			for _, o := range doc.Operations {
 				if o.Name == called && len(o.Params) == 0 {
 					return fmt.Errorf("%s takes no values: op %s has no params", name, called)
 				}
@@ -530,9 +530,9 @@ func (s *Session) ValueLines(name string) error {
 	return nil
 }
 
-// lastOperator returns the operator of the last line above the point that
+// lastOperation returns the operation of the last line above the point that
 // is one.
-func (s *Session) lastOperator() (string, bool) {
+func (s *Session) lastOperation() (string, bool) {
 	for i := s.point - 1; i >= 0; i-- {
 		t := strings.TrimSpace(s.lines[i])
 		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "-") || t == `'''` {
@@ -540,7 +540,7 @@ func (s *Session) lastOperator() (string, bool) {
 		}
 		name, _, _ := strings.Cut(t, ":")
 		name = strings.TrimSpace(name)
-		if spec.ValidOperator(name) {
+		if spec.ValidOperation(name) {
 			return name, true
 		}
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/mrechtien/fluent-shell-commands/stream"
 )
 
-// Initiating operators run once for every item they receive; at the start of
+// Initiating operations run once for every item they receive; at the start of
 // a chain that is once. The items they emit keep the ctx of the item they
 // run for.
 func sources() []op.Def {

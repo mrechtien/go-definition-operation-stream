@@ -40,16 +40,16 @@ func SplitParams(s string) ([]string, error) {
 	return out, nil
 }
 
-// OperatorValue reads a value written as an operator line: word: ... or
+// OperationValue reads a value written as an operation line: word: ... or
 // ops.<name> ... . ok is false for any other value, a literal or an
 // expression. opensBlock is set if the line ends in three single quotes.
-func OperatorValue(text string, line int) (s Step, opensBlock, ok bool, err error) {
+func OperationValue(text string, line int) (s Step, opensBlock, ok bool, err error) {
 	text = strings.TrimSpace(text)
 	name, _, hasColon := strings.Cut(text, ":")
 	name = strings.TrimSpace(name)
 	if _, called := CalledDef(name); !called && !(hasColon && ValidWord(name)) {
 		return Step{}, false, false, nil
 	}
-	s, opensBlock, err = parseOperator(text, line)
+	s, opensBlock, err = parseOperation(text, line)
 	return s, opensBlock, true, err
 }

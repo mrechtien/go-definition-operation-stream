@@ -24,7 +24,7 @@ import (
 type Kind int
 
 const (
-	// Initiating operators produce items: they generate or gather data for
+	// Initiating operations produce items: they generate or gather data for
 	// each item they receive. At the start of a chain they run once.
 	Initiating Kind = iota
 	// Intermediate transforms the stream item by item (or, if Stateful, after
@@ -46,22 +46,22 @@ func (k Kind) String() string {
 	return fmt.Sprintf("kind(%d)", int(k))
 }
 
-// Input is how an operator reads the text after its colon. Values written
+// Input is how an operation reads the text after its colon. Values written
 // on `- ` lines or in blocks are never split, whatever the Input.
 type Input int
 
 const (
 	// Values: the text is a list of literal values separated by ; outside
 	// of double quotes. Values are data, never expressions; to compute one,
-	// use map before the operator.
+	// use map before the operation.
 	Values Input = iota
 	// Raw: the text is a single value taken as written, e.g. a shell line.
 	Raw
 	// Expression: the text is a single expression, evaluated per item.
 	Expression
-	// Named: the values are the params the operator declares (Def.Params),
+	// Named: the values are the params the operation declares (Def.Params),
 	// each written name = value, separated by ; after the colon or one per
-	// `- ` line. A value is a literal, an expression or an operator line.
+	// `- ` line. A value is a literal, an expression or an operation line.
 	Named
 )
 
@@ -85,7 +85,7 @@ type Arity int
 
 const (
 	// ManyValues: any number, after the colon and on `- ` lines below the
-	// operator (the default).
+	// operation (the default).
 	ManyValues Arity = iota
 	// OneValue: at most one, written after the colon, or as a block value
 	// opened there; never on `- ` lines.
@@ -131,10 +131,10 @@ type Def struct {
 	// Until step closes the nearest block before it. Outside of a block,
 	// the Until step is an error.
 	Until string
-	// Params are the params of an operator with Input Named, in the order
+	// Params are the params of an operation with Input Named, in the order
 	// they are shown.
 	Params []Param
-	// ReadOnly, if set, reports whether a use of an operator with Effects
+	// ReadOnly, if set, reports whether a use of an operation with Effects
 	// only reads, such as an HTTP GET: previews run it without asking (and
 	// still cache its results).
 	ReadOnly func(arg Arg) bool
@@ -198,7 +198,7 @@ const (
 	Map
 	// List is a []any.
 	List
-	// Duration is a string such as "30s" or "1m30s"; the operator gets a
+	// Duration is a string such as "30s" or "1m30s"; the operation gets a
 	// time.Duration.
 	Duration
 )
@@ -223,7 +223,7 @@ func (t Type) String() string {
 	return fmt.Sprintf("type(%d)", int(t))
 }
 
-// Param is a param of an operator with Input Named.
+// Param is a param of an operation with Input Named.
 type Param struct {
 	Name string
 	Type Type
@@ -270,11 +270,11 @@ type Value interface {
 
 // Arg is an operation's argument as written in the document.
 type Arg interface {
-	// Params returns the params of an operator with Input Named: those
+	// Params returns the params of an operation with Input Named: those
 	// given and those with a Default, checked against their Type. Optional
 	// params not given are absent.
 	Params() map[string]Value
-	// Elements returns the operator's values in order: the text after the
+	// Elements returns the operation's values in order: the text after the
 	// colon (split at ; only for Input Values), then one per `- ` line or
 	// block.
 	Elements() []string
@@ -324,8 +324,8 @@ func (r *Registry) Register(defs ...Def) error {
 			return fmt.Errorf("operation %q: name and Build are required", d.Name)
 		}
 		if d.Name == "true" || d.Name == "false" || !unicode.IsLetter(rune(d.Name[0])) {
-			// so that a constant's value is never taken for an operator
-			return fmt.Errorf("operation %q: an operator name starts with a letter and is not true or false, which are values", d.Name)
+			// so that a constant's value is never taken for an operation
+			return fmt.Errorf("operation %q: an operation name starts with a letter and is not true or false, which are values", d.Name)
 		}
 		if _, dup := r.defs[d.Name]; dup {
 			return fmt.Errorf("operation %q is already registered", d.Name)
@@ -363,6 +363,18 @@ func (r *Registry) Defs() []Def {
 	})
 	return out
 }
+
+// PendingError is what Build returns when the steps around an operation
+// do not fit it yet, but lines still to be written may fix that, such as
+// parallel's lanes for branches not written yet. Editors keep such a draft
+// and mark the step as invalid; loading it for a run fails.
+type PendingError struct{ Err error }
+
+func (e *PendingError) Error() string { return e.Err.Error() }
+func (e *PendingError) Unwrap() error { return e.Err }
+
+// Pending marks err as one that lines still to be written may fix.
+func Pending(err error) error { return &PendingError{Err: err} }
 
 // runKey is the context key of the data of a run.
 type runKey struct{}

@@ -7,12 +7,12 @@ import (
 )
 
 // Section is the part of a document a line belongs to: the chain, the
-// operator declarations (ops:), the constants (def:) or the includes
+// operation declarations (ops:), the constants (def:) or the includes
 // (inc:), which an editor can show apart.
 type Section int
 
 const (
-	// ChainSection holds the operators the document runs.
+	// ChainSection holds the operations the document runs.
 	ChainSection Section = iota
 	// OpsSection holds each ops: with its body.
 	OpsSection
@@ -25,7 +25,7 @@ const (
 func (s Section) String() string {
 	switch s {
 	case OpsSection:
-		return spec.KeywordOperator + ":"
+		return spec.KeywordOperation + ":"
 	case ConstsSection:
 		return spec.KeywordConsts + ":"
 	case IncSection:
@@ -36,11 +36,11 @@ func (s Section) String() string {
 
 // SectionsOf tells for each line which section it belongs to. A top-level
 // def: or ops: starts its section (also commented out), any other
-// top-level operator the chain; deeper lines belong to the top-level line
+// top-level operation the chain; deeper lines belong to the top-level line
 // above them. Comments indented into a body belong to it; comments at the
 // start of a line, and blank lines, go with the line that follows them. At
 // the end, with no line after them, comments at the start of a line go to
-// the chain, the last section (such as the chain's only operator,
+// the chain, the last section (such as the chain's only operation,
 // commented out), and blank lines before them with the line before.
 func SectionsOf(lines []string) []Section {
 	out := make([]Section, len(lines))
@@ -102,7 +102,7 @@ func declares(line string) Section {
 	switch name = strings.TrimSpace(name); {
 	case ok && name == spec.KeywordConsts:
 		return ConstsSection
-	case ok && name == spec.KeywordOperator:
+	case ok && name == spec.KeywordOperation:
 		return OpsSection
 	case ok && name == spec.KeywordIncludes:
 		return IncSection

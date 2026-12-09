@@ -1,7 +1,6 @@
 # Shortcuts for building, testing and trying sot. Run `make` for the list.
 #
-# Packages are those of this module (./...); the src/ prototype is a module
-# of its own and is not touched by these targets.
+# Packages are those of this module (./...).
 
 GO      ?= go
 BIN     ?= bin
@@ -44,7 +43,7 @@ edit: build
 check-file:
 	$(GO) run ./cmd/sot check $(FILE)
 
-## ops: list the builtin operators
+## ops: list the builtin operations
 ops:
 	@$(GO) run ./cmd/sot ops
 

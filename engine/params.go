@@ -16,7 +16,7 @@ import (
 )
 
 // value is the value of a param: a literal or an expression, worked out
-// per item, or an operator line, run for the item (with a copy of the
+// per item, or an operation line, run for the item (with a copy of the
 // ctx), whose one item is the value, or the list of all if it gives
 // several.
 type value struct {
@@ -24,20 +24,27 @@ type value struct {
 	text  string
 	expr  *eval.Expr
 	run   stream.Stage
-	// op is the operator of the line, for messages
+	// op is the operation of the line, for messages
 	op string
 	// fail is set for a required param not given
 	fail error
 }
 
-// MissingParamError reports required params that are not given; the rest
-// of the document compiled.
-type MissingParamError struct {
-	// Missing describes each, with where it is missing.
-	Missing []string
+// IncompleteError reports the steps of a draft that lines still to be
+// written may fix: a required param that is not given, or an operation
+// whose steps around it do not fit it yet (op.PendingError). The rest of
+// the document compiled.
+type IncompleteError struct {
+	Steps []*StepError
 }
 
-func (e *MissingParamError) Error() string { return strings.Join(e.Missing, "\n") }
+func (e *IncompleteError) Error() string {
+	msgs := make([]string, len(e.Steps))
+	for i, s := range e.Steps {
+		msgs[i] = s.Error()
+	}
+	return strings.Join(msgs, "\n")
+}
 
 func (v *value) String() string { return v.text }
 
@@ -87,7 +94,7 @@ func (v *value) eval(ctx context.Context, it stream.Item) (any, error) {
 // value compiles the value of a param, as written on the line of s.
 func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 	v := &value{param: p, text: text}
-	line, opensBlock, isOp, err := spec.OperatorValue(text, s.Line)
+	line, opensBlock, isOp, err := spec.OperationValue(text, s.Line)
 	if !isOp {
 		if v.expr, err = eval.Compile(text); err != nil {
 			return nil, fmt.Errorf("param %s: %w", p.Name, err)
@@ -100,13 +107,13 @@ func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 		return v, nil
 	}
 	if err == nil && opensBlock {
-		err = errors.New("an operator line in a param takes no ''' value")
+		err = errors.New("an operation line in a param takes no ''' value")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("param %s: %w", p.Name, err)
 	}
 	if _, builtin := c.reg.Lookup(line.Op); !builtin && !c.isDef(line.Op) {
-		return nil, fmt.Errorf(`param %s: %q is not an operator: a string is written in "quotes"`, p.Name, line.Op)
+		return nil, fmt.Errorf(`param %s: %q is not an operation: a string is written in "quotes"`, p.Name, line.Op)
 	}
 	line.File, line.Indent = s.File, s.Indent
 	st, _, err := c.step(line, nil)
@@ -121,9 +128,9 @@ func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 	return v, nil
 }
 
-// bind reads the params given to an operator, name = value each, against
+// bind reads the params given to an operation, name = value each, against
 // those it declares, and adds the defaults of those not given. owner names
-// the operator in messages.
+// the operation in messages.
 func (c *compiler) bind(args []string, params []op.Param, owner string, s spec.Step) (map[string]op.Value, error) {
 	declared := map[string]op.Param{}
 	for _, p := range params {
@@ -165,8 +172,8 @@ func (c *compiler) bind(args []string, params []op.Param, owner string, s spec.S
 		case p.Required:
 			// the rest is checked: the param may still be written on a
 			// line below, in an editor
-			err := fmt.Errorf("%s: %s: missing param %s = <value> (%s)", spec.At(s.File, s.Line), s.Op, p.Name, ParamList(params))
-			c.missing = append(c.missing, err.Error())
+			err := &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: fmt.Errorf("missing param %s = <value> (%s)", p.Name, ParamList(params))}
+			c.incomplete = append(c.incomplete, err)
 			out[p.Name] = &value{param: p, text: "", fail: err}
 		}
 	}
@@ -188,9 +195,9 @@ func ParamList(params []op.Param) string {
 	return "params: " + strings.Join(parts, "; ")
 }
 
-// OpParams are the params of an operator declared with ops:, which take any
+// OpParams are the params of an operation declared with ops:, which take any
 // value; those without a default are required.
-func OpParams(d *spec.Operator) []op.Param {
+func OpParams(d *spec.Operation) []op.Param {
 	out := make([]op.Param, len(d.Params))
 	for i, name := range d.Params {
 		def := d.Defaults[name]
@@ -200,7 +207,7 @@ func OpParams(d *spec.Operator) []op.Param {
 }
 
 // checkType checks x against the type of p and returns it as the
-// operator takes it: a duration as a time.Duration, a choice as declared,
+// operation takes it: a duration as a time.Duration, a choice as declared,
 // a list as []any.
 func checkType(p op.Param, x any) (any, error) {
 	wrong := func() (any, error) {

@@ -76,7 +76,7 @@ func TestPendingBlockAndDef(t *testing.T) {
 		t.Fatalf("ops: alone: pending %+v, err %v", p, err)
 	}
 	if s.Indent() != 4 {
-		t.Errorf("the first operator goes below ops: %d", s.Indent())
+		t.Errorf("the first operation goes below ops: %d", s.Indent())
 	}
 	if p, err = s.Add("    twice: n"); err != nil || len(p.Defs) != 1 {
 		t.Fatalf("def without body: pending %+v, err %v", p, err)
@@ -223,14 +223,14 @@ func complete(s *lang.Session, line string) lang.Completion {
 	return s.Complete(line, len(line))
 }
 
-func TestCompleteOperators(t *testing.T) {
+func TestCompleteOperations(t *testing.T) {
 	s := newSession(t, "ops:", "    twice: n", "        map: it * ctx.n * 2")
 	c := complete(s, "fi")
 	if got := candidates(c); !reflect.DeepEqual(got, []string{"filter: ", "first: "}) || c.Prefix != "fi" {
 		t.Errorf("fi: %v (prefix %q)", got, c.Prefix)
 	}
 	if got := candidates(complete(s, "fl")); !reflect.DeepEqual(got, []string{"flatten"}) {
-		t.Errorf("an operator without input gets no colon: %v", got)
+		t.Errorf("an operation without input gets no colon: %v", got)
 	}
 	if got := candidates(complete(s, "ops.")); !reflect.DeepEqual(got, []string{"ops.twice: "}) {
 		t.Errorf("declared ops are offered as ops.<name>: %v", got)
@@ -282,7 +282,7 @@ func TestCompleteContext(t *testing.T) {
 		t.Errorf("identifier: %v", got)
 	}
 	if got := candidates(complete(s, "map: it + c")); !reflect.DeepEqual(got, []string{"ctx."}) {
-		t.Errorf("identifier after an operator: %v", got)
+		t.Errorf("identifier after an operation: %v", got)
 	}
 	if got := candidates(complete(s, "map: it + d")); !reflect.DeepEqual(got, []string{"def."}) {
 		t.Errorf("def:\n    %v", got)
@@ -322,10 +322,10 @@ func TestCompleteInDef(t *testing.T) {
 	if got := candidates(complete(s, "        map: ctx.")); !reflect.DeepEqual(got, []string{"factor", "half"}) {
 		t.Errorf("def body sees params and its sets only: %v", got)
 	}
-	if c := complete(s, "    half"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "declares an operator under ops:") {
+	if c := complete(s, "    half"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "declares an operation under ops:") {
 		t.Errorf("a line at the level of scale declares one: %+v", c)
 	}
-	if c := complete(s, "    map"); !strings.Contains(c.Hint, "map is a builtin operator") {
+	if c := complete(s, "    map"); !strings.Contains(c.Hint, "map is a builtin operation") {
 		t.Errorf("a taken name: %+v", c)
 	}
 	if got := candidates(complete(s, "ops.scale: f")); !reflect.DeepEqual(got, []string{"factor = "}) {
@@ -342,7 +342,7 @@ func TestCompleteInDef(t *testing.T) {
 func TestCompleteValueLines(t *testing.T) {
 	s := newSession(t, "range: 1..2", "set: ctx.a = it", "map: it")
 	if got := candidates(complete(s, "    - ctx.")); !reflect.DeepEqual(got, []string{"a"}) {
-		t.Errorf("value line of an expression operator: %v", got)
+		t.Errorf("value line of an expression operation: %v", got)
 	}
 	s = newSession(t, `exec: '''`)
 	if c := complete(s, "echo $"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, `'''`) {
@@ -352,7 +352,7 @@ func TestCompleteValueLines(t *testing.T) {
 
 func TestUnitsOfGroupsValueLines(t *testing.T) {
 	lines := []string{
-		"set: ctx.a = 1",    // 0: an operator
+		"set: ctx.a = 1",    // 0: an operation
 		"    - ctx.b = 2",   // 1: its value lines,
 		"    # a note",      // 2: a note between them,
 		"    - '''",         // 3: a ''' value
@@ -363,7 +363,7 @@ func TestUnitsOfGroupsValueLines(t *testing.T) {
 		"    n = 1",         // 8
 		"map: it",           // 9
 		"    - stray",       // 10: one more value line of map
-		`exec: '''`,         // 11: an operator's ''' value
+		`exec: '''`,         // 11: an operation's ''' value
 		"    - not a value", // 12
 		`    '''`,           // 13
 	}
@@ -415,7 +415,7 @@ func TestCommentSpan(t *testing.T) {
 		"count",        // 6
 	}
 	if got := lang.CommentSpan(lines, lang.Unit{From: 0, To: 1}); got != (lang.Unit{From: 0, To: 5}) {
-		t.Errorf("an operator goes with its sub-chain: %v", got)
+		t.Errorf("an operation goes with its sub-chain: %v", got)
 	}
 	if got := lang.CommentSpan(lines, lang.Unit{From: 6, To: 7}); got != (lang.Unit{From: 6, To: 7}) {
 		t.Errorf("without a sub-chain, the unit: %v", got)
@@ -456,7 +456,7 @@ func TestValueLines(t *testing.T) {
 func TestPreviewRepeats(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "n")
 	count := `exec: n=$(cat '` + file + `' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '` + file + `'; echo $n`
-	s := newSession(t, `print: "run"`, count, "repeatIf: when = int(it) < 3; max = 5")
+	s := newSession(t, `print: "run"`, count, "repeatIf: predicate = int(it) < 3; max = 5")
 	s.Effects = lang.Allow
 	pv, err := s.Preview(context.Background())
 	if err != nil || pv.Repeats != 2 || len(pv.Items) != 1 || eval.Text(pv.Items[0].Value) != "3" {
@@ -572,7 +572,7 @@ func TestEditInTheMiddle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s2.Remove(lang.Unit{0, 1}); err == nil {
-		t.Error("removed an operator its value lines need")
+		t.Error("removed an operation its value lines need")
 	}
 
 	// undo walks back through every change
@@ -678,7 +678,7 @@ func TestIndents(t *testing.T) {
 		indent int
 	}{
 		{0, []int{0}, 0},
-		{2, []int{4, 0}, 0},    // below def: its value lines are no operators
+		{2, []int{4, 0}, 0},    // below def: its value lines are no operations
 		{3, []int{4, 0}, 0},    // below range: its sub-chain, or the top
 		{4, []int{8, 4, 0}, 4}, // in the sub-chain
 		{7, []int{8, 4, 0}, 4}, // below the block, still in the sub-chain
@@ -735,7 +735,7 @@ func TestUndeclaredIsAcceptedButReported(t *testing.T) {
 func TestCompleteConstLines(t *testing.T) {
 	s := newSession(t, "def:", "    n=1")
 	if got := candidates(complete(s, "    m=ex")); !reflect.DeepEqual(got, []string{"exec: "}) {
-		t.Errorf("an operator line as the value: %v", got)
+		t.Errorf("an operation line as the value: %v", got)
 	}
 	if c := complete(s, "    m=12"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, `"a string" in quotes`) {
 		t.Errorf("a literal gets the hint: %+v", c)

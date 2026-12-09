@@ -64,10 +64,10 @@ func buildParallel(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	if len(branches) == 0 {
 		if mode == all {
-			return nil, errors.New(`receivers = "all" gives every item to every branch, but there are no branches indented below it`)
+			return nil, op.Pending(errors.New(`receivers = "all" gives every item to every branch, but there are no branches indented below it`))
 		}
 		if n == 0 {
-			return nil, errors.New("expects the number of lanes (parallel: lanes = 4), or branches indented below it")
+			return nil, op.Pending(errors.New("expects the number of lanes (parallel: lanes = 4), or branches indented below it"))
 		}
 		if n == 1 {
 			return oneLane(rest), nil
@@ -79,7 +79,7 @@ func buildParallel(arg op.Arg, _ op.Env) (stream.Stage, error) {
 		return lanesOf(lanes, true), nil
 	}
 	if n != 0 && n != 1 && n != len(branches) {
-		return nil, fmt.Errorf("has %d branches indented below it, so it runs %d lanes: leave out lanes, or give lanes = 1 to run the branches one after the other", len(branches), len(branches))
+		return nil, op.Pending(fmt.Errorf("has %d branches indented below it, so it runs %d lanes: leave out lanes, or give lanes = 1 to run the branches one after the other", len(branches), len(branches)))
 	}
 	lanes := make([]stream.Stage, len(branches))
 	for i, b := range branches {

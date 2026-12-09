@@ -136,11 +136,11 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 		// lines inside an open block are content: nothing to compile yet
 		return doc, pending, err
 	}
-	// an operator declared without a body yet is not compiled: its name is
+	// an operation declared without a body yet is not compiled: its name is
 	// checked here, so it cannot take a builtin's
 	for _, d := range pending.Defs {
 		if _, clash := s.reg.Lookup(d.Name); clash {
-			return doc, pending, fmt.Errorf("line %d: ops: %s has the name of a builtin operator", d.Line, d.Name)
+			return doc, pending, fmt.Errorf("line %d: ops: %s has the name of a builtin operation", d.Line, d.Name)
 		}
 	}
 	_, err = engine.New(s.reg, s.env).Compile(doc)
@@ -155,7 +155,7 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 	if _, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
 		err = nil
 	}
-	if _, missing := errors.AsType[*engine.MissingParamError](err); missing {
+	if _, incomplete := errors.AsType[*engine.IncompleteError](err); incomplete {
 		err = nil // the - lines below may still give it
 	}
 	return doc, pending, err
@@ -184,7 +184,7 @@ func (s *Session) resolved(doc *spec.Document) *spec.Document {
 }
 
 // Problems reports what the document uses but does not declare: constants
-// (def.<name>) and declared operators (ops.<name>). Edits are accepted with them, but
+// (def.<name>) and declared operations (ops.<name>). Edits are accepted with them, but
 // the document does not run until they are fixed.
 func (s *Session) Problems() error {
 	doc, pending, err := spec.ParseDraft(s.Text())
@@ -198,10 +198,40 @@ func (s *Session) Problems() error {
 	if u, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
 		return u
 	}
-	if m, missing := errors.AsType[*engine.MissingParamError](err); missing {
+	if m, incomplete := errors.AsType[*engine.IncompleteError](err); incomplete {
 		return m
 	}
 	return nil
+}
+
+// Invalid returns the lines of the document that Problems reports, by
+// index from 0, with what is wrong: a step a draft may still fix, or a
+// constant or operation it uses but does not declare.
+func (s *Session) Invalid() map[int]string { return InvalidLines(s.Problems()) }
+
+// InvalidLines returns the lines of the document that err, from Problems,
+// reports, by index from 0, with what is wrong.
+func InvalidLines(err error) map[int]string {
+	out := map[int]string{}
+	if inc, ok := errors.AsType[*engine.IncompleteError](err); ok {
+		for _, st := range inc.Steps {
+			if st.File == "" {
+				out[st.Line-1] = st.Op + ": " + st.Err.Error()
+			}
+		}
+	}
+	if u, ok := errors.AsType[*engine.UndeclaredError](err); ok {
+		for _, r := range u.Refs {
+			if r.File == "" {
+				what := "is not declared"
+				if r.Below {
+					what = "is declared below it"
+				}
+				out[r.Line-1] = r.String() + " " + what
+			}
+		}
+	}
+	return out
 }
 
 // Run returns the complete document's output, running every step for real:

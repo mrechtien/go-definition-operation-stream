@@ -93,7 +93,7 @@ func TestCompleteShell(t *testing.T) {
 	if _, err := s.Add("exec: echo"); err != nil {
 		t.Fatal(err)
 	}
-	s.MoveTo(1) // below the set, above the exec: "- " lines need an operator above, so test those last
+	s.MoveTo(1) // below the set, above the exec: "- " lines need an operation above, so test those last
 	for _, c := range cases[:len(cases)-1] {
 		got := s.Complete(c.line, len(c.line))
 		if !got.Shell || got.Prefix != c.prefix || !reflect.DeepEqual(candidateValues(got), c.want) {

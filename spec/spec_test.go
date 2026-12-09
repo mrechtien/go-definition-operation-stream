@@ -148,11 +148,11 @@ range: 1..3
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("def: got %q", got)
 	}
-	o := doc.Operators[0]
+	o := doc.Operations[0]
 	if o.Name != "twice" || !reflect.DeepEqual(o.Params, []string{"factor", "offset"}) || shape(o.Steps) != "map(it * 2)" || o.Line != 9 {
 		t.Fatalf("ops: got %+v", o)
 	}
-	if o := doc.Operators[1]; o.Name != "plain" || len(o.Params) != 0 || shape(o.Steps) != "count" {
+	if o := doc.Operations[1]; o.Name != "plain" || len(o.Params) != 0 || shape(o.Steps) != "count" {
 		t.Fatalf("ops: got %+v", o)
 	}
 	if shape(doc.Steps) != "range(1..3)" {
@@ -248,7 +248,7 @@ func TestConstValues(t *testing.T) {
 		}
 	}
 	if ValidWord("true") || ValidWord("false") {
-		t.Error("true and false are values, never operators")
+		t.Error("true and false are values, never operations")
 	}
 }
 
@@ -269,10 +269,10 @@ func TestConstBlocks(t *testing.T) {
 
 func TestOpsBlock(t *testing.T) {
 	for src, msg := range map[string]string{
-		"ops: twice\n    map: it * 2\ncount":                            "line 1: ops: stands alone: declare each operator indented below it",
+		"ops: twice\n    map: it * 2\ncount":                            "line 1: ops: stands alone: declare each operation indented below it",
 		"ops:\n    a\n        count\nops:\n    b\n        count\ncount": "line 4: ops: is written once, in line 1",
-		"ops:\n    a\n        count\n    b\ncount":                      "line 4: ops: b has no operators indented below it",
-		"ops:\ncount": "line 1: ops: declares no operators",
+		"ops:\n    a\n        count\n    b\ncount":                      "line 4: ops: b has no operations indented below it",
+		"ops:\ncount": "line 1: ops: declares no operations",
 		"def:\n    a=1\nrange: 1..2\ndef:\n    b=2":  "line 4: def: is written once, in line 1",
 		"def: a=1; b=2\ncount":                       "line 1: def: stands alone: declare each constant on its own line",
 		"def:\n    - a=1\ncount":                     "line 2: def: one name=value per line, without -",
@@ -297,7 +297,7 @@ func TestOpsBlock(t *testing.T) {
 		t.Fatalf("%+v %+v %v", doc, pending, err)
 	}
 	doc, _, err = ParseDraft("ops:\n    twice: n\n        map: it\nrange: 1..2\n")
-	if err != nil || doc.EndsInOps || doc.EndsInDef != "" || len(doc.Operators) != 1 {
+	if err != nil || doc.EndsInOps || doc.EndsInDef != "" || len(doc.Operations) != 1 {
 		t.Fatalf("%+v %v", doc, err)
 	}
 }

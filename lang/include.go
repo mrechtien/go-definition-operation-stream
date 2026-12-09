@@ -77,7 +77,7 @@ func fileSummary(path string) string {
 	if names := constNames(doc.Consts); len(names) > 0 {
 		parts = append(parts, "def: "+strings.Join(names, ", "))
 	}
-	if names := opNames(doc.Operators); len(names) > 0 {
+	if names := opNames(doc.Operations); len(names) > 0 {
 		parts = append(parts, "ops: "+strings.Join(names, ", "))
 	}
 	if len(doc.Includes) > 0 {
@@ -97,7 +97,7 @@ func constNames(ks []spec.Const) []string {
 	return out
 }
 
-func opNames(os []spec.Operator) []string {
+func opNames(os []spec.Operation) []string {
 	out := make([]string, len(os))
 	for i, o := range os {
 		out[i] = o.Name

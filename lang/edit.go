@@ -24,7 +24,7 @@ type state struct {
 // Units splits the document into its units.
 func (s *Session) Units() []Unit { return UnitsOf(s.lines) }
 
-// UnitsOf splits lines into units. An operator's unit holds the lines that
+// UnitsOf splits lines into units. An operation's unit holds the lines that
 // belong to it and cannot be separated from it: its `- ` value lines, the
 // lines of its block values, and for def: its constants, with comments and
 // blank lines between them. A unit commented out by ToggleComment stays one
@@ -51,7 +51,7 @@ func unitEnd(lines []string, i int) int {
 	}
 	end := blockEnd(lines, i)
 	if strings.HasPrefix(t, "-") {
-		return end // a value line without its operator
+		return end // a value line without its operation
 	}
 	name, _, _ := strings.Cut(t, ":")
 	consts := strings.TrimSpace(name) == spec.KeywordConsts
@@ -102,14 +102,14 @@ func commentedEnd(lines []string, i int) int {
 	}
 	plain := uncomment(lines[i:j], col)
 	if t := strings.TrimSpace(plain[0]); t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "-") {
-		return i + 1 // a note, not an operator
+		return i + 1 // a note, not an operation
 	}
 	return i + subChainEnd(plain, 0, unitEnd(plain, 0))
 }
 
 // CommentSpan returns the lines that commenting out unit u comments out: an
-// operator's unit with the sub-chain indented below it, which would
-// otherwise belong to the operator above. A unit commented out is put back
+// operation's unit with the sub-chain indented below it, which would
+// otherwise belong to the operation above. A unit commented out is put back
 // as a whole.
 func CommentSpan(lines []string, u Unit) Unit {
 	if isNote(lines[u.From]) {
@@ -371,10 +371,10 @@ func OpenBlock(text string) bool {
 const IndentStep = 4
 
 // Indents lists the indentations a new line at the point can take, deepest
-// first: one step below the operator above it (a sub-chain or its value
-// lines), that operator's own, then each enclosing level out to 0.
+// first: one step below the operation above it (a sub-chain or its value
+// lines), that operation's own, then each enclosing level out to 0.
 func (s *Session) Indents() []int {
-	var stack []int // indentation of the operators enclosing the point
+	var stack []int // indentation of the operations enclosing the point
 	consts := -1    // indentation of an open def: block, whose lines are values
 	for _, u := range s.Units() {
 		if u.From >= s.point {
@@ -409,14 +409,14 @@ func (s *Session) Indents() []int {
 }
 
 // Indent is the indentation a new line at the point starts with: that of
-// the operator above it.
+// the operation above it.
 func (s *Session) Indent() int {
 	if doc, pending, err := spec.ParseDraft(s.textBefore()); err == nil && doc.EndsInOps && pending.Block == 0 {
 		switch {
 		case doc.DefIndent < 0:
-			return IndentStep // the first operator under ops:
+			return IndentStep // the first operation under ops:
 		case len(pending.Defs) > 0 && pending.Defs[len(pending.Defs)-1].Name == doc.EndsInDef:
-			return doc.DefIndent + IndentStep // the body of the operator above
+			return doc.DefIndent + IndentStep // the body of the operation above
 		}
 	}
 	if levels := s.Indents(); len(levels) > 1 {
@@ -426,7 +426,7 @@ func (s *Session) Indent() int {
 }
 
 // Deeper is the next indentation inward from current, as far as one step
-// below the operator above the point.
+// below the operation above the point.
 func (s *Session) Deeper(current int) int {
 	levels := s.Indents()
 	for i := len(levels) - 1; i >= 0; i-- {

@@ -43,15 +43,17 @@ type tui struct {
 	s     *lang.Session
 	path  string
 	saved string // the text as last loaded or saved
-	w, h  int
-	mode  mode
-	focus int // the first line of the focused unit
+	// invalid are the lines Problems reports, by index, with what is wrong
+	invalid map[int]string
+	w, h    int
+	mode    mode
+	focus   int // the first line of the focused unit
 	// view is the section shown: the chain (F2), ops: (F3) or def: (F4)
 	view lang.Section
 	// onHead: the focus is on the def: or ops: row the view shows when
 	// the document has none
 	onHead bool
-	// movingDecl: the move is of an operator declared under ops:, which
+	// movingDecl: the move is of an operation declared under ops:, which
 	// goes past the other declarations
 	movingDecl bool
 
@@ -217,7 +219,9 @@ func (t *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // problems shows what the document uses but does not declare, after every
 // change: the change is kept, the error stays until it is fixed.
 func (t *tui) problems() {
-	if err := t.s.Problems(); err != nil {
+	err := t.s.Problems()
+	t.invalid = lang.InvalidLines(err)
+	if err != nil {
 		t.fail(err)
 	}
 }
@@ -414,7 +418,7 @@ func (t *tui) constsBlock(u lang.Unit) (lang.Unit, bool) {
 }
 
 // target returns the lines the focused unit's actions apply to: the unit,
-// for the def: or ops: line its whole block, and for an operator declared
+// for the def: or ops: line its whole block, and for an operation declared
 // under ops: its body too.
 func (t *tui) target() (lang.Unit, bool) {
 	u, ok := t.focused()
@@ -444,11 +448,11 @@ func (t *tui) editConst(p, u lang.Unit) {
 }
 
 // headKeyword is the keyword that heads the lines of a view: def: or ops:.
-var headKeyword = map[lang.Section]string{lang.ConstsSection: spec.KeywordConsts, lang.OpsSection: spec.KeywordOperator, lang.IncSection: spec.KeywordIncludes}
+var headKeyword = map[lang.Section]string{lang.ConstsSection: spec.KeywordConsts, lang.OpsSection: spec.KeywordOperation, lang.IncSection: spec.KeywordIncludes}
 
 // headRow returns the line where the def: or ops: view shows a row for its
 // keyword when the document has none, where headAt puts it. Its first
-// constant or operator writes it.
+// constant or operation writes it.
 func (t *tui) headRow() (int, bool) {
 	kw, ok := headKeyword[t.view]
 	if !ok {
@@ -471,7 +475,7 @@ var headOrder = map[lang.Section]int{lang.IncSection: 0, lang.ConstsSection: 1, 
 // comments that open the file and the sections that go before it, before
 // the others and the chain.
 func (t *tui) headAt(lines []string) int {
-	at := firstOperator(lines)
+	at := firstOperation(lines)
 	for i, s := range lang.SectionsOf(lines) {
 		if headOrder[s] < headOrder[t.view] {
 			at = i + 1
@@ -485,7 +489,7 @@ func (t *tui) headAt(lines []string) int {
 func isHeadRow(u lang.Unit) bool { return u.From == u.To }
 
 // isOpsHead reports whether line is the ops: line.
-func isOpsHead(line string) bool { return strings.TrimRight(line, " ") == spec.KeywordOperator+":" }
+func isOpsHead(line string) bool { return strings.TrimRight(line, " ") == spec.KeywordOperation+":" }
 
 func isNoteLine(line string) bool {
 	t := strings.TrimSpace(line)
@@ -518,7 +522,7 @@ func opsBlock(lines []string, i int) (lang.Unit, bool) {
 	return lang.Unit{From: head, To: end}, i < end
 }
 
-// decls returns the operators declared in ops: block b, each with its
+// decls returns the operations declared in ops: block b, each with its
 // body.
 func decls(lines []string, b lang.Unit) []lang.Unit {
 	var out []lang.Unit
@@ -655,14 +659,14 @@ func (t *tui) edit() {
 		return
 	}
 	if isOpsHead(t.s.Lines()[u.From]) {
-		t.info("ops: is fixed: a adds an operator below it, e on one edits it")
+		t.info("ops: is fixed: a adds an operation below it, e on one edits it")
 		return
 	}
 	t.beginEdit(u.From, u.To, t.s.Lines()[u.From:u.To], false)
 }
 
 // extend edits the focused unit with a new line at its end: a value line
-// of the operator, or a line of its block value.
+// of the operation, or a line of its block value.
 func (t *tui) extend() {
 	u, ok := t.focused()
 	if !ok {
@@ -674,7 +678,7 @@ func (t *tui) extend() {
 		return
 	}
 	if isOpsHead(t.s.Lines()[u.From]) {
-		t.add(true) // an operator below it
+		t.add(true) // an operation below it
 		return
 	}
 	if p, in := t.constsBlock(u); in {
@@ -689,7 +693,7 @@ func (t *tui) extend() {
 		}
 	}
 	switch err := t.ed.addLine(); {
-	case errors.Is(err, errNoOperator):
+	case errors.Is(err, errNoOperation):
 		t.add(true) // a comment: a new line after it instead
 		return
 	case err != nil:
@@ -701,7 +705,7 @@ func (t *tui) extend() {
 }
 
 // add starts editing a new line after (or before) the focused unit. After
-// it, the line starts at the level of the operator above; before it, at the
+// it, the line starts at the level of the operation above; before it, at the
 // unit's level.
 func (t *tui) add(after bool) {
 	lines := t.s.Lines()
@@ -746,9 +750,9 @@ func (t *tui) add(after bool) {
 	t.beginEdit(at, at, []string{strings.Repeat(" ", indent)}, true)
 }
 
-// firstOperator returns the first line that is not a comment or blank, or
+// firstOperation returns the first line that is not a comment or blank, or
 // the end.
-func firstOperator(lines []string) int {
+func firstOperation(lines []string) int {
 	for i, l := range lines {
 		if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
 			return i
@@ -770,14 +774,14 @@ func (t *tui) constsBeside(p, u lang.Unit) bool {
 }
 
 // addHead starts the view's def: or ops: at line at with its first
-// constant or operator. The keyword's line is fixed: only what is declared
+// constant or operation. The keyword's line is fixed: only what is declared
 // below it is typed.
 func (t *tui) addHead(at int) {
 	t.beginEdit(at, at, []string{headKeyword[t.view] + ":"}, true)
 }
 
 // headWhat is what a def: or ops: declares.
-var headWhat = map[lang.Section]string{lang.ConstsSection: "constant", lang.OpsSection: "operator", lang.IncSection: "path"}
+var headWhat = map[lang.Section]string{lang.ConstsSection: "constant", lang.OpsSection: "operation", lang.IncSection: "path"}
 
 // onlyWritten refuses an action on the def: or ops: row that is not
 // written yet.
@@ -813,7 +817,7 @@ func (t *tui) remove() tea.Cmd {
 		u = p // its last constant: def: goes with it
 	}
 	if _, b, ok := declOf(lines, u.From); ok && len(decls(lines, b)) == 1 {
-		u = b // its last operator: ops: goes with it
+		u = b // its last operation: ops: goes with it
 	}
 	next := append(append([]string{}, lines[:u.From]...), lines[u.To:]...)
 	if err := t.s.Set(next); err != nil {
@@ -1015,12 +1019,12 @@ func (t *tui) complete() lang.Completion {
 	return t.s.Complete(line, len(line))
 }
 
-// dot handles ".": where an operator starts, it lists the operators (it is
+// dot handles ".": where an operation starts, it lists the operations (it is
 // never part of one); after def it is typed and lists the defs to call,
 // after ctx or defs the names in them.
 func (t *tui) dot() {
 	before := t.ed.typed()
-	if t.ed.cur().kind == opRow && palette(before) && strings.TrimSpace(before) != spec.KeywordOperator {
+	if t.ed.cur().kind == opRow && palette(before) && strings.TrimSpace(before) != spec.KeywordOperation {
 		if c := t.complete(); len(c.Candidates) > 0 {
 			t.menu = &menu{prefix: c.Prefix, items: c.Candidates}
 			return
@@ -1028,7 +1032,7 @@ func (t *tui) dot() {
 	}
 	t.ed.insert(".")
 	t.edited()
-	if ctxRef.MatchString(before) || (t.ed.cur().kind == opRow && strings.TrimSpace(before) == spec.KeywordOperator) {
+	if ctxRef.MatchString(before) || (t.ed.cur().kind == opRow && strings.TrimSpace(before) == spec.KeywordOperation) {
 		if c := t.complete(); len(c.Candidates) > 0 {
 			t.menu = &menu{prefix: c.Prefix, items: c.Candidates}
 		}
@@ -1046,7 +1050,7 @@ func (t *tui) dollar() {
 	}
 }
 
-// tab completes: an operator (also on a new, empty line), a ctx name, a
+// tab completes: an operation (also on a new, empty line), a ctx name, a
 // shell word. Where there is nothing to complete, it indents, as long as no
 // text is before the cursor: in a line of a block value, the line within the
 // value (in its leading blanks, it always indents); anywhere else, the unit

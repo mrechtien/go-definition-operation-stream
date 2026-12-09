@@ -1,0 +1,35 @@
+#
+# Sketch: iterating and mapping, with maps declared as constants.
+# Runs offline:
+#
+#   sot run examples/sketches/iterating-and-mapping.sot
+#
+
+def:
+    map1={"key1": "value1", "key2": "value2", "key3": "value3"}
+    map2={"key1": "value3"}
+
+ops:
+    # one item per entry of a map: {key, value}
+    entries: m
+        map: ctx.m
+        flatten
+
+# for each value, a command per item: the item is $it there
+values: 1; 2; 3; 4
+set: ctx.someId = it
+exec: echo "GET https://host:8989/$someId"
+collect
+
+# for each pair of values: every value of other per value of some-id
+values: 1; 2
+set: ctx.someId = it
+values: "a"; "b"
+map: "{{ctx.someId}}{{it}}"
+collect
+
+# for each entry of a map, and a lookup in another one
+ops.entries: m = def.map1
+map: '''
+    it.key + " = " + it.value + (it.key in def.map2 ? " (in map2: " + def.map2[it.key] + ")" : "")
+    '''

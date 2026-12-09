@@ -1,5 +1,5 @@
 #
-# Reusable operators, declared with ops:.
+# Reusable operations, declared with ops:.
 #
 #   sot run examples/04-defs.sot
 #   sot run examples/04-defs.sot -def size=5
@@ -8,7 +8,7 @@
 def:
     size=3
 
-# ops: once, each operator below it as name: params, its body below that.
+# ops: once, each operation below it as name: params, its body below that.
 # Inside, ctx holds only the params - nothing from the caller leaks in. The
 # caller's item arrives as `it`. A chain calls it as ops.<name>; the
 # constants are def.<name>, read-only, everywhere.
@@ -16,7 +16,7 @@ ops:
     times: factor
         map: it * ctx.factor
 
-    # an operator can use the others
+    # an operation can use the others
     row: n
         set: ctx.row = it
         map: 1..ctx.n

@@ -23,8 +23,8 @@ type Included struct {
 	// that inc: line.
 	By   string
 	Line int
-	// Consts and Operators are the names it declares.
-	Consts, Operators []string
+	// Consts and Operations are the names it declares.
+	Consts, Operations []string
 }
 
 // At writes a place in a document or in an included file.
@@ -43,7 +43,7 @@ type IncludeError struct{ Err error }
 func (e *IncludeError) Error() string { return e.Err.Error() }
 func (e *IncludeError) Unwrap() error { return e.Err }
 
-// Resolve returns doc with the constants and operators of the files that
+// Resolve returns doc with the constants and operations of the files that
 // its inc: names, and that those include, in front of its own: each file
 // once, in the order named, a file's own includes before it. Relative
 // paths start at the including file's directory; dir is the document's
@@ -62,7 +62,7 @@ func Resolve(doc *Document, dir string, read func(path string) ([]byte, error)) 
 	}
 	r := &resolver{root: root, read: read, seen: map[string]bool{}, active: map[string]bool{}, consts: map[string]string{}, ops: map[string]string{}}
 	out := *doc
-	out.Consts, out.Operators, out.Included, out.resolved = nil, nil, nil, true
+	out.Consts, out.Operations, out.Included, out.resolved = nil, nil, nil, true
 	if err := r.include(&out, doc, "", root); err != nil {
 		return nil, &IncludeError{err}
 	}
@@ -71,7 +71,7 @@ func Resolve(doc *Document, dir string, read func(path string) ([]byte, error)) 
 			return nil, &IncludeError{err}
 		}
 	}
-	for _, o := range doc.Operators {
+	for _, o := range doc.Operations {
 		if err := r.add(&out, Const{}, &o); err != nil {
 			return nil, &IncludeError{err}
 		}
@@ -136,13 +136,13 @@ func (r *resolver) include(out, doc *Document, file, dir string) error {
 			}
 			got.Consts = append(got.Consts, k.Name)
 		}
-		for _, o := range lib.Operators {
+		for _, o := range lib.Operations {
 			o.File = shown
 			o.Steps = withFile(o.Steps, shown)
 			if err := r.add(out, Const{}, &o); err != nil {
 				return err
 			}
-			got.Operators = append(got.Operators, o.Name)
+			got.Operations = append(got.Operations, o.Name)
 		}
 		out.Included = append(out.Included, got)
 	}
@@ -150,13 +150,13 @@ func (r *resolver) include(out, doc *Document, file, dir string) error {
 }
 
 // add adds a constant, or o if it is not nil, unless its name is taken.
-func (r *resolver) add(out *Document, k Const, o *Operator) error {
+func (r *resolver) add(out *Document, k Const, o *Operation) error {
 	if o != nil {
 		if at, dup := r.ops[o.Name]; dup {
 			return fmt.Errorf("%s: ops: %s is declared twice, also in %s", At(o.File, o.Line), o.Name, at)
 		}
 		r.ops[o.Name] = At(o.File, o.Line)
-		out.Operators = append(out.Operators, *o)
+		out.Operations = append(out.Operations, *o)
 		return nil
 	}
 	if at, dup := r.consts[k.Name]; dup {

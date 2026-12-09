@@ -1,5 +1,5 @@
 #
-# A small library of text operators, included by 10-includes.sot.
+# A small library of text operations, included by 10-includes.sot.
 # Run on its own, its chain shows what it offers:
 #
 #   sot run examples/lib/text.sot

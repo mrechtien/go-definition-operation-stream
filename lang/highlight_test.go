@@ -1,0 +1,75 @@
+package lang_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/mrechtien/fluent-shell-commands/lang"
+	"github.com/mrechtien/fluent-shell-commands/ops"
+)
+
+var tokenNames = map[lang.Token]string{
+	lang.Comment: "comment", lang.Keyword: "kw", lang.Operation: "op", lang.OpsRef: "opsref",
+	lang.Param: "param", lang.Const: "const", lang.Punct: "p", lang.String: "str",
+	lang.Template: "tpl", lang.Literal: "lit", lang.It: "it", lang.Ctx: "ctx", lang.CtxName: "ctxname",
+	lang.Def: "def", lang.DefName: "defname", lang.Function: "fn", lang.ShellVar: "var",
+}
+
+// marked renders a line with its spans as [token text].
+func marked(line string, spans []lang.Span) string {
+	var b strings.Builder
+	at := 0
+	for _, s := range spans {
+		b.WriteString(line[at:s.From])
+		fmt.Fprintf(&b, "[%s %s]", tokenNames[s.Token], line[s.From:s.To])
+		at = s.To
+	}
+	b.WriteString(line[at:])
+	return b.String()
+}
+
+func TestHighlight(t *testing.T) {
+	lines := []string{
+		"# lists",
+		"def:",
+		`    api="https://x"`,
+		`    url="{{def.api}}/v1"`,
+		"    n=exec: date +%Y",
+		"ops:",
+		`    get: path; query = {}`,
+		"        http: url = def.api + ctx.path; query = ctx.query",
+		"values: \"a\"; 1; text",
+		"map: len(it) > 2 ? true : nil",
+		"ops.get: path = \"/x\"",
+		"    - query = merge: it; {a: 1}",
+		"exec: echo \"$it\" ${def_n} $HOME",
+		"fromjson: '''",
+		"    {\"a\": 1}",
+		"    '''",
+	}
+	want := []string{
+		"[comment # lists]",
+		"[kw def:]",
+		`    [const api][p =][str "https://x"]`,
+		`    [const url][p =][str "][tpl {{][def def][p .][defname api][tpl }}][str /v1"]`,
+		"    [const n][p =][op exec][p :] date +%Y",
+		"[kw ops:]",
+		`    [op get][p :] [param path][p ;] [param query] [p =] [p {][p }]`,
+		"        [op http][p :] [param url] [p =] [def def][p .][defname api] [p +] [ctx ctx][p .][ctxname path][p ;] [param query] [p =] [ctx ctx][p .][ctxname query]",
+		"[op values][p :] [str \"a\"][p ;] [lit 1][p ;] [str text]",
+		"[op map][p :] [fn len][p (][it it][p )] [p >] [lit 2] [p ?] [lit true] [p :] [lit nil]",
+		"[opsref ops.][op get][p :] [param path] [p =] [str \"/x\"]",
+		"    [p -] [param query] [p =] [op merge][p :] [it it][p ;] [p {]a[p :] [lit 1][p }]",
+		"[op exec][p :] echo \"[it $it]\" [defname ${def_n}] [var $HOME]",
+		"[op fromjson][p :] [p ''']",
+		"    [str {\"a\": 1}]",
+		"    [p ''']",
+	}
+	got := lang.Highlight(ops.Registry(), lines)
+	for i, l := range lines {
+		if m := marked(l, got[i]); m != want[i] {
+			t.Errorf("line %d:\n got %s\nwant %s", i+1, m, want[i])
+		}
+	}
+}

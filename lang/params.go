@@ -9,12 +9,12 @@ import (
 	"github.com/mrechtien/fluent-shell-commands/spec"
 )
 
-// GroupParams holds the params of an operator.
+// GroupParams holds the params of an operation.
 const GroupParams = "params"
 
-// named completes the params of an operator that takes them by name, such
+// named completes the params of an operation that takes them by name, such
 // as http or a call of a declared op: the names not given yet, the
-// choices of a param that has them, and in a value, an operator line or
+// choices of a param that has them, and in a value, an operation line or
 // an expression.
 func (c completer) named(owner string, params []op.Param, text string) Completion {
 	given, cur := splitTyped(text)
@@ -57,7 +57,7 @@ func (c completer) named(owner string, params []op.Param, text string) Completio
 		}
 		return out
 	}
-	if _, _, isOp, _ := spec.OperatorValue(value, 0); isOp {
+	if _, _, isOp, _ := spec.OperationValue(value, 0); isOp {
 		sub := c
 		sub.indent = 1 // no keywords: a value is not a declaration
 		out := sub.line(value)
@@ -65,13 +65,13 @@ func (c completer) named(owner string, params []op.Param, text string) Completio
 		return out
 	}
 	out := c.expression(value)
-	if value != "" && operatorPrefix(value) {
-		// it may become an operator line: offer the operators too
-		ops := c.operatorsOnly(value)
+	if value != "" && operationPrefix(value) {
+		// it may become an operation line: offer the operations too
+		ops := c.operationsOnly(value)
 		out.Prefix = value
 		out.Candidates = append(out.Candidates, ops.Candidates...)
 	}
-	out.Hint = or(out.Hint, phint+`; a literal ("text", 1, true, {a: 1}, [1]), an expression, or an operator line such as read: file.json`)
+	out.Hint = or(out.Hint, phint+`; a literal ("text", 1, true, {a: 1}, [1]), an expression, or an operation line such as read: file.json`)
 	return out
 }
 
@@ -96,18 +96,18 @@ func splitTyped(text string) (given []string, cur string) {
 	return parts[:len(parts)-1], cur
 }
 
-// operatorPrefix reports whether text could be the start of an operator
+// operationPrefix reports whether text could be the start of an operation
 // name.
-func operatorPrefix(text string) bool {
+func operationPrefix(text string) bool {
 	return spec.ValidWord(text) || strings.HasPrefix(spec.DefCall, text) || strings.HasPrefix(text, spec.DefCall)
 }
 
-// operatorsOnly returns the operator candidates for prefix, without the
+// operationsOnly returns the operation candidates for prefix, without the
 // keywords.
-func (c completer) operatorsOnly(prefix string) Completion {
+func (c completer) operationsOnly(prefix string) Completion {
 	sub := c
 	sub.indent = 1
-	out := sub.operators(prefix)
+	out := sub.operations(prefix)
 	var keep []Candidate
 	for _, cand := range out.Candidates {
 		if cand.Group != GroupKeywords {

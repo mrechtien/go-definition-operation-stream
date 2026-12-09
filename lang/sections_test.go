@@ -25,7 +25,7 @@ func TestSectionsOf(t *testing.T) {
 		{"a comment after a section goes to the next one",
 			[]string{"def:", "    a=1", "# note", "ops:", "    x", "        count", "# a note", "    y", "        # in y", "        count", "# range: 1..3", "map: it"},
 			[]lang.Section{d, d, o, o, o, o, o, o, o, o, c, c}},
-		{"at the end, to the chain: the chain's only operator commented out",
+		{"at the end, to the chain: the chain's only operation commented out",
 			[]string{"ops:", "    twice", "        map: it * 2", "", "# range: 1..3", "#     map: it", ""},
 			[]lang.Section{o, o, o, o, c, c, c}},
 		{"an indented comment at the end stays in its body",

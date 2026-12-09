@@ -7,7 +7,7 @@
 
 > `InStream` is a combination of `instruction` and `stream`.
 
-> **Status:** a working implementation lives in this module: `.sot` chains, run with `go run ./cmd/sot run examples/01-basics.sot`, or built in a full-screen editor with `go run ./cmd/sot edit`. See [docs/language.md](docs/language.md) for the language, scoping rules and architecture. The `src/` folder holds the earlier `.ist` prototype.
+> **Status:** a working implementation lives in this module: `.sot` chains, run with `go run ./cmd/sot run examples/01-basics.sot`, or built in a full-screen editor with `go run ./cmd/sot edit`. See [docs/language.md](docs/language.md) for the language, scoping rules and architecture.
 
 While `In` references _instruction_, `stream` was initially influenced by the `Java` approach to implement streams for handling data in a fluent API, providing data generation, filtering, mapping and aggregation steps.
 

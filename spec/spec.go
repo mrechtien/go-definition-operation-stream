@@ -1,38 +1,38 @@
 // Package spec reads the .sot document format into plain data. It checks
 // structure only; what a step means is decided by the engine and the
-// operators.
+// operations.
 //
 // The format is line based. Every line that is not empty and not a comment
-// is an operator, optionally followed by values:
+// is an operation, optionally followed by values:
 //
 //	# a comment, at any indentation
-//	operator: text                 the text after the colon; whether it is
-//	                               split at ; is up to the operator
-//	    - value                    one more value for the operator above
+//	operation: text                 the text after the colon; whether it is
+//	                               split at ; is up to the operation
+//	    - value                    one more value for the operation above
 //	                               (never split)
 //	    - '''                      a value spanning several lines
 //	      line 1
 //	      line 2
 //	      '''
-//	operator: '''                  the same, as the operator's only value
+//	operation: '''                  the same, as the operation's only value
 //	    ...
 //	    '''
-//	operator                       an operator without values
-//	    operator: ...              an indented operator starts a sub-chain
+//	operation                       an operation without values
+//	    operation: ...              an indented operation starts a sub-chain
 //
-// The operators at the top level form the document's chain. Two words are
-// declarations rather than operators:
+// The operations at the top level form the document's chain. Two words are
+// declarations rather than operations:
 //
 //	def:                    constants, once per document: one
 //	                        `name=value` per indented line
 //	    name="value"
 //	inc:                    other files whose def: and ops: to use,
 //	    - path              once per document: one - path per line
-//	ops:                    reusable operators, once per document:
+//	ops:                    reusable operations, once per document:
 //	    name: param; ...    each declared on an indented line,
-//	        operator        with its body indented below it
+//	        operation        with its body indented below it
 //
-// Text and values are kept as written (quotes included); the operators decide
+// Text and values are kept as written (quotes included); the operations decide
 // how to read them. SplitValues splits the text of value lists.
 package spec
 
@@ -47,20 +47,20 @@ import (
 	"github.com/mrechtien/fluent-shell-commands/eval"
 )
 
-// Keywords that declare instead of adding an operator to the chain. Each
+// Keywords that declare instead of adding an operation to the chain. Each
 // stands alone on its line, once per document, with one declaration per
 // line indented below it: there are no short forms.
 const (
-	KeywordConsts   = "def"
-	KeywordOperator = "ops"
-	KeywordIncludes = "inc"
+	KeywordConsts    = "def"
+	KeywordOperation = "ops"
+	KeywordIncludes  = "inc"
 )
 
-// DefCall prefixes the name of an operator declared with ops: where a chain
+// DefCall prefixes the name of an operation declared with ops: where a chain
 // uses it: ops.<name>.
-const DefCall = KeywordOperator + "."
+const DefCall = KeywordOperation + "."
 
-// CalledDef returns the name of the def that the operator name op calls,
+// CalledDef returns the name of the def that the operation name op calls,
 // if it calls one: ops.<name>.
 func CalledDef(op string) (string, bool) {
 	name, ok := strings.CutPrefix(op, DefCall)
@@ -79,7 +79,7 @@ func oldKeyword(name string, num int) error {
 }
 
 // OpensBlock reports whether a constant's value, name=value, is an
-// operator line that opens a multi-line value (three single quotes).
+// operation line that opens a multi-line value (three single quotes).
 func OpensBlock(value string) bool {
 	_, v, ok := strings.Cut(value, "=")
 	v = strings.TrimSpace(v)
@@ -90,9 +90,9 @@ func OpensBlock(value string) bool {
 	return ok && strings.TrimSpace(rest) == blockQuote
 }
 
-// ValidOperator reports whether s can be written as an operator: a word,
+// ValidOperation reports whether s can be written as an operation: a word,
 // or ops.<name>.
-func ValidOperator(s string) bool {
+func ValidOperation(s string) bool {
 	if _, ok := CalledDef(s); ok {
 		return true
 	}
@@ -111,18 +111,18 @@ func oldBlock(num int) error {
 
 // Document is a parsed file.
 type Document struct {
-	Consts    []Const
-	Operators []Operator
-	Steps     []Step
+	Consts     []Const
+	Operations []Operation
+	Steps      []Step
 	// Includes are the files inc: names. Resolve brings in their
-	// constants and operators, and lists them in Included.
+	// constants and operations, and lists them in Included.
 	Includes []Include
 	Included []Included
 	resolved bool
 	// EndsInOps is set when the last top-level line group is ops:; a line
-	// indented below it at DefIndent declares an operator. EndsInDef names
-	// the last operator it declares, if any; a line indented deeper than
-	// DefIndent goes into that operator's body.
+	// indented below it at DefIndent declares an operation. EndsInDef names
+	// the last operation it declares, if any; a line indented deeper than
+	// DefIndent goes into that operation's body.
 	EndsInOps bool
 	EndsInDef string
 	// DefIndent is the indentation of the declarations under ops:, or -1
@@ -141,9 +141,9 @@ type Pending struct {
 	// Block is the line where a block value starts that is not closed yet,
 	// or 0.
 	Block int
-	// Defs are operator declarations without a body yet. They are left out
-	// of the document's Operators.
-	Defs []Operator
+	// Defs are operation declarations without a body yet. They are left out
+	// of the document's Operations.
+	Defs []Operation
 	// EmptyDef, EmptyOps and EmptyInc are the line of a def:, ops: or
 	// inc: that declares nothing yet, or 0.
 	EmptyDef, EmptyOps, EmptyInc int
@@ -161,11 +161,11 @@ func (p Pending) Err() error {
 		return fmt.Errorf(`line %d: ''' is not closed`, p.Block)
 	case len(p.Defs) > 0:
 		d := p.Defs[0]
-		return fmt.Errorf("line %d: ops: %s has no operators indented below it", d.Line, d.Name)
+		return fmt.Errorf("line %d: ops: %s has no operations indented below it", d.Line, d.Name)
 	case p.EmptyDef > 0:
 		return fmt.Errorf("line %d: def: declares no constants: declare each on its own line indented below it, name=value", p.EmptyDef)
 	case p.EmptyOps > 0:
-		return fmt.Errorf("line %d: ops: declares no operators: declare each indented below it, name: params, with its body below that", p.EmptyOps)
+		return fmt.Errorf("line %d: ops: declares no operations: declare each indented below it, name: params, with its body below that", p.EmptyOps)
 	case p.EmptyInc > 0:
 		return fmt.Errorf("line %d: inc: names no files: name each on its own line indented below it, - path", p.EmptyInc)
 	}
@@ -181,7 +181,7 @@ type Const struct {
 	// the value.
 	Value string
 	Expr  bool
-	// Chain is the operator line that computes the value when a run
+	// Chain is the operation line that computes the value when a run
 	// starts, such as `exec: date +%Y`.
 	Chain *Step
 	Line  int
@@ -198,10 +198,10 @@ func IsNumber(s string) bool { return number.MatchString(s) }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// reservedWords are values, never operator names.
+// reservedWords are values, never operation names.
 var reservedWords = map[string]bool{"true": true, "false": true}
 
-// constValue reads the value of a constant: a literal, or an operator line
+// constValue reads the value of a constant: a literal, or an operation line
 // that computes it.
 func constValue(name, value string, line int, block *string) (Const, error) {
 	k := Const{Name: name, Value: value, Line: line}
@@ -224,7 +224,7 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 		}
 		return k, nil
 	}
-	step, opensBlock, isOp, err := OperatorValue(value, line)
+	step, opensBlock, isOp, err := OperationValue(value, line)
 	if isOp {
 		if opensBlock && block != nil {
 			step.Values = []string{*block}
@@ -247,14 +247,14 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 		case strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{"):
 			return Const{}, fmt.Errorf("line %d: def: %s: %s is not valid JSON, nor an expression (%s)", line, name, value, why)
 		}
-		return Const{}, fmt.Errorf(`line %d: def: %s: %s is not a value: a string is written in "quotes"; or write a number, true or false, JSON, $ENV_VAR, an expression such as def.a + 1, or an operator line such as exec: echo 1 (%s)`, line, name, value, why)
+		return Const{}, fmt.Errorf(`line %d: def: %s: %s is not a value: a string is written in "quotes"; or write a number, true or false, JSON, $ENV_VAR, an expression such as def.a + 1, or an operation line such as exec: echo 1 (%s)`, line, name, value, why)
 	}
 	k.Expr = true
 	return k, nil
 }
 
-// Operator is a reusable operator. Inside it, ctx holds only its Params.
-type Operator struct {
+// Operation is a reusable operation. Inside it, ctx holds only its Params.
+type Operation struct {
 	Name   string
 	Params []string
 	// Defaults are the values, as written, of the params declared with
@@ -266,7 +266,7 @@ type Operator struct {
 	File string
 }
 
-// Step is one operator in a chain.
+// Step is one operation in a chain.
 type Step struct {
 	Op string
 	// Inline is the text after the colon, trimmed and not split.
@@ -274,7 +274,7 @@ type Step struct {
 	// Values are the `- ` lines and blocks, in order; a block that
 	// follows the colon comes first.
 	Values []string
-	// Block is set when the operator's line opens a block value: the first
+	// Block is set when the operation's line opens a block value: the first
 	// of Values. The others are written on `- ` lines.
 	Block bool
 	// Children are the steps indented below this one.
@@ -288,7 +288,7 @@ type Step struct {
 
 var word = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 
-// ValidWord reports whether s can name an operator.
+// ValidWord reports whether s can name an operation.
 func ValidWord(s string) bool { return word.MatchString(s) && !reservedWords[s] }
 
 // ValueLines is how many values are written on `- ` lines.
@@ -342,7 +342,7 @@ func Parse(src string) (*Document, error) {
 	case err != nil:
 		return nil, err
 	case len(doc.Steps) == 0:
-		return nil, fmt.Errorf("the document has no operators to run")
+		return nil, fmt.Errorf("the document has no operations to run")
 	}
 	return doc, nil
 }
@@ -393,7 +393,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 			consts.step.Values = append(consts.step.Values, value)
 			consts.lines = append(consts.lines, num)
 			if OpensBlock(value) {
-				// name=op: ''' : the lines up to ''' are the operator's value
+				// name=op: ''' : the lines up to ''' are the operation's value
 				open = &block{owner: consts, start: num, konst: len(consts.step.Values) - 1}
 			}
 			continue
@@ -417,7 +417,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 
 		if strings.HasPrefix(text, "-") {
 			if last == nil {
-				return nil, Pending{}, fmt.Errorf("line %d: a value line needs an operator above it", num)
+				return nil, Pending{}, fmt.Errorf("line %d: a value line needs an operation above it", num)
 			}
 			if last.step.Op == KeywordIncludes {
 				return nil, Pending{}, fmt.Errorf("line %d: inc: one - path per line, indented below it", num)
@@ -437,7 +437,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 			continue
 		}
 
-		step, opensBlock, err := parseOperator(text, num)
+		step, opensBlock, err := parseOperation(text, num)
 		if err != nil {
 			return nil, Pending{}, err
 		}
@@ -516,18 +516,18 @@ func dedent(lines []string) string {
 	return strings.Join(out, "\n")
 }
 
-// parseOperator reads `word`, `word:`, `word: text`, or a word whose line opens a block.
-func parseOperator(text string, num int) (s Step, opensBlock bool, err error) {
+// parseOperation reads `word`, `word:`, `word: text`, or a word whose line opens a block.
+func parseOperation(text string, num int) (s Step, opensBlock bool, err error) {
 	name, rest, hasValues := strings.Cut(text, ":")
 	name = strings.TrimSpace(name)
 	if err := oldKeyword(name, num); err != nil {
 		return Step{}, false, err
 	}
-	if !ValidOperator(name) {
+	if !ValidOperation(name) {
 		if !hasValues {
-			return Step{}, false, fmt.Errorf("line %d: expected `operator: values`, got %q", num, text)
+			return Step{}, false, fmt.Errorf("line %d: expected `operation: values`, got %q", num, text)
 		}
-		return Step{}, false, fmt.Errorf("line %d: invalid operator name %q", num, name)
+		return Step{}, false, fmt.Errorf("line %d: invalid operation name %q", num, name)
 	}
 	s = Step{Op: name, Line: num}
 	if strings.TrimSpace(rest) == oldBlockQuote {
@@ -585,14 +585,14 @@ func steps(nodes []*node) []Step {
 }
 
 // document builds the document from the top-level nodes. It also returns
-// what is pending: the operators declared without a body yet, and a def:,
+// what is pending: the operations declared without a body yet, and a def:,
 // ops: or inc: that declares nothing.
 func document(top []*node) (*Document, Pending, error) {
 	doc := &Document{DefIndent: -1}
 	var pending Pending
 	seen := map[string]bool{}
 	defLine, opsLine, incLine := 0, 0, 0
-	declared := map[string]int{} // the line of each operator under ops:
+	declared := map[string]int{} // the line of each operation under ops:
 	for _, n := range top {
 		s := n.step
 		doc.EndsInOps, doc.EndsInDef, doc.DefIndent = false, "", -1
@@ -647,12 +647,12 @@ func document(top []*node) (*Document, Pending, error) {
 			for i, path := range s.Values {
 				doc.Includes = append(doc.Includes, Include{Path: path, Line: n.lines[i]})
 			}
-		case KeywordOperator:
+		case KeywordOperation:
 			if s.Inline != "" || len(s.Values) > 0 {
-				return nil, Pending{}, fmt.Errorf("line %d: ops: stands alone: declare each operator indented below it, name: params, with its body indented below that", s.Line)
+				return nil, Pending{}, fmt.Errorf("line %d: ops: stands alone: declare each operation indented below it, name: params, with its body indented below that", s.Line)
 			}
 			if opsLine > 0 {
-				return nil, Pending{}, fmt.Errorf("line %d: ops: is written once, in line %d: declare the operators there", s.Line, opsLine)
+				return nil, Pending{}, fmt.Errorf("line %d: ops: is written once, in line %d: declare the operations there", s.Line, opsLine)
 			}
 			opsLine = s.Line
 			doc.EndsInOps = true
@@ -660,7 +660,7 @@ func document(top []*node) (*Document, Pending, error) {
 				pending.EmptyOps = s.Line
 			}
 			for _, d := range n.children {
-				o, err := parseOperatorDecl(d)
+				o, err := parseOperationDecl(d)
 				if err != nil {
 					return nil, Pending{}, err
 				}
@@ -672,7 +672,7 @@ func document(top []*node) (*Document, Pending, error) {
 				if len(o.Steps) == 0 {
 					pending.Defs = append(pending.Defs, o)
 				} else {
-					doc.Operators = append(doc.Operators, o)
+					doc.Operations = append(doc.Operations, o)
 				}
 			}
 		default:
@@ -682,29 +682,29 @@ func document(top []*node) (*Document, Pending, error) {
 	return doc, pending, nil
 }
 
-// parseOperatorDecl reads a declaration under ops:, name: param; ...,
+// parseOperationDecl reads a declaration under ops:, name: param; ...,
 // with its body below it.
-func parseOperatorDecl(n *node) (Operator, error) {
+func parseOperationDecl(n *node) (Operation, error) {
 	s := n.step
-	if s.Op == KeywordConsts || s.Op == KeywordOperator || s.Op == KeywordIncludes {
-		return Operator{}, fmt.Errorf("line %d: %q is a keyword", s.Line, s.Op)
+	if s.Op == KeywordConsts || s.Op == KeywordOperation || s.Op == KeywordIncludes {
+		return Operation{}, fmt.Errorf("line %d: %q is a keyword", s.Line, s.Op)
 	}
 	if !ValidWord(s.Op) || s.Block {
-		return Operator{}, fmt.Errorf("line %d: ops: expected name: param; ... (the body indented below it), got %q", s.Line, s.Op)
+		return Operation{}, fmt.Errorf("line %d: ops: expected name: param; ... (the body indented below it), got %q", s.Line, s.Op)
 	}
 	if len(s.Values) > 0 {
-		return Operator{}, fmt.Errorf("line %d: ops: %s: its params go on its line, %s: param; param", s.Line, s.Op, s.Op)
+		return Operation{}, fmt.Errorf("line %d: ops: %s: its params go on its line, %s: param; param", s.Line, s.Op, s.Op)
 	}
 	params, err := SplitParams(s.Inline)
 	if err != nil {
-		return Operator{}, fmt.Errorf("line %d: %w", s.Line, err)
+		return Operation{}, fmt.Errorf("line %d: %w", s.Line, err)
 	}
-	o := Operator{Name: s.Op, Line: s.Line, Steps: steps(n.children)}
+	o := Operation{Name: s.Op, Line: s.Line, Steps: steps(n.children)}
 	seen := map[string]bool{}
 	for _, p := range params {
 		if name, value, ok := CutParam(p); ok {
 			if value == "" {
-				return Operator{}, fmt.Errorf("line %d: ops: %s: param %s: the default value is missing after =", s.Line, o.Name, name)
+				return Operation{}, fmt.Errorf("line %d: ops: %s: param %s: the default value is missing after =", s.Line, o.Name, name)
 			}
 			if o.Defaults == nil {
 				o.Defaults = map[string]string{}
@@ -713,10 +713,10 @@ func parseOperatorDecl(n *node) (Operator, error) {
 			p = name
 		}
 		if err := eval.CheckName(p); err != nil {
-			return Operator{}, fmt.Errorf("line %d: ops: %s: %w", s.Line, o.Name, err)
+			return Operation{}, fmt.Errorf("line %d: ops: %s: %w", s.Line, o.Name, err)
 		}
 		if seen[p] {
-			return Operator{}, fmt.Errorf("line %d: ops: %s: param %q is listed twice", s.Line, o.Name, p)
+			return Operation{}, fmt.Errorf("line %d: ops: %s: param %q is listed twice", s.Line, o.Name, p)
 		}
 		seen[p] = true
 		o.Params = append(o.Params, p)

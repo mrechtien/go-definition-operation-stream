@@ -19,12 +19,9 @@ const (
 	sgrBold    = "\x1b[1m"
 	sgrDim     = "\x1b[2m"
 	sgrReverse = "\x1b[7m"
-	// sgrFocus marks the text of the focused unit: white on blue, apart
-	// from the reversed status line
-	sgrFocus  = "\x1b[1;37;44m"
-	sgrRed    = "\x1b[31m"
-	sgrYellow = "\x1b[33m"
-	sgrCyan   = "\x1b[36m"
+	sgrRed     = "\x1b[31m"
+	sgrYellow  = "\x1b[33m"
+	sgrCyan    = "\x1b[36m"
 )
 
 // gutterWidth is the width of the marker and line number before a line.
@@ -130,14 +127,25 @@ type anchor struct{ from, span int }
 func (t *tui) documentRows() ([]row, anchor) {
 	var rows []row
 	var at anchor
-	plainRow := func(n int, marker, text string) row {
-		return row{text: dimmed(fmt.Sprintf("%s%4d  ", marker, n)) + text, cursor: -1}
+	// plainRow renders line i of the document, numbered n
+	plainRow := func(i, n int, text string) row {
+		if _, bad := t.invalid[i]; bad {
+			return row{text: sgrRed + sgrBold + fmt.Sprintf("✗ %4d  ", n) + sgrReset + text, cursor: -1}
+		}
+		return row{text: dimmed(fmt.Sprintf("  %4d  ", n)) + text, cursor: -1}
 	}
 	switch t.mode {
 	case editMode:
 		lines := t.base
+		spans := t.s.Highlight(lines)
+		// the rows being edited, highlighted with the lines above them
+		full := append([]string(nil), lines[:t.from]...)
+		for _, r := range t.ed.rows {
+			full = append(full, r.prefix()+string(r.text))
+		}
+		edSpans := t.s.Highlight(full)[t.from:]
 		shown := t.inView(lines)
-		rows, _ = t.filtered(rows, lines, shown, 0, t.from, func(i int) row { return plainRow(i+1, "  ", lines[i]) })
+		rows, _ = t.filtered(rows, lines, shown, 0, t.from, func(i int) row { return plainRow(i, i+1, paint(lines[i], spans[i], "")) })
 		at.from = len(rows)
 		rows = append(rows, row{cursor: -1}) // room above the edit
 		for i, r := range t.ed.rows {
@@ -152,12 +160,14 @@ func (t *tui) documentRows() ([]row, anchor) {
 				start = max(0, t.ed.col-avail)
 				cursor = gutterWidth + len(prefix) + t.ed.col - start
 			}
-			text = string([]rune(text)[min(start, len([]rune(text))):])
-			style := sgrBold
+			var shownText string
 			if r.kind == closerRow || r.kind == noteRow || r.fixed {
-				style = sgrDim
+				shownText = dimmed(string([]rune(text)[min(start, len([]rune(text))):]))
+			} else {
+				painted := paint(prefix+text, edSpans[i], "")
+				shownText = ansi.Cut(painted, ansi.StringWidth(prefix)+start, ansi.StringWidth(painted))
 			}
-			rows = append(rows, row{text: sgrYellow + sgrBold + fmt.Sprintf("✎ %4d  ", t.from+i+1) + sgrReset + dimmed(prefix) + style + text + sgrReset, cursor: cursor})
+			rows = append(rows, row{text: sgrYellow + sgrBold + fmt.Sprintf("✎ %4d  ", t.from+i+1) + sgrReset + dimmed(prefix) + shownText, cursor: cursor})
 		}
 		indent := strings.Repeat(" ", gutterWidth+len(t.ed.cur().prefix()))
 		if t.hint != "" {
@@ -169,7 +179,7 @@ func (t *tui) documentRows() ([]row, anchor) {
 		rows = append(rows, row{cursor: -1}) // room below
 		at.span = len(rows) - at.from
 		shift := len(t.ed.rows) - (t.to - t.from)
-		rows, _ = t.filtered(rows, lines, shown, t.to, len(lines), func(i int) row { return plainRow(i+1+shift, "  ", lines[i]) })
+		rows, _ = t.filtered(rows, lines, shown, t.to, len(lines), func(i int) row { return plainRow(i, i+1+shift, paint(lines[i], spans[i], "")) })
 	case moveMode:
 		shown := t.inView(t.work)
 		for i := t.moving.From; i < t.moving.To; i++ {
@@ -179,7 +189,7 @@ func (t *tui) documentRows() ([]row, anchor) {
 		rows, pos = t.filtered(rows, t.work, shown, 0, len(t.work), func(i int) row {
 			l := t.work[i]
 			if !t.moving.Contains(i) {
-				return plainRow(i+1, "  ", l)
+				return row{text: dimmed(fmt.Sprintf("  %4d  ", i+1)) + l, cursor: -1}
 			}
 			ind := indentOf(l)
 			text := strings.TrimLeft(l, " ")
@@ -196,13 +206,18 @@ func (t *tui) documentRows() ([]row, anchor) {
 		at = anchor{pos[t.moving.From], t.moving.To - t.moving.From}
 	default:
 		lines := t.s.Lines()
+		spans := t.s.Highlight(lines)
 		u, ok := t.focused()
 		var pos []int
 		rows, pos = t.filtered(rows, lines, t.inView(lines), 0, len(lines), func(i int) row {
 			if ok && u.Contains(i) {
-				return row{text: focusRow(fmt.Sprintf("▸ %4d  ", i+1), lines[i]), cursor: -1}
+				gutter := fmt.Sprintf("▸ %4d  ", i+1)
+				if _, bad := t.invalid[i]; bad {
+					gutter = sgrRed + fmt.Sprintf("✗ %4d  ", i+1)
+				}
+				return row{text: focusRow(gutter, lines[i], spans[i]), cursor: -1}
 			}
-			return plainRow(i+1, "  ", lines[i])
+			return plainRow(i, i+1, paint(lines[i], spans[i], ""))
 		})
 		if ok && !isHeadRow(u) {
 			at = anchor{pos[u.From], u.To - u.From}
@@ -216,7 +231,7 @@ func (t *tui) documentRows() ([]row, anchor) {
 			kw, note := headKeyword[t.view]+":", "   (e, ⏎ or a adds "+article(headWhat[t.view])+")"
 			text := dimmed("        " + kw + note)
 			if isHeadRow(u) {
-				text = focusRow("▸       ", kw) + dimmed(note)
+				text = focusRow("▸       ", kw, []lang.Span{{From: 0, To: len(kw), Token: lang.Keyword}}) + dimmed(note)
 				at = anchor{r, 1}
 			} else if at.from >= r {
 				at.from++
@@ -239,14 +254,21 @@ func article(word string) string {
 }
 
 // focusRow renders a line of the focused unit: the marker and line number
-// in bold, and only the line's text highlighted, not its indentation.
-func focusRow(gutter, line string) string {
+// in bold, and the line's text, not its indentation, on the current-line
+// band, styled by its spans.
+func focusRow(gutter, line string, spans []lang.Span) string {
 	ind := indentOf(line)
 	text := line[ind:]
 	if text == "" {
 		return sgrBold + gutter + sgrReset
 	}
-	return sgrBold + gutter + sgrReset + line[:ind] + sgrFocus + text + sgrReset
+	shifted := make([]lang.Span, 0, len(spans))
+	for _, s := range spans {
+		if s.From >= ind {
+			shifted = append(shifted, lang.Span{From: s.From - ind, To: s.To - ind, Token: s.Token})
+		}
+	}
+	return sgrBold + gutter + sgrReset + line[:ind] + paint(text, shifted, sgrLine)
 }
 
 // emptyView says what to do when the view shows nothing.
@@ -257,11 +279,11 @@ func (t *tui) emptyView(empty bool) string {
 	case t.view == lang.ConstsSection:
 		return "no constants yet: a adds one"
 	case t.view == lang.OpsSection:
-		return "no operators declared yet: a adds one under ops:, name: params, with its body indented below it"
+		return "no operations declared yet: a adds one under ops:, name: params, with its body indented below it"
 	case t.view == lang.IncSection:
 		return "no includes yet: a adds a path"
 	}
-	return "no chain yet: a adds its first operator"
+	return "no chain yet: a adds its first operation"
 }
 
 // filtered appends to rows the lines from..to that are shown, with one row
@@ -440,7 +462,7 @@ func (t *tui) previewLines() []string {
 }
 
 // constLines shows the constants' values, in their order: what the defs
-// page has instead of the chain's items. A value an operator line works out
+// page has instead of the chain's items. A value an operation line works out
 // says which; one a step with effects has not given yet shows as …
 func (t *tui) constLines() []string {
 	var out []string
@@ -496,13 +518,27 @@ func (t *tui) messageLine(cursorY, cursorX *int, y int) string {
 		*cursorY, *cursorX = y, len(label)+t.prompt.col
 		return label + t.prompt.text()
 	}
+	if t.mode == focusMode && (t.msg == "" || t.isErr) {
+		// the problem of the focused lines, if they have one
+		if u, ok := t.focused(); ok {
+			for i := u.From; i < u.To; i++ {
+				if why, bad := t.invalid[i]; bad {
+					return sgrRed + fmt.Sprintf("line %d: %s", i+1, why) + sgrReset
+				}
+			}
+		}
+	}
 	if t.msg == "" {
 		return ""
 	}
-	if t.isErr {
-		return sgrRed + t.msg + sgrReset
+	msg := t.msg
+	if first, rest, several := strings.Cut(msg, "\n"); several {
+		msg = fmt.Sprintf("%s (and %d more)", first, strings.Count(rest, "\n")+1)
 	}
-	return sgrCyan + t.msg + sgrReset
+	if t.isErr {
+		return sgrRed + msg + sgrReset
+	}
+	return sgrCyan + msg + sgrReset
 }
 
 // keyHelp lists the keys of the mode, wrapped to the screen.
@@ -566,11 +602,11 @@ func mapsKeys(m map[string]any) func(func(string) bool) {
 }
 
 const tuiHelp = `  Views (any time but during an edit or a move)
-    F1 (or ? in focus) this help   F2 the chain (the start)   F3 the operators, ops:   F4 the constants, def:
+    F1 (or ? in focus) this help   F2 the chain (the start)   F3 the operations, ops:   F4 the constants, def:
     F5 the includes, inc:
   Focus (a line is highlighted)
     ↑ ↓  k j  Home End PgUp PgDn   move the focus
-    e  ⏎        edit the unit: an operator with its "- " value lines and ''' text
+    e  ⏎        edit the unit: an operation with its "- " value lines and ''' text
     a  A        add a line after / before
     ⇧⏎ (⌥⏎)     edit the unit with a new value line (or text line) at its end
     d           delete                   m  c    move / copy (↑↓ ⇥ ⇧⇥, ⏎ accepts, esc cancels)
@@ -581,9 +617,9 @@ const tuiHelp = `  Views (any time but during an edit or a move)
     ⏎ accept    esc cancel (back to the last ⇧⏎)
     ⇧⏎ (⌥⏎)  keep what is there, add a "- " value line or a line of a ''' text
     ⏎ right after : ''' or - ''' opens the value's text and its closing '''
-    .  at the start: the operators; after ctx: its names
+    .  at the start: the operations; after ctx: its names
     $  in an expression: the constants, def.<name>; in a shell line: $it, ctx, $def_<name>
-    ⇥  complete (operators, also on an empty line; ctx names; shell words)
+    ⇥  complete (operations, also on an empty line; ctx names; shell words)
     ⇥  ⇧⇥  with nothing to complete: the unit's level; in a ''' text, the line's
   Commands (:)
     :w [file]  :load <file>  :effects ask|on|off  :run  :clear  :q  :q!
@@ -616,10 +652,10 @@ func (t *tui) incLines() []string {
 		if len(f.Consts) > 0 {
 			out = append(out, dimmed("      def: ")+strings.Join(f.Consts, ", "))
 		}
-		if len(f.Operators) > 0 {
-			out = append(out, dimmed("      ops: ")+strings.Join(f.Operators, ", "))
+		if len(f.Operations) > 0 {
+			out = append(out, dimmed("      ops: ")+strings.Join(f.Operations, ", "))
 		}
-		if len(f.Consts)+len(f.Operators) == 0 {
+		if len(f.Consts)+len(f.Operations) == 0 {
 			out = append(out, dimmed("      declares nothing"))
 		}
 	}
