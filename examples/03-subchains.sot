@@ -1,0 +1,18 @@
+#
+# Indentation starts a sub-chain: it runs once for every item of the step
+# above it, on a copy of that item's ctx. What it puts into ctx stays inside;
+# its results continue down the outer chain.
+#
+#   sot run examples/03-subchains.sot
+#
+
+range: 1..4
+    set: ctx.base = it
+    # values are never expressions: to compute a range, build it with map
+    map: 1..ctx.base
+    flatten
+    map: it * it
+    # sum runs per sub-chain: 1, 1+4, 1+4+9, ...
+    sum
+# back in the outer chain: ctx.base is not visible here
+map: "sum of squares: " + str(it)

@@ -1,0 +1,310 @@
+package spec
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// shape renders steps as op(inline|values...)[children] for compact
+// comparison.
+func shape(steps []Step) string {
+	var parts []string
+	for _, s := range steps {
+		p := s.Op
+		if s.Inline != "" || len(s.Values) > 0 {
+			p += "(" + strings.Join(append([]string{s.Inline}, s.Values...), "|") + ")"
+		}
+		if len(s.Children) > 0 {
+			p += "[" + shape(s.Children) + "]"
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, " ")
+}
+
+func TestTopLevelIsOneChain(t *testing.T) {
+	doc, err := Parse("range: 1..3\nmap: it * 2\ncount\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := shape(doc.Steps); got != "range(1..3) map(it * 2) count" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestTextIsKeptAsWritten(t *testing.T) {
+	doc, err := Parse(`
+exec: for i in 1 2; do echo "$i"; done
+values: a; b
+    - c; not split
+    -
+    - d
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `exec(for i in 1 2; do echo "$i"; done) values(a; b|c; not split|d)`
+	if got := shape(doc.Steps); got != want {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestIndentationNests(t *testing.T) {
+	doc, err := Parse(`
+# comment
+a
+    b: 1
+        c
+    d
+	e
+f
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := shape(doc.Steps); got != "a[b(1)[c] d e] f" {
+		t.Fatalf("got %s", got)
+	}
+	if doc.Steps[0].Line != 3 || doc.Steps[0].Children[0].Children[0].Line != 5 {
+		t.Fatal("lines must be tracked")
+	}
+}
+
+func TestSplitValues(t *testing.T) {
+	got, err := SplitValues(` "a; b"; "say \"hi;\""; c ;; `)
+	want := []string{`"a; b"`, `"say \"hi;\""`, "c"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+	if _, err := SplitValues(`"open; c`); err == nil {
+		t.Fatal("an unclosed quote must fail")
+	}
+}
+
+func TestBlockValues(t *testing.T) {
+	doc, err := Parse(`
+exec: '''
+    for i in 1 2; do
+      echo "$i"
+    done
+    # not a comment
+    - not a value
+    '''
+values:
+    - one
+    - '''
+      two
+        lines
+      '''
+    - three
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "for i in 1 2; do\n  echo \"$i\"\ndone\n# not a comment\n- not a value"
+	if got := doc.Steps[0].Values; doc.Steps[0].Inline != "" || !reflect.DeepEqual(got, []string{script}) {
+		t.Fatalf("exec: got %q", got)
+	}
+	if got := doc.Steps[1].Values; !reflect.DeepEqual(got, []string{"one", "two\n  lines", "three"}) {
+		t.Fatalf("values: got %q", got)
+	}
+	if _, err := Parse("exec: '''\n    echo\n"); err == nil {
+		t.Fatal(`an unclosed ''' must fail`)
+	}
+	// double quotes, also three of them, are content
+	doc, err = Parse("fromjson: '''\n    {\"a\": \"\"}\n    \"\"\"\n    '''\n")
+	if err != nil || !reflect.DeepEqual(doc.Steps[0].Values, []string{"{\"a\": \"\"}\n\"\"\""}) {
+		t.Fatalf("got %v, %v", doc, err)
+	}
+	if _, err := Parse("exec: \"\"\"\n"); err == nil || !strings.Contains(err.Error(), "no longer used") {
+		t.Errorf("the old form says what changed: %v", err)
+	}
+}
+
+func TestDeclarations(t *testing.T) {
+	doc, err := Parse(`
+def:
+    name="value"
+    num=123
+    # a comment
+    envVar=$ENV_VAR_NAME
+    flag=true
+ops:
+    twice: factor; offset
+        map: it * 2
+    plain
+        count
+range: 1..3
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range doc.Consts {
+		got = append(got, c.Name+"="+c.Value)
+	}
+	want := []string{`name="value"`, "num=123", "envVar=$ENV_VAR_NAME", "flag=true"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("def: got %q", got)
+	}
+	o := doc.Operations[0]
+	if o.Name != "twice" || !reflect.DeepEqual(o.Params, []string{"factor", "offset"}) || shape(o.Steps) != "map(it * 2)" || o.Line != 9 {
+		t.Fatalf("ops: got %+v", o)
+	}
+	if o := doc.Operations[1]; o.Name != "plain" || len(o.Params) != 0 || shape(o.Steps) != "count" {
+		t.Fatalf("ops: got %+v", o)
+	}
+	if shape(doc.Steps) != "range(1..3)" {
+		t.Fatalf("declarations must not be steps: %s", shape(doc.Steps))
+	}
+}
+
+func TestInvalidDocuments(t *testing.T) {
+	cases := map[string]string{
+		"no steps":          "# nothing\n",
+		"only declarations": "def:\n    a=1\n",
+		"orphan argument":   "- a\nrange: 1..2\n",
+		"bad quote in defs": "def:\n    a=\"x\ncount\n",
+		"not a command":     "range 1..3\n",
+		"bad command name":  "1st: x\n",
+		"bad indentation":   "a\n    b\n  c\n",
+		"bad const":         "def:\n    a\ncount\n",
+		"bad const name":    "def:\n    1a=1\ncount\n",
+		"duplicate const":   "def:\n    a=1\n    a=2\ncount\n",
+		"def twice":         "def:\n    a=1\ndef:\n    b=2\ncount\n",
+		"ops without body":  "ops:\n    x\ncount\n",
+		"ops declares none": "ops:\ncount\n",
+		"ops bad name":      "ops:\n    1x\n        count\ncount\n",
+		"ops bad param":     "ops:\n    x: 1p\n        count\ncount\n",
+		"ops dup param":     "ops:\n    x: p; p\n        count\ncount\n",
+		"ops named keyword": "ops:\n    def\n        count\ncount\n",
+		"old block":         "exec: \"\"\"\n    echo\n    \"\"\"\n",
+		"old value block":   "values:\n    - \"\"\"\n      a\n      \"\"\"\n",
+	}
+	for name, src := range cases {
+		if _, err := Parse(src); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestBlockSpans(t *testing.T) {
+	src := "exec: '''\n    a\n    '''\nvalues:\n    - x\n    - '''\n      # content\n      '''\nmap: it\n"
+	doc, _, err := ParseDraft(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Span{{1, 3}, {6, 8}}; !reflect.DeepEqual(doc.Blocks, want) {
+		t.Errorf("blocks %v, want %v", doc.Blocks, want)
+	}
+	doc, pending, err := ParseDraft("values: 1\nexec: '''\n    echo\n")
+	if err != nil || pending.Block != 2 {
+		t.Fatalf("pending %+v, %v", pending, err)
+	}
+	if want := []Span{{2, 3}}; !reflect.DeepEqual(doc.Blocks, want) {
+		t.Errorf("open block %v, want %v", doc.Blocks, want)
+	}
+}
+
+func TestOldKeyword(t *testing.T) {
+	src := "defs:\n    n=1\nvalues: 1"
+	if _, err := Parse(src); err == nil || !strings.Contains(err.Error(), "line 1: defs: is written def: now") {
+		t.Errorf("%q: %v", src, err)
+	}
+}
+
+func TestConstValues(t *testing.T) {
+	doc, err := Parse("def:\n    n=123\n    f=1,234.5\n    neg=-0.5\n    s=\"a b\"\n    yes=true\n    no=false\n    l=[1, 2]\n    home=$HOME\n\n    now=exec: date +%Y\nvalues: 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"n": "123", "f": "1,234.5", "neg": "-0.5", "s": `"a b"`, "yes": "true", "no": "false", "l": "[1, 2]", "home": "$HOME"}
+	for _, k := range doc.Consts {
+		if k.Name == "now" {
+			if k.Chain == nil || k.Chain.Op != "exec" || k.Chain.Inline != "date +%Y" || k.Line != 11 {
+				t.Errorf("now: %+v, chain %+v", k, k.Chain)
+			}
+			continue
+		}
+		if k.Value != want[k.Name] || k.Chain != nil {
+			t.Errorf("%s: %+v", k.Name, k)
+		}
+	}
+	if doc.Consts[1].Line != 3 {
+		t.Errorf("each constant has its own line: %d", doc.Consts[1].Line)
+	}
+	for src, msg := range map[string]string{
+		"def:\n    s=\"open":    `"open is not a valid "string"`,
+		"def:\n    n=1,23":      "is not a value",
+		"def:\n    n=hello you": "is not a value",
+		"def:\n    n=":          "the value is missing",
+		"def:\n    l=[1,":       "not valid JSON",
+		"def:\n    x=exec: '''": "''' is not closed",
+		"def: x=exec: '''":      "def: stands alone",
+	} {
+		if _, err := Parse(src); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%q: %v, want %q", src, err, msg)
+		}
+	}
+	if ValidWord("true") || ValidWord("false") {
+		t.Error("true and false are values, never operations")
+	}
+}
+
+func TestConstBlocks(t *testing.T) {
+	src := "def:\n    a=1\n    cfg=fromyaml: '''\n        k: v\n        l:\n          - 1\n        '''\n    b=2\nvalues: 1"
+	doc, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Consts) != 3 || doc.Consts[2].Name != "b" || doc.Consts[2].Line != 8 {
+		t.Fatalf("consts: %+v", doc.Consts)
+	}
+	c := doc.Consts[1].Chain
+	if c == nil || c.Op != "fromyaml" || !c.Block || len(c.Values) != 1 || c.Values[0] != "k: v\nl:\n  - 1" {
+		t.Errorf("cfg: %+v", c)
+	}
+}
+
+func TestOpsBlock(t *testing.T) {
+	for src, msg := range map[string]string{
+		"ops: twice\n    map: it * 2\ncount":                            "line 1: ops: stands alone: declare each operation indented below it",
+		"ops:\n    a\n        count\nops:\n    b\n        count\ncount": "line 4: ops: is written once, in line 1",
+		"ops:\n    a\n        count\n    b\ncount":                      "line 4: ops: b has no operations indented below it",
+		"ops:\ncount": "line 1: ops: declares no operations",
+		"def:\n    a=1\nrange: 1..2\ndef:\n    b=2":  "line 4: def: is written once, in line 1",
+		"def: a=1; b=2\ncount":                       "line 1: def: stands alone: declare each constant on its own line",
+		"def:\n    - a=1\ncount":                     "line 2: def: one name=value per line, without -",
+		"def:\n- a=1\ncount":                         "line 2: def: one name=value per line, indented below it, without -",
+		"def:\ncount":                                "line 1: def: declares no constants",
+		"def: '''\n    a=1\n    '''\ncount":          "line 1: def: stands alone",
+		"ops: '''\n    a\n    '''\ncount":            "line 1: ops: stands alone",
+		"ops:\n    a\n    - p\n        count\ncount": "line 2: ops: a: its params go on its line",
+	} {
+		if _, err := Parse(src); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%q: %v, want %q", src, err, msg)
+		}
+	}
+
+	// a draft tells where the next line goes
+	doc, pending, err := ParseDraft("ops:\n")
+	if err != nil || !doc.EndsInOps || doc.DefIndent != -1 || pending.EmptyOps != 1 {
+		t.Fatalf("%+v %+v %v", doc, pending, err)
+	}
+	doc, pending, err = ParseDraft("ops:\n    twice: n\n")
+	if err != nil || !doc.EndsInOps || doc.EndsInDef != "twice" || doc.DefIndent != 4 || len(pending.Defs) != 1 {
+		t.Fatalf("%+v %+v %v", doc, pending, err)
+	}
+	doc, _, err = ParseDraft("ops:\n    twice: n\n        map: it\nrange: 1..2\n")
+	if err != nil || doc.EndsInOps || doc.EndsInDef != "" || len(doc.Operations) != 1 {
+		t.Fatalf("%+v %v", doc, err)
+	}
+}
+
+func TestOpsDeclaredTwice(t *testing.T) {
+	// also while the second has no body yet
+	if _, _, err := ParseDraft("ops:\n    x\n        count\n    x\n"); err == nil || err.Error() != "line 4: ops: x is declared twice, also in line 2" {
+		t.Errorf("%v", err)
+	}
+}

@@ -1,0 +1,420 @@
+// Package op is the extension contract: what an operation is, how it is
+// described, and the registry chains are compiled against.
+//
+// An operation never sees the document syntax. It receives its argument as
+// a list of text elements (the short form `cmd: a;b` and the long form of
+// `- a` lines look the same to it) and returns a stream.Stage.
+package op
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/mrechtien/fluent-shell-commands/stream"
+)
+
+// Kind is the role an operation plays in a pipeline.
+type Kind int
+
+const (
+	// Initiating operations produce items: they generate or gather data for
+	// each item they receive. At the start of a chain they run once.
+	Initiating Kind = iota
+	// Intermediate transforms the stream item by item (or, if Stateful, after
+	// seeing several items) and passes items on.
+	Intermediate
+	// Terminal consumes the stream and emits at most one result item.
+	Terminal
+)
+
+func (k Kind) String() string {
+	switch k {
+	case Initiating:
+		return "initiating"
+	case Intermediate:
+		return "intermediate"
+	case Terminal:
+		return "terminal"
+	}
+	return fmt.Sprintf("kind(%d)", int(k))
+}
+
+// Input is how an operation reads the text after its colon. Values written
+// on `- ` lines or in blocks are never split, whatever the Input.
+type Input int
+
+const (
+	// Values: the text is a list of literal values separated by ; outside
+	// of double quotes. Values are data, never expressions; to compute one,
+	// use map before the operation.
+	Values Input = iota
+	// Raw: the text is a single value taken as written, e.g. a shell line.
+	Raw
+	// Expression: the text is a single expression, evaluated per item.
+	Expression
+	// Named: the values are the params the operation declares (Def.Params),
+	// each written name = value, separated by ; after the colon or one per
+	// `- ` line. A value is a literal, an expression or an operation line.
+	Named
+)
+
+func (in Input) String() string {
+	switch in {
+	case Values:
+		return "values"
+	case Raw:
+		return "raw"
+	case Expression:
+		return "expression"
+	case Named:
+		return "named"
+	}
+	return fmt.Sprintf("input(%d)", int(in))
+}
+
+// Arity is how many values an operation takes, and where they are
+// written.
+type Arity int
+
+const (
+	// ManyValues: any number, after the colon and on `- ` lines below the
+	// operation (the default).
+	ManyValues Arity = iota
+	// OneValue: at most one, written after the colon, or as a block value
+	// opened there; never on `- ` lines.
+	OneValue
+	// NoValues: none.
+	NoValues
+	// InlineValues: a few, all written after the colon, separated by ;
+	// (Input Values); never on `- ` lines.
+	InlineValues
+)
+
+// Def describes an operation and how to build it.
+type Def struct {
+	Name string
+	Kind Kind
+	// ShortCircuit is set for operations that may stop the upstream early,
+	// such as limit or first.
+	ShortCircuit bool
+	// Stateful is set for operations that need more than the current item,
+	// such as sort or distinct.
+	Stateful bool
+	// Effects is set for operations that act on the world outside the
+	// stream, such as running a command. Tools that run a chain only to show
+	// it (previews, completion) ask before running such a step. An operation
+	// with effects must handle each item on its own, so its results can be
+	// cached per item.
+	Effects bool
+	// Input is how the text after the colon is read.
+	Input Input
+	// Arity is how many values the operation takes. Build still checks
+	// whether one is required.
+	Arity Arity
+	// Shell is set for operations whose Raw text is a shell line, which
+	// editors complete like a shell does.
+	Shell bool
+	// Nested is set for operations that take the steps indented below them
+	// as their own body (see Arg.Compile and Arg.Branches). For all others,
+	// indented steps form a sub-chain run per item the operation emits.
+	Nested bool
+	// Until is set for operations that open a block: they take the steps
+	// after them at the same level, up to the step named Until (or the end
+	// of that level), as part of their work (see Arg.Rest). Blocks nest: an
+	// Until step closes the nearest block before it. Outside of a block,
+	// the Until step is an error.
+	Until string
+	// Params are the params of an operation with Input Named, in the order
+	// they are shown.
+	Params []Param
+	// ReadOnly, if set, reports whether a use of an operation with Effects
+	// only reads, such as an HTTP GET: previews run it without asking (and
+	// still cache its results).
+	ReadOnly func(arg Arg) bool
+	// Usage is the argument syntax, e.g. "<expr>" or "[n]".
+	Usage string
+	// Doc is a one-line description.
+	Doc string
+	// Build validates arg and returns the stage. It runs once at load time,
+	// so errors are reported before anything executes.
+	Build func(arg Arg, env Env) (stream.Stage, error)
+}
+
+// ValueLinesError says why d takes no values on `- ` lines, or is nil if
+// it does.
+func (d Def) ValueLinesError() error {
+	switch d.Arity {
+	case NoValues:
+		return errors.New("takes no values")
+	case OneValue:
+		where := fmt.Sprintf("%s: %s", d.Name, d.Usage)
+		if d.Input == Raw {
+			where += `, or several lines as a ''' value after the colon`
+		}
+		return fmt.Errorf("takes one value, written after the colon (%s), not on - lines", where)
+	case InlineValues:
+		return fmt.Errorf("takes its values after the colon (%s: %s), not on - lines", d.Name, d.Usage)
+	}
+	return nil
+}
+
+// RepeatError is what an operation returns to run the chain again from its
+// start (repeatIf): the run stops, and the program starts a new one with a
+// fresh ctx, as long as the limits allow. At least one limit is set.
+type RepeatError struct {
+	// At is where the repeat was asked for, as Arg.Pos gives it.
+	At string
+	// Max is how many repeats are allowed; 0 is no limit.
+	Max int
+	// Timeout is how long after the first run started a repeat is still
+	// allowed; 0 is no limit.
+	Timeout time.Duration
+}
+
+func (e *RepeatError) Error() string { return e.At + ": repeat the chain" }
+
+// Type is the kind of value a param takes. Values of the wrong type are
+// refused when the document is checked if they are written as literals,
+// otherwise when they are worked out.
+type Type int
+
+const (
+	// Any value.
+	Any Type = iota
+	// Text is a string.
+	Text
+	// Number is an int or a float64.
+	Number
+	// Bool is true or false.
+	Bool
+	// Map is a map[string]any, such as {a: 1} or JSON.
+	Map
+	// List is a []any.
+	List
+	// Duration is a string such as "30s" or "1m30s"; the operation gets a
+	// time.Duration.
+	Duration
+)
+
+func (t Type) String() string {
+	switch t {
+	case Any:
+		return "any value"
+	case Text:
+		return "a string"
+	case Number:
+		return "a number"
+	case Bool:
+		return "true or false"
+	case Map:
+		return "a map"
+	case List:
+		return "a list"
+	case Duration:
+		return `a duration such as "30s"`
+	}
+	return fmt.Sprintf("type(%d)", int(t))
+}
+
+// Param is a param of an operation with Input Named.
+type Param struct {
+	Name string
+	Type Type
+	// Default is the value, as written in a document, used when the param
+	// is not given. A param without one is optional unless Required.
+	Default string
+	// Required params must be given.
+	Required bool
+	// Choices, if set, are the strings a Text param takes.
+	Choices []string
+	// Doc is a short description.
+	Doc string
+}
+
+// Describe describes the param for hints: its type or choices, whether it
+// is required or its default, and its doc.
+func (p Param) Describe() string {
+	parts := []string{p.Type.String()}
+	if len(p.Choices) > 0 {
+		parts[0] = "one of " + strings.Join(p.Choices, ", ")
+	}
+	switch {
+	case p.Required:
+		parts = append(parts, "required")
+	case p.Default != "":
+		parts = append(parts, "default "+p.Default)
+	}
+	if p.Doc != "" {
+		parts = append(parts, p.Doc)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// Value is the value of a param, worked out for each item.
+type Value interface {
+	// Eval works the value out for it.
+	Eval(ctx context.Context, it stream.Item) (any, error)
+	// Literal returns the value if it is written as a literal, known before
+	// anything runs.
+	Literal() (any, bool)
+	// String returns the value as written.
+	String() string
+}
+
+// Arg is an operation's argument as written in the document.
+type Arg interface {
+	// Params returns the params of an operation with Input Named: those
+	// given and those with a Default, checked against their Type. Optional
+	// params not given are absent.
+	Params() map[string]Value
+	// Elements returns the operation's values in order: the text after the
+	// colon (split at ; only for Input Values), then one per `- ` line or
+	// block.
+	Elements() []string
+	// Compile builds the steps indented below the operation. Only called by
+	// Nested operations. The result runs the steps once per item it
+	// receives, each time with a copy of the caller's ctx.
+	Compile() (stream.Stage, error)
+	// Branches builds each step indented below the operation, with the
+	// steps indented below that one, as a chain of its own; none if there
+	// are none. Only called by Nested operations.
+	Branches() ([]stream.Stage, error)
+	// Rest builds the steps of the block an operation with Until opens:
+	// the steps after it, up to the closing step. Only called by those
+	// operations.
+	Rest() (stream.Stage, error)
+	// Pos describes where the step is written, for error messages.
+	Pos() string
+	// Scope returns the params an expression of the step may read by name:
+	// those of the declared operation whose body it is in; none in the
+	// chain.
+	Scope() []string
+}
+
+// Env is what the runtime offers operations. It holds no per-run data.
+type Env struct {
+	// Stdout receives what print writes.
+	Stdout io.Writer
+	// Stderr receives diagnostics and the stderr of commands.
+	Stderr io.Writer
+	// Dir is the working directory for commands and relative file paths.
+	Dir string
+	// Shell runs commands, e.g. []string{"sh", "-c"}.
+	Shell []string
+	// LookupEnv resolves $NAME references in constants; os.LookupEnv by
+	// default.
+	LookupEnv func(name string) (string, bool)
+}
+
+// Registry maps operation names to their definitions.
+type Registry struct {
+	defs map[string]Def
+}
+
+// NewRegistry returns an empty registry.
+func NewRegistry() *Registry { return &Registry{defs: map[string]Def{}} }
+
+// Register adds defs; a name may be registered only once.
+func (r *Registry) Register(defs ...Def) error {
+	for _, d := range defs {
+		if d.Name == "" || d.Build == nil {
+			return fmt.Errorf("operation %q: name and Build are required", d.Name)
+		}
+		if d.Name == "true" || d.Name == "false" || !unicode.IsLetter(rune(d.Name[0])) {
+			// so that a constant's value is never taken for an operation
+			return fmt.Errorf("operation %q: an operation name starts with a letter and is not true or false, which are values", d.Name)
+		}
+		if _, dup := r.defs[d.Name]; dup {
+			return fmt.Errorf("operation %q is already registered", d.Name)
+		}
+		r.defs[d.Name] = d
+	}
+	return nil
+}
+
+// MustRegister is Register that panics on error.
+func (r *Registry) MustRegister(defs ...Def) *Registry {
+	if err := r.Register(defs...); err != nil {
+		panic(err)
+	}
+	return r
+}
+
+// Lookup returns the definition registered under name.
+func (r *Registry) Lookup(name string) (Def, bool) {
+	d, ok := r.defs[name]
+	return d, ok
+}
+
+// Defs returns all definitions, ordered by kind and name.
+func (r *Registry) Defs() []Def {
+	out := make([]Def, 0, len(r.defs))
+	for _, d := range r.defs {
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// PendingError is what Build returns when the steps around an operation
+// do not fit it yet, but lines still to be written may fix that, such as
+// parallel's lanes for branches not written yet. Editors keep such a draft
+// and mark the step as invalid; loading it for a run fails.
+type PendingError struct{ Err error }
+
+func (e *PendingError) Error() string { return e.Err.Error() }
+func (e *PendingError) Unwrap() error { return e.Err }
+
+// Pending marks err as one that lines still to be written may fix.
+func Pending(err error) error { return &PendingError{Err: err} }
+
+// runKey is the context key of the data of a run.
+type runKey struct{}
+
+// run holds what operations keep for the length of a run.
+type run struct {
+	mu   sync.Mutex
+	data map[any]any
+}
+
+// WithRun returns a context for a run of a program: RunValue keeps values
+// for as long as it lasts. If ctx already belongs to a run, it is returned
+// as is. The engine starts one when it works out the constants, and keeps
+// it for the chain and its repeats.
+func WithRun(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(runKey{}).(*run); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, runKey{}, &run{data: map[any]any{}})
+}
+
+// RunValue returns the value kept under key for the current run, made by
+// create the first time it is asked for, such as the cookies the HTTP
+// requests of a run share. Use a key of a type of your own. Outside of a
+// run, it returns a new value each time.
+func RunValue(ctx context.Context, key any, create func() any) any {
+	r, ok := ctx.Value(runKey{}).(*run)
+	if !ok {
+		return create()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v, ok := r.data[key]
+	if !ok {
+		v = create()
+		r.data[key] = v
+	}
+	return v
+}

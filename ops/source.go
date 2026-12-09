@@ -1,0 +1,247 @@
+package ops
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/mrechtien/fluent-shell-commands/eval"
+	"github.com/mrechtien/fluent-shell-commands/op"
+	"github.com/mrechtien/fluent-shell-commands/stream"
+)
+
+// Initiating operations run once for every item they receive; at the start of
+// a chain that is once. The items they emit keep the ctx of the item they
+// run for.
+func sources() []op.Def {
+	return []op.Def{
+		{
+			Name: "range", Kind: op.Initiating, Arity: op.OneValue, Input: op.Values, Usage: "<from>..<to>[..<step>]",
+			Doc:   "emit the integers from..to, both inclusive (computed bounds: map: 1..ctx.n, then flatten)",
+			Build: buildRange,
+		},
+		{
+			Name: "values", Kind: op.Initiating, Input: op.Values, Usage: "<v1>; <v2>; ...",
+			Doc:   `emit each value: "strings", numbers, true/false, JSON lists and objects`,
+			Build: buildValues,
+		},
+		{
+			Name: "read", Kind: op.Initiating, Input: op.Named, Usage: `path = "<file>"; <param> = <value> ...`,
+			Doc: "emit a file's content as one string, one item per line, or one item per separated part",
+			Params: []op.Param{
+				{Name: "path", Type: op.Text, Default: "it", Doc: "the file, relative to the document's folder; by default the item is the path"},
+				{Name: "lines", Type: op.Bool, Default: "false", Doc: "one item per line (\\n or \\r\\n)"},
+				{Name: "separator", Type: op.Text, Doc: `one item per part separated by it; a final separator adds no empty part`},
+			},
+			Build: buildRead,
+		},
+		{
+			Name: "exec", Kind: op.Initiating, Arity: op.OneValue, Input: op.Raw, Shell: true, Effects: true, Usage: "<shell line>",
+			Doc:   "run a shell line per item and emit its stdout; the item is its stdin, $it, $ctx_<name>, $def_<name> and params are in its environment",
+			Build: buildExec,
+		},
+	}
+}
+
+func buildRange(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	s, err := oneArg(arg)
+	if err != nil {
+		return nil, err
+	}
+	s = eval.Unquote(s)
+	parts := strings.Split(s, "..")
+	if len(parts) != 2 && len(parts) != 3 {
+		return nil, fmt.Errorf("expects <from>..<to> or <from>..<to>..<step>, got %q", s)
+	}
+	n := []int{0, 0, 1}
+	for i, p := range parts {
+		if n[i], err = strconv.Atoi(strings.TrimSpace(p)); err != nil {
+			return nil, fmt.Errorf("range bound %q is not an integer (to compute bounds, use map: 1..ctx.n, then flatten)", p)
+		}
+	}
+	from, to, step := n[0], n[1], n[2]
+	if step <= 0 {
+		return nil, fmt.Errorf("step must be positive, got %d", step)
+	}
+	if from > to {
+		step = -step
+	}
+	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			for i := from; (step > 0 && i <= to) || (step < 0 && i >= to); i += step {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if !yield(stream.Of(i)) {
+					return nil
+				}
+			}
+			return nil
+		}
+	}), nil
+}
+
+func buildValues(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	el, err := args(arg, 1, -1)
+	if err != nil {
+		return nil, err
+	}
+	values := make([]any, len(el))
+	for i, e := range el {
+		values[i] = eval.Literal(e)
+	}
+	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+		items := make([]stream.Item, len(values))
+		for i, v := range values {
+			items[i] = stream.Of(v)
+		}
+		return stream.Items(items...)
+	}), nil
+}
+
+func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
+	params := arg.Params()
+	if _, hasSep := params["separator"]; hasSep {
+		if on, _ := params["lines"].Literal(); on == true {
+			return nil, fmt.Errorf("lines and separator exclude each other")
+		}
+	}
+	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			if it.Value == nil && params["path"].String() == "it" {
+				return fmt.Errorf(`expects path = "<file>", or an item that is the path`)
+			}
+			path, err := params["path"].Eval(ctx, it)
+			if err != nil {
+				return err
+			}
+			split, err := readSplit(ctx, it, params)
+			if err != nil {
+				return err
+			}
+			p := path.(string)
+			if env.Dir != "" && !filepath.IsAbs(p) {
+				p = filepath.Join(env.Dir, p)
+			}
+			if split == nil {
+				data, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				yield(stream.Of(string(data)))
+				return nil
+			}
+			// read part by part, so a short-circuit downstream stops reading
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			sc := bufio.NewScanner(f)
+			sc.Buffer(make([]byte, 64<<10), maxReadPart)
+			sc.Split(split)
+			for sc.Scan() {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if !yield(stream.Of(sc.Text())) {
+					return nil
+				}
+			}
+			if err := sc.Err(); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
+			return nil
+		}
+	}), nil
+}
+
+// maxReadPart is the largest line or part read accepts.
+const maxReadPart = 256 << 20
+
+// readSplit returns how read splits a file per its params; nil means not
+// at all.
+func readSplit(ctx context.Context, it stream.Item, params map[string]op.Value) (bufio.SplitFunc, error) {
+	lines, err := params["lines"].Eval(ctx, it)
+	if err != nil {
+		return nil, err
+	}
+	sepParam, hasSep := params["separator"]
+	if !hasSep {
+		if lines == true {
+			return bufio.ScanLines, nil // also drops the \r of \r\n
+		}
+		return nil, nil
+	}
+	if lines == true {
+		return nil, fmt.Errorf("lines and separator exclude each other")
+	}
+	sep, err := sepParam.Eval(ctx, it)
+	if err != nil {
+		return nil, err
+	}
+	if sep == "" {
+		return nil, fmt.Errorf("param separator: expected a non-empty string")
+	}
+	return splitOn([]byte(sep.(string))), nil
+}
+
+// splitOn splits at every occurrence of sep. A separator at the very end
+// does not start another, empty part.
+func splitOn(sep []byte) bufio.SplitFunc {
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.Index(data, sep); i >= 0 {
+			return i + len(sep), data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
+}
+
+func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
+	line, err := oneArg(arg)
+	if err != nil {
+		return nil, fmt.Errorf(`expects one shell line (write several lines as a ''' block): %w`, err)
+	}
+	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
+		argv := append(append([]string{}, env.Shell...), line)
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Dir = env.Dir
+		cmd.Env = commandEnv(ctx, it)
+		if it.Value != nil {
+			cmd.Stdin = strings.NewReader(eval.Text(it.Value))
+		}
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = env.Stderr
+		if err := cmd.Run(); err != nil {
+			return it, fmt.Errorf("command %q: %w", line, err)
+		}
+		return stream.Of(strings.TrimSuffix(stdout.String(), "\n")), nil
+	}), nil
+}
+
+// commandEnv is the process environment plus `it`, every ctx value, every
+// constant and the params, as text: a shell line reads them as "$it",
+// "$ctx_name", "$def_name" and "$param", and the shell does the quoting.
+func commandEnv(ctx context.Context, it stream.Item) []string {
+	env := os.Environ()
+	for name, v := range eval.DefsOf(ctx) {
+		env = append(env, eval.ShellDefs+name+"="+eval.Text(v))
+	}
+	for name, v := range eval.CtxOf(ctx).Map() {
+		env = append(env, eval.ShellCtx+name+"="+eval.Text(v))
+	}
+	for name, v := range eval.ParamsOf(ctx) {
+		env = append(env, name+"="+eval.Text(v))
+	}
+	return append(env, eval.It+"="+eval.Text(it.Value))
+}

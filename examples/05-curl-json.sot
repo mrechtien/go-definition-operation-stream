@@ -1,0 +1,32 @@
+#
+# Data gathering over HTTP: which user has the most open todos?
+# Needs network access to jsonplaceholder.typicode.com.
+#
+#   sot run examples/05-curl-json.sot
+#   sot run examples/05-curl-json.sot -def users=10
+#
+
+def:
+    api="https://jsonplaceholder.typicode.com"
+    users=3
+
+ops:
+    # GET a path below base and parse the JSON answer
+    get: base; path
+        exec: curl -sf "$base$path"
+        fromjson
+
+map: 1..def.users
+flatten
+# params are name = <value>, separated by ; or one per - line
+ops.get: base = def.api
+    - path = "/todos?userId=" + str(it)
+# one item per todo
+flatten
+filter: !it.completed
+groupBy: it.userId
+# one item per user: {key: userId, value: [todos]}
+flatten
+map: {user: it.key, open: len(it.value)}
+max: it.open
+tojson

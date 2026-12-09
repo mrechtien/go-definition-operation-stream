@@ -1,0 +1,15 @@
+#
+# Sketch: input from a command, mapped to a request per item.
+# The host is made up: sot check validates the file, it does not run.
+#
+#   sot check examples/sketches/input-from-a-command.sot
+#
+
+# one item per line of output
+exec: printf 'a1\nb2\n'
+lines
+set: ctx.someId = it
+# a template puts values into a "string"
+print: "GET https://host:8989/{{ctx.someId}}"
+    # indented: a sub-chain per item
+    http: url = "https://host:8989/{{ctx.someId}}"

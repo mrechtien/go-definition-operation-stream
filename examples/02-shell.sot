@@ -1,0 +1,20 @@
+#
+# Shell commands as sources and mappers.
+#
+#   sot run examples/02-shell.sot
+#   sot run examples/02-shell.sot -def text="to be or not to be"
+#
+
+def:
+    text="the quick brown fox jumps over the lazy dog the end"
+
+# exec takes its line as written: a shell line, never split at ;
+# `it`, every ctx value and every constant (as $def_<name>) are environment
+# variables, so "$def_text" needs no quoting tricks.
+exec: printf '%s' "$def_text"; echo
+split
+distinct
+# The item is the command's stdin, so commands chain like pipes.
+exec: tr a-z A-Z | sed s/E/3/g
+# join takes a value: the separator
+join: ","

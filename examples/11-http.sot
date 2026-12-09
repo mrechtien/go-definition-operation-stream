@@ -1,0 +1,34 @@
+#
+# HTTP without curl: who has the most open todos? Then a POST about it.
+# Needs network access to jsonplaceholder.typicode.com.
+#
+#   sot run examples/11-http.sot
+#   sot run examples/11-http.sot -def users=5
+#
+
+def:
+    api="https://jsonplaceholder.typicode.com"
+    users=3
+    # an expression: {{ }} puts a value into a "string"
+    agent="sot-example (users: {{def.users}})"
+    headers={"accept": "application/json"}
+
+ops:
+    # query has a default, so it may be left out: ops.get: path = "/users"
+    get: path; query = {}
+        http:
+            - url = def.api + path
+            - query = query
+            - headers = merge: def.headers; {"user-agent": def.agent}
+        fromjson
+
+map: 1..def.users
+flatten
+ops.get: path = "/todos"; query = {userId: it, completed: false}
+map: {user: it[0].userId, open: len(it)}
+print: "user {{it.user}}: {{it.open}} open"
+max: it.open
+# a map as the body is sent as JSON, with POST
+http: url = def.api + "/posts"; body = {title: "most open todos", userId: it.user}
+fromjson
+map: "created post {{it.id}} for user {{it.userId}}"

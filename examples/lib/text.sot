@@ -1,0 +1,22 @@
+#
+# A small library of text operations, included by 10-includes.sot.
+# Run on its own, its chain shows what it offers:
+#
+#   sot run examples/lib/text.sot
+#
+
+def:
+    separator=", "
+
+ops:
+    shout
+        map: upper(it) + "!"
+
+    # the item between prefix and suffix
+    wrap: prefix; suffix
+        map: prefix + it + suffix
+
+values: "a"; "b"
+ops.shout
+ops.wrap: prefix = "<"
+    - suffix = ">"

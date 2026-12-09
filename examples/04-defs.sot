@@ -1,0 +1,34 @@
+#
+# Reusable operations, declared with ops:.
+#
+#   sot run examples/04-defs.sot
+#   sot run examples/04-defs.sot -def size=5
+#
+
+def:
+    size=3
+
+# ops: once, each operation below it as name: params, its body below that.
+# Inside, the params are read by name, read-only, and ctx starts empty -
+# nothing from the caller leaks in. The caller's item arrives as `it`. A
+# chain calls it as ops.<name>; the constants are def.<name>, read-only,
+# everywhere.
+ops:
+    times: factor
+        map: it * factor
+
+    # an operation can use the others
+    row: n
+        set: ctx.row = it
+        map: 1..n
+        flatten
+        ops.times: factor = ctx.row
+        collect
+
+map: 1..def.size
+flatten
+set: ctx.row_no = it
+# the caller decides what the def sees
+ops.row: n = def.size
+# ctx.row_no survived the call; ctx.row (set inside) did not leak out
+map: str(ctx.row_no) + ": " + join(map(it, str(#)), " ")

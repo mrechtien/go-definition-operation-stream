@@ -1,0 +1,34 @@
+#
+# Sketch: get JSON over HTTP and work with it.
+# The hosts are made up: sot check validates the file, it does not run.
+#
+#   sot check examples/sketches/curl-json.sot
+#
+
+def:
+    base="http://hostname"
+    # a switch to make it complicated, -def switch=5 sets it
+    switch=0
+
+# a shell line in one line: curl and jq as they are
+exec: curl -s "$def_base/users" | jq -c '.[]'
+# or several lines, as a ''' block
+exec: '''
+    curl -s "$def_base/users/$it" \
+        | jq -c .
+    '''
+# the text as JSON: maps, lists and values, whatever produced it
+fromjson
+    # indented: a sub-chain per item, for a look at it
+    print: "user {{it.id}}: {{it.name}}"
+
+# for a range of ids, GET each with http instead of curl
+range: 1..10
+filter: it % 2 == 0 || def.switch == 5
+http: url = "{{def.base}}/users/100{{it}}"; headers = {accept: "application/json"}
+fromjson
+# keep the fields of interest, renamed
+map: {name: it.sub.path.name, value: it.sub.path.value}
+filter: it.value == "xxx"
+# POST each one back: a map as the body is sent as JSON
+http: url = def.base + "/values"; body = it
