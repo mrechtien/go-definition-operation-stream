@@ -511,8 +511,29 @@ Commands and relative paths resolve against the `.sot` file's directory.
 | Intermediate | `map`, `print`, `set`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten`, `merge`, `concat` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
-| Flow | `pause`, `repeatIf`, `parallel`, `gather` |
+| Flow | `peek`, `pause`, `repeatIf`, `parallel`, `gather` |
 | Terminal | `count`, `sum`, `min`, `max`, `collect`, `join`, `groupBy`, `reduce`, `discard` |
+
+**Side effects: peek.** `exec` and `http` replace the item with what they
+return. To run them, or any other steps, only for what they do, indent them
+below `peek`:
+
+```
+values: 1; 2; 3
+peek
+    exec: curl -sf -X POST "$def_api/audit" -d "$it"
+map: it * 10
+```
+
+- **Per item:** the steps below `peek` run for each item, like a sub-chain:
+  they see `it`, a copy of `ctx` and, in a declared operation, its params.
+- **Nothing comes back:** what they emit is dropped, and what they `set`
+  stays inside. The item passes on unchanged once they are done, so the
+  order of effects follows the items.
+- **Errors count:** an error in the steps below `peek` stops the run, like
+  anywhere else.
+- `peek` takes no values and needs steps indented below it; the editor keeps
+  it as a draft until they are there.
 
 **HTTP.** `http` sends a request per item (once at the start of a chain) and
 emits the response body as text; follow it with `fromjson`. Its params:

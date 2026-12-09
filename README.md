@@ -40,14 +40,50 @@ bin/sot edit                       # write a chain with completion and live prev
 
 Each command can be shortened to its first letter: `sot r`, `sot c`, `sot e`, ...
 
+## A stream at a glance
+
+A chain reads from top to bottom, the way its items flow. Most chains have
+this shape:
+
+```
+ produce / retrieve   range, values, read, exec, http         items enter the stream
+         │
+         ▼
+ change / select      map, select, set, flatten, fromjson     transform or pick data, per item
+         │
+         ▼
+ side effects         peek, with exec, http, ... below it     act on the world; the item
+         │                                                     passes on unchanged
+         ▼
+ filter               filter, distinct, skip, limit           drop the items not wanted
+         │
+         ▼
+ terminal             sum, count, collect, join, groupBy      one result at the end
+```
+
+The middle stages are all intermediate steps: they can repeat and come in
+any order. The same shape as a chain:
+
+```
+range: 1..10
+map: it * it
+peek
+    exec: echo "$it" >> squares.log
+filter: it % 2 == 0
+sum
+```
+
+It prints `220`, the sum of the even squares. Since `peek` comes before
+`filter`, `squares.log` gets all ten squares.
+
 ## The basics
 
 - **Operations.** Every line that isn't empty or a `# comment` is an
   operation: `name: value`, or just `name`. An operation produces items
   (`range`, `values`, `read`, `exec`, `http`), works on each item (`map`,
-  `filter`, `select`, `print`), stops early (`limit`, `first`) or ends the
-  chain with one result (`sum`, `count`, `collect`, `join`). `sot ops`
-  lists them all.
+  `filter`, `select`, `print`), runs steps for their side effects (`peek`),
+  stops early (`limit`, `first`) or ends the chain with one result (`sum`,
+  `count`, `collect`, `join`). `sot ops` lists them all.
 - **Items.** What flows through the chain. In an expression, `it` is the
   current item. It is read-only: `map` is how an item changes.
 - **Values.** What follows the colon depends on the operation. Some take
@@ -152,6 +188,9 @@ Four kinds of data are in play while a chain runs:
   stays behind.
 - **Through a shell line:** `exec` gets the item as stdin and the names as
   environment variables (see below). Its output becomes the next item.
+- **Aside, with peek:** the lines indented below `peek` run per item like a
+  sub-chain, but what they emit is dropped: the item itself passes on
+  unchanged, so `exec` or `http` there only act.
 
 ```
 set: ctx.total = 0

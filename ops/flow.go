@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strconv"
@@ -14,9 +15,14 @@ import (
 	"github.com/mrechtien/fluent-shell-commands/stream"
 )
 
-// Operations that steer the run: pause it, or repeat it.
+// Operations that steer the run: pause it, repeat it, or look aside.
 func flow() []op.Def {
 	return []op.Def{
+		{
+			Name: "peek", Kind: op.Intermediate, Arity: op.NoValues, Nested: true,
+			Doc:   "run the steps indented below it per item, for their effects (exec, http, print, ...): what they emit is dropped, and the item passes on unchanged once they are done",
+			Build: buildPeek,
+		},
 		{
 			Name: "pause", Kind: op.Intermediate, Arity: op.OneValue, Input: op.Values, Usage: "<ms> | <min>..<max>",
 			Doc:   "wait before passing each item on: so many milliseconds, or a random number of them from min to max",
@@ -34,6 +40,28 @@ func flow() []op.Def {
 			Build: buildRepeatIf,
 		},
 	}
+}
+
+// buildPeek runs the body for each item, with a copy of ctx, and drops
+// what it emits; the item then passes on. An error in the body stops the
+// run.
+func buildPeek(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	if args := arg.Elements(); len(args) > 0 {
+		return nil, fmt.Errorf("takes no values: the steps it runs go on the lines indented below it")
+	}
+	if steps, err := arg.Branches(); err != nil {
+		return nil, err
+	} else if len(steps) == 0 {
+		// lines indented below it may still come, in an editor
+		return nil, op.Pending(errors.New("expects steps indented below it, run per item for their effects"))
+	}
+	body, err := arg.Compile()
+	if err != nil {
+		return nil, err
+	}
+	return stream.Peek(func(ctx context.Context, it stream.Item) error {
+		return body(stream.Items(it))(ctx, func(stream.Item) bool { return true })
+	}), nil
 }
 
 func buildPause(arg op.Arg, _ op.Env) (stream.Stage, error) {
