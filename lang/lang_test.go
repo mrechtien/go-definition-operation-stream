@@ -72,10 +72,19 @@ func TestPendingBlockAndDef(t *testing.T) {
 	}
 
 	s = newSession(t)
-	if p, err = s.Add("ops: twice; n"); err != nil || len(p.Defs) != 1 {
+	if p, err = s.Add("ops:"); err != nil || p.EmptyOps != 1 {
+		t.Fatalf("ops: alone: pending %+v, err %v", p, err)
+	}
+	if s.Indent() != 4 {
+		t.Errorf("the first operator goes below ops: %d", s.Indent())
+	}
+	if p, err = s.Add("    twice: n"); err != nil || len(p.Defs) != 1 {
 		t.Fatalf("def without body: pending %+v, err %v", p, err)
 	}
-	if p, err = s.Add("    map: it * ctx.n * 2"); err != nil || p.Any() {
+	if s.Indent() != 8 {
+		t.Errorf("its body goes below it: %d", s.Indent())
+	}
+	if p, err = s.Add("        map: it * ctx.n * 2"); err != nil || p.Any() {
 		t.Fatalf("def body: pending %+v, err %v", p, err)
 	}
 }
@@ -114,14 +123,14 @@ func TestPreviewSample(t *testing.T) {
 		t.Errorf("preview: %v more=%v", got, pv.More)
 	}
 
-	empty, err := newSession(t, "defs:", "    n=1").Preview(context.Background())
+	empty, err := newSession(t, "def:", "    n=1").Preview(context.Background())
 	if err != nil || len(empty.Items) != 0 {
 		t.Errorf("a document without steps previews nothing: %+v %v", empty, err)
 	}
 }
 
 func TestPreviewShowsCtxPerItem(t *testing.T) {
-	s := newSession(t, "defs:", "    k=1", "set: ctx.arr = []", "range: 1..3", "set: ctx.arr += it", "    set: ctx.inner = it")
+	s := newSession(t, "def:", "    k=1", "set: ctx.arr = []", "range: 1..3", "set: ctx.arr += it", "    set: ctx.inner = it")
 	pv, err := s.Preview(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +224,7 @@ func complete(s *lang.Session, line string) lang.Completion {
 }
 
 func TestCompleteOperators(t *testing.T) {
-	s := newSession(t, "ops: twice; n", "    map: it * ctx.n * 2")
+	s := newSession(t, "ops:", "    twice: n", "        map: it * ctx.n * 2")
 	c := complete(s, "fi")
 	if got := candidates(c); !reflect.DeepEqual(got, []string{"filter: ", "first: "}) || c.Prefix != "fi" {
 		t.Errorf("fi: %v (prefix %q)", got, c.Prefix)
@@ -229,13 +238,16 @@ func TestCompleteOperators(t *testing.T) {
 	if got := candidates(complete(s, "tw")); len(got) != 0 {
 		t.Errorf("declared ops are called with ops.: %v", got)
 	}
-	if got := candidates(complete(s, "de")); !reflect.DeepEqual(got, []string{"defs:"}) {
+	if got := candidates(complete(s, "de")); !reflect.DeepEqual(got, []string{"def:"}) {
 		t.Errorf("keywords at the top level: %v", got)
 	}
-	if got := candidates(complete(s, "op")); !reflect.DeepEqual(got, []string{"ops.twice: ", "ops: "}) {
-		t.Errorf("ops calls and the keyword: %v", got)
+	if got := candidates(complete(s, "op")); !reflect.DeepEqual(got, []string{"ops.twice: "}) {
+		t.Errorf("ops calls, and no second ops: %v", got)
 	}
-	if got := candidates(complete(s, "    defs")); len(got) != 0 {
+	if got := candidates(complete(newSession(t, "range: 1..2"), "op")); !reflect.DeepEqual(got, []string{"ops:"}) {
+		t.Errorf("the keyword: %v", got)
+	}
+	if got := candidates(complete(s, "    def")); len(got) != 0 {
 		t.Errorf("keywords only at the top level: %v", got)
 	}
 	if got := candidates(complete(s, "    ops.")); len(got) != 0 {
@@ -248,7 +260,7 @@ func TestCompleteOperators(t *testing.T) {
 
 func TestCompleteContext(t *testing.T) {
 	s := newSession(t,
-		"defs:",
+		"def:",
 		"    size=3",
 		"range: 1..2",
 		"set: ctx.a = it",
@@ -260,7 +272,7 @@ func TestCompleteContext(t *testing.T) {
 	if got := candidates(c); !reflect.DeepEqual(got, []string{"a"}) {
 		t.Errorf("top level, constants are not in ctx: %v", got)
 	}
-	if !strings.Contains(c.Hint, "`it` is the item") || !strings.Contains(c.Hint, "known: ctx.a)") || !strings.Contains(c.Hint, "defs.<name>") {
+	if !strings.Contains(c.Hint, "`it` is the item") || !strings.Contains(c.Hint, "known: ctx.a)") || !strings.Contains(c.Hint, "def.<name>") {
 		t.Errorf("expression hint: %q", c.Hint)
 	}
 	if got := candidates(complete(s, "    filter: ctx?.i")); !reflect.DeepEqual(got, []string{"inner"}) {
@@ -272,13 +284,13 @@ func TestCompleteContext(t *testing.T) {
 	if got := candidates(complete(s, "map: it + c")); !reflect.DeepEqual(got, []string{"ctx."}) {
 		t.Errorf("identifier after an operator: %v", got)
 	}
-	if got := candidates(complete(s, "map: it + d")); !reflect.DeepEqual(got, []string{"defs."}) {
-		t.Errorf("defs: %v", got)
+	if got := candidates(complete(s, "map: it + d")); !reflect.DeepEqual(got, []string{"def."}) {
+		t.Errorf("def:\n    %v", got)
 	}
-	if got := candidates(complete(s, "map: it + defs.")); !reflect.DeepEqual(got, []string{"size"}) {
-		t.Errorf("defs. lists the constants: %v", got)
+	if got := candidates(complete(s, "map: it + def.")); !reflect.DeepEqual(got, []string{"size"}) {
+		t.Errorf("def. lists the constants: %v", got)
 	}
-	if got := candidates(complete(s, "exec: echo $")); !reflect.DeepEqual(got, []string{"it", "a", "defs_size"}) {
+	if got := candidates(complete(s, "exec: echo $")); !reflect.DeepEqual(got, []string{"it", "a", "def_size"}) {
 		t.Errorf("shell: %v", got)
 	}
 	if c := complete(s, "limit: "); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "literal values") {
@@ -301,21 +313,28 @@ func TestCompleteContext(t *testing.T) {
 
 func TestCompleteInDef(t *testing.T) {
 	s := newSession(t,
-		"defs:",
+		"def:",
 		"    size=3",
-		"ops: scale; factor",
-		"    set: ctx.half = it / 2",
+		"ops:",
+		"    scale: factor",
+		"        set: ctx.half = it / 2",
 	)
-	if got := candidates(complete(s, "    map: ctx.")); !reflect.DeepEqual(got, []string{"factor", "half"}) {
+	if got := candidates(complete(s, "        map: ctx.")); !reflect.DeepEqual(got, []string{"factor", "half"}) {
 		t.Errorf("def body sees params and its sets only: %v", got)
+	}
+	if c := complete(s, "    half"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, "declares an operator under ops:") {
+		t.Errorf("a line at the level of scale declares one: %+v", c)
+	}
+	if c := complete(s, "    map"); !strings.Contains(c.Hint, "map is a builtin operator") {
+		t.Errorf("a taken name: %+v", c)
 	}
 	if got := candidates(complete(s, "ops.scale: f")); !reflect.DeepEqual(got, []string{"factor = "}) {
 		t.Errorf("def call params: %v", got)
 	}
-	if got := candidates(complete(s, "ops.scale: factor = defs.")); !reflect.DeepEqual(got, []string{"size"}) {
+	if got := candidates(complete(s, "ops.scale: factor = def.")); !reflect.DeepEqual(got, []string{"size"}) {
 		t.Errorf("def call argument sees the constants: %v", got)
 	}
-	if got := candidates(complete(s, "    map: defs.")); !reflect.DeepEqual(got, []string{"size"}) {
+	if got := candidates(complete(s, "        map: def.")); !reflect.DeepEqual(got, []string{"size"}) {
 		t.Errorf("a def body sees the constants: %v", got)
 	}
 }
@@ -340,7 +359,7 @@ func TestUnitsOfGroupsValueLines(t *testing.T) {
 		"        x",         // 4
 		"        '''",       // 5
 		"# after",           // 6: a note after the last value stays apart
-		"defs:",             // 7: constants are values of defs
+		"def:",              // 7: constants are values of defs
 		"    n = 1",         // 8
 		"map: it",           // 9
 		"    - stray",       // 10: one more value line of map
@@ -413,7 +432,7 @@ func TestCommentSpan(t *testing.T) {
 
 func TestValueLines(t *testing.T) {
 	s := newSession(t)
-	if err := s.Load("ops: twice; n\n    map: it * ctx.n\nops: same\n    map: it\nrange: 1..2"); err != nil {
+	if err := s.Load("ops:\n    twice: n\n        map: it * ctx.n\n    same\n        map: it\nrange: 1..2"); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{
@@ -650,7 +669,7 @@ func TestSetUndoRedo(t *testing.T) {
 
 func TestIndents(t *testing.T) {
 	s := newSession(t)
-	if err := s.Load("defs:\n    n=1\nrange: 1..3\n    set: ctx.a = it\n    exec: '''\n        echo\n        '''\nsum"); err != nil {
+	if err := s.Load("def:\n    n=1\nrange: 1..3\n    set: ctx.a = it\n    exec: '''\n        echo\n        '''\nsum"); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -659,7 +678,7 @@ func TestIndents(t *testing.T) {
 		indent int
 	}{
 		{0, []int{0}, 0},
-		{2, []int{4, 0}, 0},    // below defs: its value lines are no operators
+		{2, []int{4, 0}, 0},    // below def: its value lines are no operators
 		{3, []int{4, 0}, 0},    // below range: its sub-chain, or the top
 		{4, []int{8, 4, 0}, 4}, // in the sub-chain
 		{7, []int{8, 4, 0}, 4}, // below the block, still in the sub-chain
@@ -685,30 +704,60 @@ func TestIndents(t *testing.T) {
 }
 
 func TestUndeclaredIsAcceptedButReported(t *testing.T) {
-	s := newSession(t, "defs:", "    size=3", "ops: twice", "    map: it * 2", "range: 1..3", "map: it * defs.size", "ops.twice")
+	s := newSession(t, "def:", "    size=3", "ops:", "    twice", "        map: it * 2", "range: 1..3", "map: it * def.size", "ops.twice")
 	if err := s.Problems(); err != nil {
 		t.Fatal(err)
 	}
 	// renaming the constant and the def while they are used: accepted
 	lines := s.Lines()
-	lines[1], lines[2] = "    n=3", "ops: double"
+	lines[1], lines[3] = "    n=3", "    double"
 	if err := s.Set(lines); err != nil {
 		t.Fatalf("the rename is kept: %v", err)
 	}
 	err := s.Problems()
-	if err == nil || err.Error() != "line 6: defs.size is not declared; line 7: ops.twice is not declared (constants: n; ops: double)" {
+	if err == nil || err.Error() != "line 7: def.size is not declared; line 8: ops.twice is not declared (constants: n; ops: double)" {
 		t.Errorf("problems: %v", err)
 	}
-	if _, perr := s.Preview(context.Background()); perr == nil || !strings.Contains(perr.Error(), "defs.size is not declared") {
+	if _, perr := s.Preview(context.Background()); perr == nil || !strings.Contains(perr.Error(), "def.size is not declared") {
 		t.Errorf("the preview reports it: %v", perr)
 	}
 	// other errors are still refused
-	lines[4] = "range: x"
+	lines[5] = "range: x"
 	if err := s.Set(lines); err == nil {
 		t.Error("an invalid step is refused")
 	}
-	lines[4], lines[5], lines[6] = "range: 1..3", "map: it * defs.n", "ops.double"
+	lines[5], lines[6], lines[7] = "range: 1..3", "map: it * def.n", "ops.double"
 	if err := s.Set(lines); err != nil || s.Problems() != nil {
 		t.Errorf("fixed: %v, %v", err, s.Problems())
+	}
+}
+
+func TestCompleteConstLines(t *testing.T) {
+	s := newSession(t, "def:", "    n=1")
+	if got := candidates(complete(s, "    m=ex")); !reflect.DeepEqual(got, []string{"exec: "}) {
+		t.Errorf("an operator line as the value: %v", got)
+	}
+	if c := complete(s, "    m=12"); len(c.Candidates) != 0 || !strings.Contains(c.Hint, `"a string" in quotes`) {
+		t.Errorf("a literal gets the hint: %+v", c)
+	}
+	if got := candidates(complete(s, "    m=map: def.")); !reflect.DeepEqual(got, []string{"n"}) {
+		t.Errorf("the line's own completion: %v", got)
+	}
+	if got := candidates(complete(s, "    m=de")); len(got) != 0 {
+		t.Errorf("no keywords as a value: %v", got)
+	}
+}
+
+func TestPreviewConstants(t *testing.T) {
+	s := newSession(t, "def:", "    n=2", "    m=map: def.n * 10")
+	pv, err := s.Preview(context.Background())
+	if err != nil || len(pv.Consts) != 2 || pv.Defs["n"] != 2 || pv.Defs["m"] != 20 {
+		t.Fatalf("without a chain: %+v, %v", pv, err)
+	}
+	if _, err := s.Add("values: 1"); err != nil {
+		t.Fatal(err)
+	}
+	if pv, err := s.Preview(context.Background()); err != nil || pv.Defs["m"] != 20 || len(pv.Items) != 1 {
+		t.Errorf("with a chain: %+v, %v", pv, err)
 	}
 }

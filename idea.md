@@ -80,7 +80,7 @@ Values are used in different place to define input, pass arguments or assign dat
 For better readablity and the oportunity to resolve input variables that control and configure data generation, retrieval and processing, constants can be defined as follows:
 
 ```
-defs:
+def:
     name="value"
     num=123
     envVar=$ENV_VAR_NAME
@@ -89,6 +89,8 @@ defs:
 ### Operator Declarations 
 
 ```
-to be discussed and defined
+ops:
+    func; args
+        
 
 ```

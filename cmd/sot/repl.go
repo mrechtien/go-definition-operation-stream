@@ -161,7 +161,7 @@ func (r *repl) handle(input string) (quit bool) {
 	case pending.Block > 0:
 		// wait for the end of the value
 	case len(pending.Defs) > 0:
-		fmt.Fprintf(r.out, "  ops: %s: indent its operators below it\n", pending.Defs[0].Name)
+		fmt.Fprintf(r.out, "  ops.%s: indent its operators below it\n", pending.Defs[0].Name)
 	case strings.HasPrefix(trimmed, "#"):
 	default:
 		r.preview()
@@ -444,7 +444,7 @@ func scripted(r *repl, in io.Reader) error {
 // Errors the arrow keys end an input with, to move the point.
 // ctxRef matches text ending in a reference to ctx or defs, whose names "."
 // completes.
-var ctxRef = regexp.MustCompile(`(^|[^A-Za-z0-9_.])(ctx|defs)\??$`)
+var ctxRef = regexp.MustCompile(`(^|[^A-Za-z0-9_.])(ctx|def)\??$`)
 
 // palette reports whether "." typed after before opens the operator
 // palette: where an operator starts, also after the start of its name.

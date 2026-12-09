@@ -39,7 +39,7 @@ type Candidate struct {
 // Groups of candidates. Operators are grouped by their kind (initiating,
 // intermediate, terminal).
 const (
-	GroupDefs     = "defs"
+	GroupDefs     = "def"
 	GroupOps      = "ops"
 	GroupKeywords = "keywords"
 	GroupContext  = "ctx"
@@ -47,7 +47,7 @@ const (
 
 var (
 	ctxMember  = regexp.MustCompile(`\bctx\??\.([A-Za-z_][A-Za-z0-9_]*)?$`)
-	defsMember = regexp.MustCompile(`\bdefs\??\.([A-Za-z_][A-Za-z0-9_]*)?$`)
+	defsMember = regexp.MustCompile(`\bdef\??\.([A-Za-z_][A-Za-z0-9_]*)?$`)
 	identifier = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.$])([A-Za-z_][A-Za-z0-9_]*)$`)
 	shellVar   = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)?$`)
 	constRef   = regexp.MustCompile(`\$([A-Za-z_][A-Za-z0-9_]*)?$`)
@@ -83,11 +83,41 @@ func (s *Session) Complete(line string, cursor int) Completion {
 		}
 		return c.input(name, strings.TrimPrefix(strings.TrimPrefix(rest, "-"), " "))
 	}
+	if name, _, ok := strings.Cut(rest, "="); ok && indent > 0 && eval.ValidName(strings.TrimSpace(name)) {
+		return c.constLine(rest) // name=value: a line of a def: block
+	}
+	if c.declaring() {
+		return c.declaration(rest)
+	}
+	return c.line(rest)
+}
+
+// line completes an operator line: its name, or what follows the colon.
+func (c completer) line(rest string) Completion {
 	name, text, hasColon := strings.Cut(rest, ":")
 	if !hasColon {
 		return c.operators(rest)
 	}
 	return c.input(strings.TrimSpace(name), strings.TrimLeft(text, " "))
+}
+
+const constHint = `def: one name=value per line: a number (123, 1,234.5), "a string" in quotes, true or false, $ENV_VAR, JSON, or an operator line that computes it, such as exec: date +%Y`
+
+// constLine completes a line of a def: block, name=value. The value may be
+// an operator line, which is completed like one in the chain.
+func (c completer) constLine(text string) Completion {
+	_, value, ok := strings.Cut(text, "=")
+	value = strings.TrimLeft(value, " ")
+	if !ok || value == "" || strings.ContainsAny(value[:1], "\"0123456789+-.$[{") {
+		return Completion{Hint: constHint}
+	}
+	sub := c
+	sub.indent = 1 // no keywords: a value is not a declaration
+	out := sub.line(value)
+	if out.Hint == "" || strings.Contains(out.Hint, "is not an operator") {
+		out.Hint = constHint
+	}
+	return out
 }
 
 // completer completes within one state of the document.
@@ -99,8 +129,42 @@ type completer struct {
 }
 
 // inDef reports whether a line at this indentation goes into the body of
-// the def that ends the document.
-func (c completer) inDef() bool { return c.doc.EndsInDef != "" && c.indent > 0 }
+// the operator declared last under the ops: that ends the document.
+func (c completer) inDef() bool { return c.doc.EndsInDef != "" && c.indent > c.doc.DefIndent }
+
+// declaring reports whether a line at this indentation declares an
+// operator under the ops: that ends the document.
+func (c completer) declaring() bool {
+	return c.doc.EndsInOps && c.indent > 0 && (c.doc.DefIndent < 0 || c.indent <= c.doc.DefIndent)
+}
+
+const declHint = "name: param; ... declares an operator under ops:, called as ops.<name>; its body goes indented below it, where ctx holds only the params"
+
+// declaration completes a line that declares an operator: nothing to
+// complete, but a hint, and a warning if the name is taken.
+func (c completer) declaration(text string) Completion {
+	name, _, _ := strings.Cut(text, ":")
+	name = strings.TrimSpace(name)
+	if _, ok := c.s.reg.Lookup(name); ok {
+		return Completion{Hint: fmt.Sprintf("%s is a builtin operator: an operator declared under ops: needs a name of its own", name)}
+	}
+	for _, o := range c.doc.Operators {
+		if o.Name == name {
+			return Completion{Hint: fmt.Sprintf("ops.%s is declared already, in line %d", name, o.Line)}
+		}
+	}
+	return Completion{Hint: declHint}
+}
+
+// hasOps reports whether the document has an ops: line already.
+func (c completer) hasOps() bool {
+	for _, l := range c.s.lines {
+		if strings.TrimRight(l, " ") == spec.KeywordOperator+":" {
+			return true
+		}
+	}
+	return false
+}
 
 // operators completes an operator name being typed.
 func (c completer) operators(prefix string) Completion {
@@ -133,7 +197,9 @@ func (c completer) operators(prefix string) Completion {
 	}
 	if c.indent == 0 {
 		add(spec.KeywordConsts+":", "declare constants, one name=value per indented line", GroupKeywords)
-		add(spec.KeywordOperator+": ", "declare an operator: ops: name; param; ... with its operators indented below, called as ops.<name>", GroupKeywords)
+		if !c.hasOps() {
+			add(spec.KeywordOperator+":", "declare operators, once: each indented below it as name: params, with its body below that; called as ops.<name>", GroupKeywords)
+		}
 	}
 	return out
 }
@@ -142,9 +208,10 @@ func (c completer) operators(prefix string) Completion {
 func (c completer) input(name, text string) Completion {
 	switch name {
 	case spec.KeywordConsts:
-		return Completion{Hint: `defs: one name=value per indented line; a value is a "string", a number or $ENV_VAR`}
+		return c.constLine(text)
 	case spec.KeywordOperator:
-		return Completion{Hint: "ops: name; param; ... then the operators of its body indented below; inside, ctx holds only the params; called as ops.<name>"}
+		// ops: alone, or a declaration row under it in the editor
+		return c.declaration(text)
 	}
 	if called, ok := spec.CalledDef(name); ok {
 		for _, o := range c.defs() {
@@ -152,7 +219,7 @@ func (c completer) input(name, text string) Completion {
 				return c.call(o, text)
 			}
 		}
-		return Completion{Hint: fmt.Sprintf("no op %s is declared: ops: %s; params", called, called)}
+		return Completion{Hint: fmt.Sprintf("no op %s is declared: declare it under ops: as %s: params", called, called)}
 	}
 	d, ok := c.s.reg.Lookup(name)
 	if !ok {
@@ -264,7 +331,7 @@ func (c completer) shell(text string) Completion {
 		}
 		for _, k := range c.consts() {
 			if name := eval.ShellDefs + k.Name; strings.HasPrefix(name, m[1]) {
-				out.Candidates = append(out.Candidates, Candidate{Value: name, Description: "= " + k.Value + " (defs, line " + fmt.Sprint(k.Line) + ")", Group: GroupDefs})
+				out.Candidates = append(out.Candidates, Candidate{Value: name, Description: "= " + k.Value + " (def, line " + fmt.Sprint(k.Line) + ")", Group: GroupDefs})
 			}
 		}
 		out.Shell = true
@@ -293,10 +360,10 @@ func (c completer) ctxNames(prefix string) Completion {
 	return out
 }
 
-// constants completes the constants declared under defs: anywhere in the
-// document, which every chain and def reads as defs.<name>. replace is the
-// text a candidate replaces: $<name> becomes defs.<name>, and after
-// defs. the name is completed.
+// constants completes the constants declared under def: anywhere in the
+// document, which every chain and def reads as def.<name>. replace is the
+// text a candidate replaces: $<name> becomes def.<name>, and after
+// def. the name is completed.
 func (c completer) constants(replace, prefix string) Completion {
 	out := Completion{Prefix: replace}
 	whole := strings.HasPrefix(replace, "$")
@@ -308,10 +375,10 @@ func (c completer) constants(replace, prefix string) Completion {
 		if whole {
 			value = eval.Defs + "." + k.Name
 		}
-		out.Candidates = append(out.Candidates, Candidate{Value: value, Description: "= " + k.Value + " (defs, line " + fmt.Sprint(k.Line) + ")", Group: GroupDefs})
+		out.Candidates = append(out.Candidates, Candidate{Value: value, Description: "= " + k.Value + " (def, line " + fmt.Sprint(k.Line) + ")", Group: GroupDefs})
 	}
 	if len(c.consts()) == 0 {
-		out.Hint = "no constants yet: declare them under defs: (F3 shows the defs)"
+		out.Hint = "no constants yet: declare them under def: (F4 shows them)"
 	}
 	return out
 }
@@ -335,7 +402,7 @@ func (c completer) consts() []spec.Const {
 }
 
 func (c completer) exprSyntax() string {
-	return "an expression: `it` is the item, `ctx.<name>` its context (" + c.ctxSummary("ctx.") + "), `defs.<name>` a constant ($ lists them)"
+	return "an expression: `it` is the item, `ctx.<name>` its context (" + c.ctxSummary("ctx.") + "), `def.<name>` a constant ($ lists them)"
 }
 
 // inString reports whether the end of an expression is inside a string
@@ -439,7 +506,7 @@ func (s *Session) textBefore() string {
 }
 
 // ValueLines says why the operator name, used at the point, takes no
-// values on `- ` lines, or is nil if it does: defs: and ops: do, a call of a declared op
+// values on `- ` lines, or is nil if it does: def: and ops: do, a call of a declared op
 // does if the op has params, a builtin if its arity allows it. A name
 // not known there is not refused: checking the document tells.
 func (s *Session) ValueLines(name string) error {

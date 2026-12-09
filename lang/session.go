@@ -140,7 +140,7 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 }
 
 // Problems reports what the document uses but does not declare: constants
-// (defs.<name>) and declared operators (ops.<name>). Edits are accepted with them, but
+// (def.<name>) and declared operators (ops.<name>). Edits are accepted with them, but
 // the document does not run until they are fixed.
 func (s *Session) Problems() error {
 	doc, pending, err := spec.ParseDraft(s.Text())
@@ -180,9 +180,13 @@ type Preview struct {
 	// Printed is what the chain printed while producing the items shown,
 	// and Stderr what its commands wrote to stderr.
 	Printed, Stderr string
-	// Ctx holds, per item, the top-level ctx values that differ from the
-	// constants the run started with, as they were when the item came out.
+	// Ctx holds, per item, the top-level ctx values as they were when the
+	// item came out.
 	Ctx []map[string]any
+	// Consts are the document's constants in their order, and Defs their
+	// values, once worked out.
+	Consts []spec.Const
+	Defs   map[string]any
 	// More is set when the document produces more than the sample.
 	More bool
 	// Blocked is the step with effects the preview stopped before, if any.
@@ -227,7 +231,7 @@ func (s *Session) Previewer() func(context.Context) (Preview, error) {
 
 func (s *Session) preview(ctx context.Context, text string, policy Policy, n int) (Preview, error) {
 	doc, pending, err := spec.ParseDraft(text)
-	if err != nil || pending.Block > 0 || len(doc.Steps) == 0 {
+	if err != nil || pending.Block > 0 || (len(doc.Steps) == 0 && len(doc.Consts) == 0) {
 		return Preview{}, err
 	}
 	// What the chain prints is held back, so it can be cut to the items
@@ -241,9 +245,14 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 	if err != nil {
 		return Preview{}, err
 	}
-	defs, err := p.Defs(nil)
-	if err != nil {
-		return Preview{}, err
+	if len(doc.Steps) == 0 {
+		// no chain yet: only the constants
+		defs, err := p.Defs(ctx, nil)
+		var blocked *BlockedError
+		if errors.As(err, &blocked) {
+			return Preview{Blocked: blocked, Consts: doc.Consts}, nil
+		}
+		return Preview{Consts: doc.Consts, Defs: defs}, err
 	}
 	if n <= 0 {
 		n = DefaultSampleSize
@@ -252,9 +261,11 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 	var c *eval.Context
 	cut := -1
 	// a repeat (repeatIf) starts the sample over: it shows the last run
-	out := p.Runs(defs, func(run int) *eval.Context {
+	// the constants are worked out first, as each run starts: a command
+	// of theirs passes the same gate as the chain's
+	out := p.Runs(nil, func(run int, defs map[string]any) *eval.Context {
 		c = eval.NewContext(nil)
-		pv, cut, repeating = Preview{Repeats: run}, -1, run > 0
+		pv, cut, repeating = Preview{Repeats: run, Consts: doc.Consts, Defs: defs}, -1, run > 0
 		printed.Reset()
 		stderr.Reset()
 		return c
@@ -278,7 +289,7 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 	pv.Printed, pv.Stderr = string(shown), stderr.String()
 	var blocked *BlockedError
 	if errors.As(err, &blocked) {
-		return Preview{Blocked: blocked, Printed: pv.Printed, Stderr: pv.Stderr, Repeats: pv.Repeats}, nil
+		return Preview{Blocked: blocked, Printed: pv.Printed, Stderr: pv.Stderr, Repeats: pv.Repeats, Consts: doc.Consts, Defs: pv.Defs}, nil
 	}
 	if err != nil {
 		return Preview{}, err

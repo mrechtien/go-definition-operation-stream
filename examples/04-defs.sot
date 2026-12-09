@@ -5,27 +5,29 @@
 #   sot run examples/04-defs.sot -def size=5
 #
 
-defs:
+def:
     size=3
 
-# ops: name; params. Inside, ctx holds only the params - nothing from the
-# caller leaks in. The caller's item arrives as `it`. A chain calls it as
-# ops.<name>; the constants are defs.<name>, read-only, everywhere.
-ops: times; factor
-    map: it * ctx.factor
+# ops: once, each operator below it as name: params, its body below that.
+# Inside, ctx holds only the params - nothing from the caller leaks in. The
+# caller's item arrives as `it`. A chain calls it as ops.<name>; the
+# constants are def.<name>, read-only, everywhere.
+ops:
+    times: factor
+        map: it * ctx.factor
 
-# defs can use other defs
-ops: row; n
-    set: ctx.row = it
-    map: 1..ctx.n
-    flatten
-    ops.times: factor = ctx.row
-    collect
+    # an operator can use the others
+    row: n
+        set: ctx.row = it
+        map: 1..ctx.n
+        flatten
+        ops.times: factor = ctx.row
+        collect
 
-map: 1..defs.size
+map: 1..def.size
 flatten
 set: ctx.row_no = it
 # the caller decides what the def sees
-ops.row: n = defs.size
+ops.row: n = def.size
 # ctx.row_no survived the call; ctx.row (set inside) did not leak out
 map: str(ctx.row_no) + ": " + join(map(it, str(#)), " ")

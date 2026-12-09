@@ -5,13 +5,13 @@
 //
 //   - it:   the value of the current item, read-only
 //   - ctx:  the context of the chain being run, see Context
-//   - defs: the constants declared under defs:, read-only, the same
+//   - def: the constants declared under def:, read-only, the same
 //     everywhere in a run
 //
 // Reading ctx.name when name is not in ctx is an error rather than a silent
 // nil, so data from an outer chain cannot be used by accident. ctx?.name
 // reads an optional value and yields nil when it is missing. The same
-// holds for defs.name.
+// holds for def.name.
 package eval
 
 import (
@@ -25,9 +25,9 @@ const (
 	// Ctx is the name of the context.
 	Ctx = "ctx"
 	// Defs is the name of the constants.
-	Defs = "defs"
+	Defs = "def"
 	// ShellDefs prefixes the name of a constant in a shell line's
-	// environment: $defs_name.
+	// environment: $def_name.
 	ShellDefs = Defs + "_"
 )
 

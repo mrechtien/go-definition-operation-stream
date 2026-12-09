@@ -129,7 +129,10 @@ func Compile(src string) (*Expr, error) {
 	}
 	refs := collect(prog.Node())
 	if len(refs.unknown) > 0 {
-		return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name> or defs.<name>", src, refs.unknown[0])
+		if refs.unknown[0] == Defs+"s" {
+			return nil, fmt.Errorf("%q: unknown name %q: constants are read as %s.<name> now", src, refs.unknown[0], Defs)
+		}
+		return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name> or def.<name>", src, refs.unknown[0])
 	}
 	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs}, nil
 }
@@ -180,7 +183,7 @@ func (e *Expr) run(it stream.Item, c, defs map[string]any) (any, error) {
 	}
 	for _, name := range e.defs {
 		if _, ok := defs[name]; !ok {
-			return nil, fmt.Errorf("%q: defs has no %q (defs: %s); constants are declared under defs:", e.src, name, keys(defs))
+			return nil, fmt.Errorf("%q: defs has no %q (def: %s); constants are declared under def:", e.src, name, keys(defs))
 		}
 	}
 	out, err := expr.Run(e.prog, env)
@@ -221,7 +224,7 @@ type refCollector struct {
 	callees  map[string]bool
 	declared map[string]bool
 	required []string // ctx.<name>, but not ctx?.<name>
-	defs     []string // defs.<name>, but not defs?.<name>
+	defs     []string // def.<name>, but not def?.<name>
 }
 
 func (c *refCollector) Visit(node *ast.Node) {

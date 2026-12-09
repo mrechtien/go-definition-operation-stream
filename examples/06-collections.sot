@@ -8,14 +8,14 @@
 # so what set puts there for one item, the next items see.
 #
 
-defs:
+def:
     text="the quick fox jumps over the lazy fox"
 
 # an empty map and an empty list to fill
 set: ctx.counts = {}
     - ctx.shout = []
 
-map: defs.text
+map: def.text
 split
 
 # per word: count it, and append it to the list

@@ -46,11 +46,14 @@ type tui struct {
 	w, h  int
 	mode  mode
 	focus int // the first line of the focused unit
-	// view is the section shown: the chain (F2) or the defs (F3)
+	// view is the section shown: the chain (F2), ops: (F3) or def: (F4)
 	view lang.Section
-	// onDefs: the focus is on the defs: row the defs view shows when the
-	// document has none
-	onDefs bool
+	// onHead: the focus is on the def: or ops: row the view shows when
+	// the document has none
+	onHead bool
+	// movingDecl: the move is of an operator declared under ops:, which
+	// goes past the other declarations
+	movingDecl bool
 
 	// edit mode: the editor replaces the lines from..to of base, the
 	// document as it was when the edit began; fresh lines are new ones.
@@ -226,7 +229,11 @@ func (t *tui) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "f3":
 		t.help = false
-		t.show(lang.DefsSection)
+		t.show(lang.OpsSection)
+		return nil
+	case "f4":
+		t.help = false
+		t.show(lang.ConstsSection)
 		return nil
 	}
 	if t.help {
@@ -319,11 +326,11 @@ func (t *tui) dirty() bool { return t.s.Text() != t.saved }
 // edit or a move ends first.
 func (t *tui) show(s lang.Section) {
 	if t.mode != focusMode {
-		t.info("F2 and F3 switch the view once the " + map[mode]string{editMode: "edit", moveMode: "move", promptMode: "command"}[t.mode] + " is done (⏎ or esc)")
+		t.info("F2, F3 and F4 switch the view once the " + map[mode]string{editMode: "edit", moveMode: "move", promptMode: "command"}[t.mode] + " is done (⏎ or esc)")
 		return
 	}
 	if t.view != s {
-		t.view, t.focus, t.onDefs = s, 0, false
+		t.view, t.focus, t.onHead = s, 0, false
 	}
 	t.msg = ""
 }
@@ -339,9 +346,10 @@ func (t *tui) inView(lines []string) []bool {
 
 // units returns the units of the view.
 func (t *tui) units() []lang.Unit {
-	shown := t.inView(t.s.Lines())
+	lines := t.s.Lines()
+	shown := t.inView(lines)
 	var units []lang.Unit
-	for _, u := range t.s.Units() {
+	for _, u := range splitConsts(lines, t.s.Units()) {
 		if shown[u.From] {
 			units = append(units, u)
 		}
@@ -349,31 +357,185 @@ func (t *tui) units() []lang.Unit {
 	return units
 }
 
-// defsRow returns the line where the defs view shows a defs: row when the
-// document has none: above the first operator, below the comments that open
-// the file. Its first constant writes it.
-func (t *tui) defsRow() (int, bool) {
-	if t.view != lang.DefsSection {
+// splitConsts splits each def: block among units into the units the focus
+// steps through: its def: line, which stands for the whole block, and each
+// constant with its ”' value (a comment or blank line in it on its own).
+func splitConsts(lines []string, units []lang.Unit) []lang.Unit {
+	var out []lang.Unit
+	for _, u := range units {
+		if !isConstsHead(lines[u.From]) || u.To-u.From == 1 {
+			out = append(out, u)
+			continue
+		}
+		out = append(out, lang.Unit{From: u.From, To: u.From + 1})
+		for _, p := range lang.UnitsOf(lines[u.From+1 : u.To]) {
+			out = append(out, lang.Unit{From: u.From + 1 + p.From, To: u.From + 1 + p.To})
+		}
+	}
+	return out
+}
+
+// isConstsHead reports whether line is the def: line that heads a block of
+// constants.
+func isConstsHead(line string) bool { return strings.TrimSpace(line) == spec.KeywordConsts+":" }
+
+// constsBlock returns the def: block that unit u of splitConsts is a part
+// of, if it is one.
+func (t *tui) constsBlock(u lang.Unit) (lang.Unit, bool) {
+	if isHeadRow(u) {
+		return lang.Unit{}, false
+	}
+	lines := t.s.Lines()
+	for _, p := range t.s.Units() {
+		if p.From <= u.From && u.To <= p.To && isConstsHead(lines[p.From]) {
+			return p, true
+		}
+	}
+	return lang.Unit{}, false
+}
+
+// target returns the lines the focused unit's actions apply to: the unit,
+// for the def: or ops: line its whole block, and for an operator declared
+// under ops: its body too.
+func (t *tui) target() (lang.Unit, bool) {
+	u, ok := t.focused()
+	if !ok {
+		return u, false
+	}
+	if p, in := t.constsBlock(u); in && u.From == p.From {
+		return p, true
+	}
+	lines := t.s.Lines()
+	if d, b, ok := declOf(lines, u.From); ok {
+		return d, true
+	} else if b.To > b.From && u.From == b.From {
+		return b, true
+	}
+	return u, true
+}
+
+// editConst edits def: block p with the cursor on the line of unit u, a
+// constant in it, or on the last constant for the def: line.
+func (t *tui) editConst(p, u lang.Unit) {
+	t.beginEdit(p.From, p.To, t.s.Lines()[p.From:p.To], false)
+	if u.From > p.From {
+		t.ed.row = u.From - p.From
+		t.ed.col = len(t.ed.cur().text)
+	}
+}
+
+// headKeyword is the keyword that heads the lines of a view: def: or ops:.
+var headKeyword = map[lang.Section]string{lang.ConstsSection: spec.KeywordConsts, lang.OpsSection: spec.KeywordOperator}
+
+// headRow returns the line where the def: or ops: view shows a row for its
+// keyword when the document has none, where headAt puts it. Its first
+// constant or operator writes it.
+func (t *tui) headRow() (int, bool) {
+	kw, ok := headKeyword[t.view]
+	if !ok {
 		return 0, false
 	}
 	lines := t.s.Lines()
 	for _, l := range lines {
-		if name, _, ok := strings.Cut(l, ":"); ok && strings.TrimRight(name, " ") == spec.KeywordConsts {
+		if name, _, ok := strings.Cut(l, ":"); ok && strings.TrimRight(name, " ") == kw {
 			return 0, false
 		}
 	}
-	return firstOperator(lines), true
+	return t.headAt(lines), true
 }
 
-// isDefsRow reports whether u is the defs: row of defsRow, the only unit
-// without lines.
-func isDefsRow(u lang.Unit) bool { return u.From == u.To }
+// headAt is where the view's keyword goes when it is not there: def: above
+// the first operator, below the comments that open the file; ops: below
+// def:, before the chain.
+func (t *tui) headAt(lines []string) int {
+	at := firstOperator(lines)
+	if t.view == lang.OpsSection {
+		for i, s := range lang.SectionsOf(lines) {
+			if s == lang.ConstsSection {
+				at = i + 1
+			}
+		}
+	}
+	return at
+}
+
+// isHeadRow reports whether u is the row of headRow, the only unit without
+// lines.
+func isHeadRow(u lang.Unit) bool { return u.From == u.To }
+
+// isOpsHead reports whether line is the ops: line.
+func isOpsHead(line string) bool { return strings.TrimRight(line, " ") == spec.KeywordOperator+":" }
+
+func isNoteLine(line string) bool {
+	t := strings.TrimSpace(line)
+	return t == "" || strings.HasPrefix(t, "#")
+}
+
+// opsBlock returns the ops: block that line i is part of: its ops: line
+// and the lines indented below it, up to the next top-level line.
+func opsBlock(lines []string, i int) (lang.Unit, bool) {
+	head := -1
+	for j := i; j >= 0; j-- {
+		if isOpsHead(lines[j]) {
+			head = j
+			break
+		}
+		if indentOf(lines[j]) == 0 && !isNoteLine(lines[j]) {
+			return lang.Unit{}, false
+		}
+	}
+	if head < 0 {
+		return lang.Unit{}, false
+	}
+	end := head + 1
+	for end < len(lines) && (indentOf(lines[end]) > 0 || isNoteLine(lines[end])) {
+		end++
+	}
+	for end > head+1 && indentOf(lines[end-1]) == 0 && isNoteLine(lines[end-1]) {
+		end-- // notes after it go with the line below them
+	}
+	return lang.Unit{From: head, To: end}, i < end
+}
+
+// decls returns the operators declared in ops: block b, each with its
+// body.
+func decls(lines []string, b lang.Unit) []lang.Unit {
+	var out []lang.Unit
+	level := -1
+	for i := b.From + 1; i < b.To; i++ {
+		if isNoteLine(lines[i]) {
+			continue
+		}
+		if level < 0 {
+			level = indentOf(lines[i])
+		}
+		if indentOf(lines[i]) == level {
+			out = append(out, lang.CommentSpan(lines, lang.Unit{From: i, To: i + 1}))
+		}
+	}
+	return out
+}
+
+// declOf returns the declaration under ops: that starts at line i, with its
+// body, and its block.
+func declOf(lines []string, i int) (decl, block lang.Unit, ok bool) {
+	b, in := opsBlock(lines, i)
+	if !in {
+		return lang.Unit{}, lang.Unit{}, false
+	}
+	for _, d := range decls(lines, b) {
+		if d.From == i {
+			return d, b, true
+		}
+	}
+	return lang.Unit{}, b, false
+}
 
 // slots returns what the focus steps through: the units of the view, and
 // the defs: row if it is shown, with its index (or -1).
 func (t *tui) slots() ([]lang.Unit, int) {
 	units := t.units()
-	at, ok := t.defsRow()
+	at, ok := t.headRow()
 	if !ok {
 		return units, -1
 	}
@@ -394,13 +556,13 @@ func (t *tui) focused() (lang.Unit, bool) {
 	return slots[t.focusIndex(slots, d)], true
 }
 
-func (t *tui) focusIndex(slots []lang.Unit, defsRow int) int {
-	if t.onDefs && defsRow >= 0 {
-		return defsRow
+func (t *tui) focusIndex(slots []lang.Unit, headRow int) int {
+	if t.onHead && headRow >= 0 {
+		return headRow
 	}
-	last := defsRow
+	last := headRow
 	for i, u := range slots {
-		if i == defsRow {
+		if i == headRow {
 			continue
 		}
 		if u.Contains(t.focus) || u.From > t.focus {
@@ -418,29 +580,37 @@ func (t *tui) step(n int) {
 		return
 	}
 	i := max(0, min(len(slots)-1, t.focusIndex(slots, d)+n))
-	t.focus, t.onDefs = slots[i].From, i == d
+	t.focus, t.onHead = slots[i].From, i == d
 }
 
 // reveal focuses the unit that holds line i, switching the view to its
-// section if needed: an ops: typed in the chain goes to the defs.
+// section if needed: an ops: typed in the chain goes to the ops: view.
 func (t *tui) reveal(i int) {
 	lines := t.s.Lines()
 	if len(lines) > 0 {
 		i = max(0, min(i, len(lines)-1))
 		if s := lang.SectionsOf(lines)[i]; s != t.view {
 			t.view = s
-			t.info(fmt.Sprintf("line %d is in the %s: showing the %s now (%s shows the %s)", i+1, s, s, viewKey[1-s], 1-s))
+			t.info(fmt.Sprintf("line %d belongs to %s, so %s shows it now", i+1, label(s), viewKey[s]))
 		}
 	}
 	t.refocus(i)
 }
 
 // viewKey is the key that shows a section.
-var viewKey = map[lang.Section]string{lang.ChainSection: "F2", lang.DefsSection: "F3"}
+var viewKey = map[lang.Section]string{lang.ChainSection: "F2", lang.OpsSection: "F3", lang.ConstsSection: "F4"}
+
+// label names a section in messages: the chain, ops: or def:.
+func label(s lang.Section) string {
+	if s == lang.ChainSection {
+		return "the chain"
+	}
+	return s.String()
+}
 
 // refocus puts the focus on the unit that holds line i.
 func (t *tui) refocus(i int) {
-	t.onDefs = false
+	t.onHead = false
 	t.focus = max(0, min(i, len(t.s.Lines())-1))
 	if u, ok := t.focused(); ok {
 		t.focus = u.From
@@ -454,8 +624,17 @@ func (t *tui) edit() {
 		t.add(true)
 		return
 	}
-	if isDefsRow(u) {
-		t.addConsts(u.From)
+	if isHeadRow(u) {
+		t.addHead(u.From)
+		return
+	}
+	if p, in := t.constsBlock(u); in {
+		t.editConst(p, u)
+		t.edited()
+		return
+	}
+	if isOpsHead(t.s.Lines()[u.From]) {
+		t.info("ops: is fixed: a adds an operator below it, e on one edits it")
 		return
 	}
 	t.beginEdit(u.From, u.To, t.s.Lines()[u.From:u.To], false)
@@ -469,11 +648,25 @@ func (t *tui) extend() {
 		t.add(true)
 		return
 	}
-	if isDefsRow(u) {
-		t.addConsts(u.From)
+	if isHeadRow(u) {
+		t.addHead(u.From)
 		return
 	}
-	t.beginEdit(u.From, u.To, t.s.Lines()[u.From:u.To], false)
+	if isOpsHead(t.s.Lines()[u.From]) {
+		t.add(true) // an operator below it
+		return
+	}
+	if p, in := t.constsBlock(u); in {
+		t.editConst(p, u) // a new constant after the focused one
+	} else {
+		t.beginEdit(u.From, u.To, t.s.Lines()[u.From:u.To], false)
+	}
+	if u.From == t.from {
+		// after the last value line, past its ''' text if it has one
+		if i := t.ed.lastValue(); i > 0 {
+			t.ed.row, t.ed.col = i, len(t.ed.rows[i].text)
+		}
+	}
 	switch err := t.ed.addLine(); {
 	case errors.Is(err, errNoOperator):
 		t.add(true) // a comment: a new line after it instead
@@ -494,19 +687,30 @@ func (t *tui) add(after bool) {
 	u, ok := t.focused()
 	if !ok {
 		at := len(lines) // the chain goes at the end
-		if t.view == lang.DefsSection {
-			// the defs go before the chain, below the comments that open it
-			at = firstOperator(lines)
+		if t.view != lang.ChainSection {
+			at = t.headAt(lines)
 		}
 		t.beginEdit(at, at, nil, true)
 		return
 	}
-	if isDefsRow(u) {
+	if isHeadRow(u) {
 		if after {
-			t.addConsts(u.From)
+			t.addHead(u.From)
 		} else {
 			t.beginEdit(u.From, u.From, nil, true)
 		}
+		return
+	}
+	if p, in := t.constsBlock(u); in && (after || u.From > p.From) {
+		// a new constant after or before the focused one; after the
+		// def: line, the first
+		t.editConst(p, p)
+		at := u.From - p.From
+		if after {
+			at = u.To - p.From
+		}
+		t.ed.insertRow(at, erow{kind: valueRow, indent: t.ed.rows[0].indent + lang.IndentStep})
+		t.edited()
 		return
 	}
 	at, indent := u.From, indentOf(lines[u.From])
@@ -529,17 +733,33 @@ func firstOperator(lines []string) int {
 	return len(lines)
 }
 
-// addConsts starts the defs: block with its first constant at line at. The
-// defs: line is fixed: only constants are typed.
-func (t *tui) addConsts(at int) {
-	t.beginEdit(at, at, []string{spec.KeywordConsts + ":"}, true)
+// constsBeside reports whether def: block p holds a constant besides its
+// part u.
+func (t *tui) constsBeside(p, u lang.Unit) bool {
+	lines := t.s.Lines()
+	for i := p.From + 1; i < p.To; i++ {
+		if (i < u.From || i >= u.To) && !strings.HasPrefix(strings.TrimSpace(lines[i]), "#") && strings.TrimSpace(lines[i]) != "" && indentOf(lines[i]) == indentOf(lines[p.From])+lang.IndentStep {
+			return true
+		}
+	}
+	return false
 }
 
-// onlyWithConsts refuses an action on the defs: row that is not written
-// yet.
-func (t *tui) onlyWithConsts() bool {
-	if u, ok := t.focused(); ok && isDefsRow(u) {
-		t.info("defs: is written with its first constant: e, ⏎ or a adds one")
+// addHead starts the view's def: or ops: at line at with its first
+// constant or operator. The keyword's line is fixed: only what is declared
+// below it is typed.
+func (t *tui) addHead(at int) {
+	t.beginEdit(at, at, []string{headKeyword[t.view] + ":"}, true)
+}
+
+// headWhat is what a def: or ops: declares.
+var headWhat = map[lang.Section]string{lang.ConstsSection: "constant", lang.OpsSection: "operator"}
+
+// onlyWritten refuses an action on the def: or ops: row that is not
+// written yet.
+func (t *tui) onlyWritten() bool {
+	if u, ok := t.focused(); ok && isHeadRow(u) {
+		t.info(fmt.Sprintf("%s: is written with its first %s: e, ⏎ or a adds one", headKeyword[t.view], headWhat[t.view]))
 		return true
 	}
 	return false
@@ -557,14 +777,20 @@ func (t *tui) beginEdit(from, to int, lines []string, fresh bool) {
 
 // remove deletes the focused unit.
 func (t *tui) remove() tea.Cmd {
-	if t.onlyWithConsts() {
+	if t.onlyWritten() {
 		return nil
 	}
-	u, ok := t.focused()
+	u, ok := t.target()
 	if !ok {
 		return nil
 	}
 	lines := t.s.Lines()
+	if p, in := t.constsBlock(u); in && u != p && !t.constsBeside(p, u) {
+		u = p // its last constant: def: goes with it
+	}
+	if _, b, ok := declOf(lines, u.From); ok && len(decls(lines, b)) == 1 {
+		u = b // its last operator: ops: goes with it
+	}
 	next := append(append([]string{}, lines[:u.From]...), lines[u.To:]...)
 	if err := t.s.Set(next); err != nil {
 		t.fail(err)
@@ -578,10 +804,10 @@ func (t *tui) remove() tea.Cmd {
 // toggleComment comments the focused unit out, all its lines and the
 // sub-chain below it, or puts them back.
 func (t *tui) toggleComment() tea.Cmd {
-	if t.onlyWithConsts() {
+	if t.onlyWritten() {
 		return nil
 	}
-	u, ok := t.focused()
+	u, ok := t.target()
 	if !ok {
 		return nil
 	}
@@ -627,10 +853,10 @@ func (t *tui) undo(do func() bool, nothing string) tea.Cmd {
 
 // reindent moves the focused unit one level in or out.
 func (t *tui) reindent(deeper bool) tea.Cmd {
-	if t.onlyWithConsts() {
+	if t.onlyWritten() {
 		return nil
 	}
-	u, ok := t.focused()
+	u, ok := t.target()
 	if !ok {
 		return nil
 	}
@@ -935,7 +1161,11 @@ func (t *tui) commit() tea.Cmd {
 	t.mode, t.menu = focusMode, nil
 	if cmd != nil || t.kept {
 		t.msg = ""
-		t.reveal(t.from)
+		at := t.from
+		if t.ed.rows[0].fixed {
+			at += t.ed.lineOf(t.ed.row) // the constant edited last
+		}
+		t.reveal(at)
 	}
 	return cmd
 }
@@ -943,14 +1173,15 @@ func (t *tui) commit() tea.Cmd {
 // --- move mode
 
 func (t *tui) startMove(copying bool) {
-	if t.onlyWithConsts() {
+	if t.onlyWritten() {
 		return
 	}
-	u, ok := t.focused()
+	u, ok := t.target()
 	if !ok {
 		return
 	}
-	t.work, t.moving = t.s.Lines(), u
+	_, _, decl := declOf(t.s.Lines(), u.From)
+	t.work, t.moving, t.movingDecl = t.s.Lines(), u, decl
 	if copying {
 		dup := append([]string{}, t.work[u.From:u.To]...)
 		t.work = append(t.work[:u.To], append(dup, t.work[u.To:]...)...)
@@ -991,9 +1222,20 @@ func (t *tui) moveBy(n int) {
 	// only the units of the view count: the block goes past hidden ones
 	shown := t.inView(rest)
 	var units []lang.Unit
-	for _, u := range lang.UnitsOf(rest) {
+	for _, u := range splitConsts(rest, lang.UnitsOf(rest)) {
 		if shown[u.From] {
 			units = append(units, u)
+		}
+	}
+	if t.movingDecl {
+		// a declaration goes past the others, in its ops: block
+		units = nil
+		for i, l := range rest {
+			if isOpsHead(l) {
+				b, _ := opsBlock(rest, i)
+				units = decls(rest, b)
+				break
+			}
 		}
 	}
 	// the index in units before which the block sits now

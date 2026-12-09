@@ -12,6 +12,7 @@ import (
 	"io"
 	"sort"
 	"time"
+	"unicode"
 
 	"github.com/mrechtien/fluent-shell-commands/stream"
 )
@@ -213,6 +214,10 @@ func (r *Registry) Register(defs ...Def) error {
 	for _, d := range defs {
 		if d.Name == "" || d.Build == nil {
 			return fmt.Errorf("operation %q: name and Build are required", d.Name)
+		}
+		if d.Name == "true" || d.Name == "false" || !unicode.IsLetter(rune(d.Name[0])) {
+			// so that a constant's value is never taken for an operator
+			return fmt.Errorf("operation %q: an operator name starts with a letter and is not true or false, which are values", d.Name)
 		}
 		if _, dup := r.defs[d.Name]; dup {
 			return fmt.Errorf("operation %q is already registered", d.Name)

@@ -44,7 +44,7 @@ responsibilities apart: data, code and shell lines never mix.
 
 | Input | Operators | The text after the colon is |
 |---|---|---|
-| Values | `values`, `range`, `read`, `join`, `split`, `limit`, `skip`, `last`, `defs` | a list of literal values, split at `;`. Values are never expressions. |
+| Values | `values`, `range`, `read`, `join`, `split`, `limit`, `skip`, `last`, `def` | a list of literal values, split at `;`. Values are never expressions. |
 | Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
 | Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
 
@@ -53,7 +53,7 @@ takes as a value, compute it with `map` first. For example, a range up to a
 constant:
 
 ```
-map: 1..defs.n
+map: 1..def.n
 flatten
 ```
 
@@ -88,14 +88,16 @@ Values come in three forms:
 
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operators that take several values have `- ` lines: `values`, `read`, `set`,
-`fromjson`, `fromyaml`, `select`, `defs:`, `ops:` and calls of declared operators with
-params. An operator that takes one value (`map`, `filter`, `exec`, `limit`,
+`fromjson`, `fromyaml`, `select` and calls of declared operators with
+params. `def:` and `ops:` are sections, not operators: they stand alone on
+their line, with each declaration on its own line below them. An operator that takes one value (`map`, `filter`, `exec`, `limit`,
 ...) takes it after the colon, or as a block opened there (`exec: '''`); one
 that takes none (`count`, `flatten`, ...) has nothing after its colon. A
 `"double-quoted"` value is a string with Go escapes (`"\n"`), so a separator
-can be a space: `join: " "`. In data (`values`, constants, `-def`), numbers,
+can be a space: `join: " "`. In data (`values`, `-def`), numbers,
 `true`/`false` and JSON lists or objects are recognized, and anything else is
-the text as written.
+the text as written. Constants are stricter, see
+[Declarations](#declarations).
 
 **Options.** Some operators also take options among their values, written
 `name=value`, with the value read as data. A quoted value is never an option,
@@ -125,26 +127,59 @@ set: ctx.id = it.id
 Two words declare instead of adding an operator to the chain:
 
 ```
-defs:
+def:
     name="value"
-    num=123
+    num=1,234.5
+    debug=false
     home=$HOME
-ops: name; param1; param2
-    ...body, indented...
+    year=exec: date +%Y
+    service=fromyaml: '''
+        name: api
+        ports: [80, 443]
+        '''
+ops:
+    name: param1; param2
+        ...body, indented...
+    other
+        ...
 ```
 
-- `defs` declares constants. Each line indented below it is one `name=value`
-  (the `- ` and single-line forms work too). `$NAME` reads the environment
-  variable `NAME` when the run starts; an unset variable is an error.
-  `sot run -def name=value` overrides a constant, and only declared names can
-  be overridden. Steps read a constant as `defs.<name>` (in a shell line,
-  `$defs_<name>`), everywhere: in the chain, in sub-chains and in defs.
-  Constants are read-only, and they are not in `ctx`.
-- `ops` declares a reusable operator. A chain calls it as `ops.<name>`, so
-  where an operator comes from is always clear: `ops.name: param1 = <expr>`,
-  then `- param2 = <expr>`, each param as an expression on its own line. An
-  operator without params is called as `ops.name` alone. (`def:` and
-  `def.<name>` are the old spelling; they are refused with a hint.)
+- `def` declares constants, once per document (a second `def:` is an
+  error). `def:` stands alone on its line, and each line indented below it
+  is one `name=value`, without `- `; there is no one-line form. The value
+  is one of:
+
+  | Value | Is |
+  |---|---|
+  | `123`, `-1.5`, `1,234.5`, `2e3` | a number. English for now: `.` before the decimals, `,` only between groups of three digits |
+  | `"a string"` | a string, always in double quotes, with Go escapes (`"\t"`) |
+  | `true`, `false` | a boolean |
+  | `[1, 2]`, `{"k": "v"}` | JSON |
+  | `$NAME` | the environment variable `NAME` when the run starts; an unset one is an error |
+  | `exec: date +%Y`, `map: def.n * 2`, `ops.load` | an operator line, which works out the value when the run starts: its one item, or a list of all its items; none is an error |
+  | `fromyaml: '''`, `fromjson: '''`, `exec: '''` | an operator line that opens a `'''` value: the lines below it, up to `'''`, are its text. This is how multi-line YAML, JSON or a script goes into a constant |
+
+  Anything else is an error: an operator name never starts with a digit,
+  and `true` and `false` are values, never operators, so a value can always
+  be told from an operator line. Constants are worked out in the order they
+  are declared, so an operator line reads the constants above it, not those
+  below. A command there has effects like any other: previews ask first.
+  `sot run -def name=value` overrides a constant (its operator line then
+  does not run), and only declared names can be overridden; there,
+  quotes are optional. Steps read a constant as `def.<name>` (in a shell line,
+  `$def_<name>`), everywhere: in the chain, in sub-chains and in declared
+  operators.
+  Constants are read-only, and they are not in `ctx`. (`defs:` and
+  `defs.<name>` are the old spelling; they are refused with a hint.)
+- `ops` declares reusable operators. `ops:` stands alone, once per document;
+  each operator is declared on a line indented below it, `name: param1;
+  param2` (or `name` without params), with its body indented below that.
+  There are no short forms: `ops: name; params` is refused with a hint, and
+  the params go on the declaration's line, not on `- ` lines. A chain
+  calls an operator as `ops.<name>`, so where an operator comes from is
+  always clear: `ops.name: param1 = <expr>`, then `- param2 = <expr>`, each
+  param as an expression on its own line. An operator without params is
+  called as `ops.name` alone.
 
 A step that reads a constant or calls an operator that is not declared is an
 error, found before anything runs: `sot check` and `sot run` refuse the
@@ -162,8 +197,8 @@ Every step sees three names:
   per item. It starts empty (in a declared operator: with its params) and holds whatever
   `set` puts there. Every step of the chain shares it, so what `set` puts in
   `ctx` for one item, the next items see.
-- `defs`: the constants declared under `defs:`, read-only and the same in
-  every chain and declared operator: `defs.size`. `set: defs.size = ...` is an error.
+- `def`: the constants declared under `def:`, read-only and the same in
+  every chain and declared operator: `def.size`. `set: def.size = ...` is an error.
 
 `ctx.name` reads a value, and `set` writes one with the same notation:
 
@@ -187,7 +222,7 @@ map: {"counts": ctx.seen, "order": ctx.order}
 Reading `ctx.name` when there's no `name` in `ctx` is an error, so a typo or
 a value from outside the current scope can't go unnoticed. `ctx?.name` reads
 an optional value (nil when missing), for example
-`ctx?.limit ?? 10`. The same holds for `defs.name` and `defs?.name`.
+`ctx?.limit ?? 10`. The same holds for `def.name` and `def?.name`.
 
 What `set` can write:
 
@@ -205,8 +240,8 @@ What `set` can write:
 - **Lines run in order:** each `- ` line sees what the lines before it set.
 - **Always `ctx.<name>`:** a ctx name is written the same way when set as
   when read, so `set: id = ...` is an error (write `set: ctx.id = ...`).
-  `it`, `ctx` and `defs` are reserved names, so `set: it = ...`, `ctx.it`
-  and a constant named `defs` are errors too, and `it` always means the item.
+  `it`, `ctx` and `def` are reserved names, so `set: it = ...`, `ctx.it`
+  and a constant named `def` are errors too, and `it` always means the item.
 - **Values never change in place:** setting inside a list or map copies it.
   So a value from the item (`set: ctx.m = it`, then `ctx.m.a = 1`) changes in
   `ctx` only, never in the item.
@@ -267,8 +302,9 @@ fresh, empty `ctx`.
 ## Declared operators (ops)
 
 ```
-ops: times; factor
-    map: it * ctx.factor
+ops:
+    times: factor
+        map: it * ctx.factor
 
 range: 1..3
 ops.times: factor = it + 1
@@ -277,7 +313,7 @@ ops.times: factor = it + 1
 A call passes the caller's item value as `it`. Each call gets a new `ctx`
 holding only the params, each evaluated as an expression in the caller's
 view. The operator can't see the caller's `ctx`, and nothing it sets comes
-back out; the constants (`defs.<name>`) it reads like any step. Declared
+back out; the constants (`def.<name>`) it reads like any step. Declared
 operators can call each other, as `ops.<name>` too, but not themselves. One
 can't take the name of a builtin, and calling one without `ops.` is an
 error.
@@ -292,8 +328,8 @@ error.
   `'''` block.
 - **Input:** the item's value, as text, is the command's stdin.
 - **Environment:** `it`, every `ctx` value and every constant (as
-  `defs_<name>`) are environment variables:
-  `exec: curl -sf "$defs_api/users/$it" | jq .name`. The shell does the
+  `def_<name>`) are environment variables:
+  `exec: curl -sf "$def_api/users/$it" | jq .name`. The shell does the
   quoting, so a value can't change the command line.
 - **Output:** stdout becomes the item's new value, with a single trailing
   newline removed. Use `lines`, `split`, `fromjson` or `fromyaml` to
@@ -514,27 +550,47 @@ the ctx values the chain set:
 
 The editor works on units. A unit is an operator line together with the
 lines that belong to it: its `- ` value lines (with the notes between them),
-its `'''` value, and under `defs:` the constant lines. A unit is focused,
-edited, moved, copied and deleted as a whole: moving an operator moves its
-value lines with it. Other lines (notes, blank lines) are units of their own.
+and its `'''` value. A unit is focused, edited, moved, copied and deleted
+as a whole: moving an operator moves its value lines with it. Other lines
+(notes, blank lines) are units of their own. A `def:` block is the
+exception: its `def:` line and each constant, with its `'''` value, are
+units of their own (see Views).
 The editor has three modes.
 
 **Views.** The editor shows one part of the document at a time: F2 the
-chain (where it starts), F3 the declarations, that is `defs:` with its
-constants and each `ops:` with its body. Comments and blank lines go with
-the line below them, so a file's opening comment shows with whatever comes
-first. Hidden lines are one dim row, such as `⋯ 5 lines of the defs (F3)`;
-line numbers stay those of the file. The keys act on the units of the view:
-the focus steps through them, and a move goes past them only. A line added
-or moved that belongs to the other part switches the view, with a message.
-Without constants, the defs view shows a
-`defs:` row of its own, above the first operator and below the comments
+chain (where it starts), F3 the operator declarations (each `ops:` with its
+body), F4 the constants (`def:`). Comments and blank lines go with the line
+below them, so a file's opening comment shows with whatever comes first.
+Hidden lines are one dim row for each part, such as `⋯ 3 lines of def:
+(F4)` or `⋯ 2 lines of the chain (F2)`; line numbers stay those of the
+file. The keys act on the units of the view: the focus steps through them,
+and a move goes past them only. A line added or moved that belongs to
+another part switches the view, with a message.
+In F3 the `ops:` line is fixed: e on it does not edit it, a adds an
+operator below it, and d, #, m and Tab act on the whole block. On an
+operator declared under it, d, # and m take its body along (the last one
+deleted takes `ops:` with it), and a move goes past the other operators. A
+new line after an operator without a body starts at its body's level,
+one after `ops:` at the level of the operators. Without operators, the
+view shows an `ops:` row of its own, below `def:` and before the chain,
+which works like the `def:` row below.
+In F4 the focus steps through the `def:` line and each constant, with its
+`'''` value. On a constant, e or Enter edits the `def:` block with the
+cursor on it; a, A and Shift-Enter add a constant after or before it; d
+deletes it (the last one takes `def:` with it); m moves it among the
+constants. On the `def:` line, d, #, m and Tab act on the whole block, and a
+adds the first constant.
+Without constants, the def: view shows a
+`def:` row of its own, above the first operator and below the comments
 that open the file: e, Enter or a on it starts its first constant, and the
-`defs:` line is written with it. Opening the view alone changes nothing.
-When a `defs:` unit is edited, the `defs:` line is fixed: the cursor only
+`def:` line is written with it. Opening the view alone changes nothing.
+When a `def:` unit is edited, the `def:` line is fixed: the cursor only
 goes to its constants, and the last constant line cannot be removed. A
-`defs:` left without constants goes away. F1 shows the keys, like `?`. F2 and F3 work
-in focus mode; an edit or a move ends first.
+`def:` left without constants goes away. Below the document, the def: view
+shows the constants' values instead of the chain's items, in their order:
+`name = value`, strings in quotes, and for one an operator line works out,
+which operator and line. F1 shows the keys, like `?`. F2 to F4 work in
+focus mode; an edit or a move ends first.
 
 **Focus.** One unit is highlighted with `▸`. Keys act on it:
 
@@ -543,7 +599,7 @@ in focus mode; an edit or a move ends first.
 | ↑ ↓ (k j), Home End (g G), PgUp PgDn | move the focus |
 | e, Enter | edit the unit |
 | a, A | add a line after or before it. After a unit, the new line starts at the level of the operator above it. |
-| Shift-Enter (Alt-Enter) | edit the unit with a new line at its end: a `- ` value line, or a line of its `'''` text. Only for operators that take several values; after a note, a new line instead. |
+| Shift-Enter (Alt-Enter) | edit the unit with a new line at its end: a `- ` value line (after the last one's `'''` text, if it has one), or for an operator whose own value is a `'''` text, a line of it. Only for operators that take several values; after a note, a new line instead. On a constant, a new constant after it. |
 | d | delete it |
 | # | comment it out: all its lines, and the sub-chain indented below it (which would otherwise belong to the operator above). The commented-out lines stay one unit, and `#` again puts them back. |
 | m | move it: ↑↓ move it past other units, Tab and Shift-Tab change its level, Enter accepts, Esc puts it back. While moving, it shows as `[ line ]`. |
@@ -553,7 +609,7 @@ in focus mode; an edit or a move ends first.
 | y, n | allow or refuse a command with effects in previews, when the preview asks |
 | Ctrl-S, Ctrl-R | save; run the document for real in the terminal (Enter comes back) |
 | `:` | a command: `:w [file]`, `:load <file>`, `:effects ask\|on\|off`, `:run`, `:clear`, `:q`, `:q!` |
-| F1 (?), F2, F3 | the keys; the chain; the defs |
+| F1 (?), F2, F3, F4 | the keys; the chain; `ops:`; `def:` |
 | q | quit (with unsaved changes, press q twice) |
 
 **Edit.** The unit gets room above and below. A hint under the line says
@@ -569,7 +625,7 @@ indentation relative to each other.
 |---|---|
 | Enter | accept. Right after `: '''` or `- '''` whose text is not there yet, it opens the text instead, with its closing `'''`. |
 | Esc | cancel: the document stays as it was when the edit began, or when Shift-Enter last added a line |
-| Shift-Enter (Alt-Enter) | add a line to the unit: in a `'''` text (or on the line that opens it), a new line of the text, splitting the line at the cursor; anywhere else, a new `- ` value line below (under `defs:`, a constant line). What is there is accepted first, so Esc later drops only the new line. Before a value line it must be valid, otherwise the error shows and the cursor stays; an operator that takes no values (`count`, `flatten`, ...) gets none, and one that takes one value (`map`, `filter`, ...) takes it on its line. A value line left empty is dropped when accepting. |
+| Shift-Enter (Alt-Enter) | add a line to the unit: in a `'''` text, a new line of the text, splitting the line at the cursor; on an operator line that opens a `'''` text, its first line; anywhere else, a new `- ` value line below (under `def:`, a constant line), after the `'''` text of the value or constant the cursor is on. What is there is accepted first, so Esc later drops only the new line. Before a value line it must be valid, otherwise the error shows and the cursor stays; an operator that takes no values (`count`, `flatten`, ...) gets none, and one that takes one value (`map`, `filter`, ...) takes it on its line. A value line left empty is dropped when accepting. |
 | Tab | complete, like `.` (see below): on a new, empty line the operators, then an operator name, a ctx name, a shell word. A single candidate is inserted; several are listed after inserting what they share. Where there is nothing to complete and no text before the cursor, indent: the unit one level in. In a `'''` text's leading blanks, indent the line. |
 | Shift-Tab | the unit one level out; in a `'''` text, the line |
 | ← → ↑ ↓, Home End (Ctrl-A Ctrl-E), Alt-← Alt-→ | move the cursor; Home goes to the text after the indentation first |
@@ -588,15 +644,19 @@ by kind, has descriptions, and also offers the declared operators (as
 call. After `ctx`, `.` is typed as usual
 and lists the ctx names known there: the names `set` binds in the steps
 above, in the same chain and the chains around it, and inside a declared operator only its
-params and sets. After `defs`, it lists the constants. In a list, Tab, Shift-Tab and the
+params and sets. After `def`, it lists the constants. In a list, Tab, Shift-Tab and the
 arrows step through the candidates, Enter takes one and Esc closes it.
 
 **`$` lists the constants.** In an expression (`map`, `filter`, the value
 of `set`, an `ops.<name>` call's `param = ...`), `$` lists the constants declared
-under `defs:` anywhere in the document, with their values; taking one
-writes `defs.<name>` in place of the `$`. Typing on filters the list
+under `def:` anywhere in the document, with their values; taking one
+writes `def.<name>` in place of the `$`. Typing on filters the list
 (`$si`). Within a string literal, `$` is just typed. In a shell line, `$`
-lists `$it`, the ctx names and the constants as `$defs_<name>`.
+lists `$it`, the ctx names and the constants as `$def_<name>`.
+
+**Constant lines.** In a `def:` line, after `name=`, an operator line is
+completed like one in the chain (`n=ex` and Tab gives `n=exec: `); for a
+literal value, the hint lists what a value can be.
 
 **Shell lines.** In `exec`'s shell line, once its text has
 begun, and in the lines of an `exec` `'''` value, Tab completes the way a
@@ -660,7 +720,7 @@ sub-chains and declared operators run once per item.
 
 **Errors.** Every step is built when the document is loaded. Unknown
 operators, wrong value counts, invalid expressions, references to anything
-but `it`, `ctx` and `defs`, constants and operators that are not declared,
+but `it`, `ctx` and `def`, constants and operators that are not declared,
 missing params and operators that call themselves all fail before anything
 runs, with a line number. Runtime errors name the step that failed.
 

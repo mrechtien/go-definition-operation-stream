@@ -98,7 +98,7 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	vars := varFlags{}
-	fs.Var(vars, "def", "override a constant from defs:, name=value (repeatable)")
+	fs.Var(vars, "def", "override a constant from def:, name=value (repeatable)")
 	// accept flags before and after the file
 	var positional []string
 	for len(args) > 0 {

@@ -15,7 +15,7 @@ type rowKind int
 const (
 	// opRow is the operator line.
 	opRow rowKind = iota
-	// valueRow is a `- ` value line of the operator (under defs:, a
+	// valueRow is a `- ` value line of the operator (under def:, a
 	// name=value line).
 	valueRow
 	// contentRow is a line of a block value's text.
@@ -33,8 +33,8 @@ type erow struct {
 	indent int
 	dash   bool
 	text   []rune
-	// fixed is set on a defs: line: it heads its constants and is not
-	// edited
+	// fixed is set on a def: or ops: line: it heads its constants or
+	// operators and is not edited
 	fixed bool
 }
 
@@ -78,7 +78,7 @@ func newEditor(lines []string) editor {
 	rows := []erow{{kind: opRow, indent: ind, text: []rune(strings.TrimLeft(first, " "))}}
 	name, _, _ := strings.Cut(strings.TrimSpace(first), ":")
 	consts := strings.TrimSpace(name) == spec.KeywordConsts
-	rows[0].fixed = strings.TrimSpace(first) == spec.KeywordConsts+":"
+	rows[0].fixed = strings.TrimSpace(first) == spec.KeywordConsts+":" || strings.TrimSpace(first) == spec.KeywordOperator+":"
 	// content reads the lines of a block value from line i on, up to its
 	// closing ''', keeping their indentation relative to each other.
 	content := func(i, base int) int {
@@ -120,12 +120,16 @@ func newEditor(lines []string) editor {
 			}
 		case consts:
 			rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep, text: []rune(t)})
+			if lang.OpenBlock(t) {
+				i = content(i, ind+2*lang.IndentStep) // name=op: ''' and its text
+			}
 		default:
 			rows = append(rows, erow{kind: noteRow, indent: indentOf(l), text: []rune(strings.TrimLeft(l, " "))})
 		}
 	}
 	if rows[0].fixed && len(rows) == 1 {
-		// a defs: line alone: room for its first constant
+		// a def: or ops: line alone: room for its first constant or
+		// operator
 		rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep})
 	}
 	e := editor{rows: rows}
@@ -159,7 +163,7 @@ func (e *editor) lines() []string {
 		out = append(out, strings.TrimRight(r.String(), " "))
 	}
 	if len(out) == 1 && e.rows[0].fixed {
-		return nil // a defs: line without constants is not kept
+		return nil // a def: line without constants is not kept
 	}
 	return out
 }
@@ -253,7 +257,7 @@ func (e *editor) removeRow() {
 		e.row--
 	}
 	if !e.editable(e.row) {
-		e.down() // below a defs: line
+		e.down() // below a def: line
 	}
 	e.col = min(e.col, len(e.cur().text))
 }
@@ -387,8 +391,10 @@ func (e *editor) expand(i int) {
 }
 
 // addLine adds a line to the unit below the cursor's: within a block value
-// (or on the line that opens it), a line of its text; otherwise a value
-// line of the operator, if it takes values.
+// (or on the line that opens it, while its text is not there), a line of
+// its text; on an operator line that opens one, its first line; otherwise a
+// value line of the operator, if it takes values, after the cursor's value
+// and its text.
 func (e *editor) addLine() error {
 	r := e.cur()
 	switch {
@@ -404,6 +410,18 @@ func (e *editor) addLine() error {
 			e.expand(e.row)
 			return nil
 		}
+		if r.kind == valueRow {
+			// the value's text is there: the next value after it
+			j := e.row + 1
+			for j < len(e.rows) && e.rows[j].kind == contentRow {
+				j++
+			}
+			if j < len(e.rows) && e.rows[j].kind == closerRow {
+				j++
+			}
+			e.insertRow(j, erow{kind: valueRow, indent: r.indent, dash: r.dash})
+			return nil
+		}
 		e.openRow(erow{kind: contentRow, indent: e.rows[e.row+1].indent})
 	default:
 		op := e.rows[0]
@@ -411,6 +429,9 @@ func (e *editor) addLine() error {
 		name = strings.TrimSpace(name)
 		if !spec.ValidOperator(name) {
 			return errNoOperator // a comment, a blank line
+		}
+		if op.fixed && name == spec.KeywordOperator {
+			return errors.New("an operator's body goes on lines of its own: ⏎ accepts it, then a adds them below it")
 		}
 		if e.valueLines != nil {
 			if err := e.valueLines(name); err != nil {
@@ -421,6 +442,34 @@ func (e *editor) addLine() error {
 		e.openRow(erow{kind: valueRow, indent: op.indent + lang.IndentStep, dash: !consts})
 	}
 	return nil
+}
+
+// lastValue returns the last value line (or constant), or 0 if there is
+// none.
+func (e *editor) lastValue() int {
+	for i := len(e.rows) - 1; i > 0; i-- {
+		if e.rows[i].kind == valueRow {
+			return i
+		}
+	}
+	return 0
+}
+
+// insertRow puts r in at row i and moves the cursor to it.
+func (e *editor) insertRow(i int, r erow) {
+	e.rows = append(e.rows[:i], append([]erow{r}, e.rows[i:]...)...)
+	e.row, e.col = i, len(r.text)
+}
+
+// lineOf returns the line of the unit that row i is written to.
+func (e *editor) lineOf(i int) int {
+	n := 0
+	for _, r := range e.rows[:i] {
+		if r.kind != valueRow || strings.TrimSpace(string(r.text)) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // completing is the line completion reads for the cursor's row, up to the
@@ -436,6 +485,14 @@ func (e *editor) completing() string {
 	head := strings.Repeat(" ", op.indent) + strings.TrimSpace(name) + ": "
 	if r.kind == valueRow {
 		return head + e.typed()
+	}
+	if op.fixed {
+		// a line of a constant's ''' value: read after the constant's line
+		for i := e.row - 1; i > 0; i-- {
+			if e.rows[i].kind == valueRow {
+				return e.rows[i].String() + "\n" + string(r.text[:e.col])
+			}
+		}
 	}
 	return head + `'''` + "\n" + string(r.text[:e.col])
 }

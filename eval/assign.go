@@ -126,7 +126,7 @@ func parseTarget(lhs string) (*Assignment, error) {
 				return wrong("it is read-only; use map to change the item")
 			}
 			if root == Defs {
-				return wrong("defs are constants, read-only: declare them under defs:, or set a ctx name instead")
+				return wrong("defs are constants, read-only: declare them under def:, or set a ctx name instead")
 			}
 			if root != Ctx {
 				return wrong(fmt.Sprintf("write %s.%s: a ctx name is always written %s.<name>, as when it is read", Ctx, lhs, Ctx))

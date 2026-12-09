@@ -44,7 +44,7 @@ func (m *tui) do(cmd tea.Cmd) {
 }
 
 // press sends keys: names such as "enter", "alt+enter", "esc", "up",
-// "tab", "shift+tab", "backspace", "f1".."f3", or text to type.
+// "tab", "shift+tab", "backspace", "f1".."f4", or text to type.
 func (m *tui) press(keys ...string) {
 	special := map[string]tea.KeyPressMsg{
 		"enter":     {Code: tea.KeyEnter},
@@ -55,9 +55,11 @@ func (m *tui) press(keys ...string) {
 		"tab":       {Code: tea.KeyTab},
 		"shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift},
 		"backspace": {Code: tea.KeyBackspace},
+		"end":       {Code: tea.KeyEnd},
 		"f1":        {Code: tea.KeyF1},
 		"f2":        {Code: tea.KeyF2},
 		"f3":        {Code: tea.KeyF3},
+		"f4":        {Code: tea.KeyF4},
 	}
 	for _, k := range keys {
 		if msg, ok := special[k]; ok {
@@ -438,52 +440,50 @@ func wantScreen(t *testing.T, m *tui, want []string, not []string) {
 }
 
 func TestTUIViews(t *testing.T) {
-	m := newTestTUI(t, "# header", "defs:", "    size=3", "ops: twice", "    map: it * 2", "range: 1..3", "ops.twice")
-	wantScreen(t, m, []string{"F2 CHAIN", "⋯ 5 lines of the defs (F3)", "6  range: 1..3", "7  ops.twice"}, []string{"size=3", "ops: twice"})
-	if u, _ := m.focused(); u.From != 5 {
+	m := newTestTUI(t, "# header", "def:", "    size=3", "ops:", "    twice", "        map: it * 2", "range: 1..3", "ops.twice")
+	wantScreen(t, m, []string{"F2 CHAIN", "⋯ 3 lines of def: (F4)", "⋯ 3 lines of ops: (F3)", "7  range: 1..3", "8  ops.twice"}, []string{"size=3", "    twice"})
+	if u, _ := m.focused(); u.From != 6 {
 		t.Errorf("the focus starts on the chain: line %d", u.From+1)
 	}
 	m.press("f3")
-	wantScreen(t, m, []string{"F3 DEFS", "1  # header", "3      size=3", "4  ops: twice", "⋯ 2 lines of the chain (F2)"}, []string{"range: 1..3"})
-	m.press("G")
-	if u, _ := m.focused(); u.From != 4 {
-		t.Errorf("G goes to the last line of the defs: line %d", u.From+1)
+	wantScreen(t, m, []string{"F3 OPS", "⋯ 3 lines of def: (F4)", "4  ops:", "5      twice", "⋯ 2 lines of the chain (F2)"}, []string{"range: 1..3", "size=3"})
+	m.press("f4")
+	wantScreen(t, m, []string{"F4 DEF", "1  # header", "3      size=3", "⋯ 3 lines of ops: (F3)", "⋯ 2 lines of the chain (F2)"}, []string{"range: 1..3", "    twice"})
+	m.press("f3", "G")
+	if u, _ := m.focused(); u.From != 5 {
+		t.Errorf("G goes to the last line of ops: line %d", u.From+1)
 	}
 	m.press("down")
-	if u, _ := m.focused(); u.From != 4 {
-		t.Errorf("the focus stays in the defs: line %d", u.From+1)
+	if u, _ := m.focused(); u.From != 5 {
+		t.Errorf("the focus stays in ops: line %d", u.From+1)
 	}
 
 	// a line that belongs to the other section switches the view
-	m.press("a", "shift+tab", "map: it + 1", "enter")
-	wantLines(t, m, "# header", "defs:", "    size=3", "ops: twice", "    map: it * 2", "map: it + 1", "range: 1..3", "ops.twice")
-	if m.view != lang.ChainSection || !strings.Contains(m.msg, "line 6 is in the chain") {
+	m.press("a", "shift+tab", "shift+tab", "map: it + 1", "enter")
+	wantLines(t, m, "# header", "def:", "    size=3", "ops:", "    twice", "        map: it * 2", "map: it + 1", "range: 1..3", "ops.twice")
+	if m.view != lang.ChainSection || !strings.Contains(m.msg, "line 7 belongs to the chain, so F2 shows it now") {
 		t.Errorf("view %v, message %q", m.view, m.msg)
 	}
-	m.press("G", "a", "ops: half", "enter")
-	if m.view != lang.DefsSection {
-		t.Errorf("a def typed in the chain shows the defs: %v (%q)", m.view, m.msg)
-	}
 
-	// F1 shows the help, any key closes it; F2 and F3 wait for an edit
+	// F1 shows the help, any key closes it; F2 to F4 wait for an edit
 	m.press("f1")
 	if !m.help {
 		t.Error("F1 shows the help")
 	}
-	m.press("f1", "e", "f2")
-	if m.help || m.view != lang.DefsSection || m.mode != editMode {
+	m.press("f1", "e", "f3")
+	if m.help || m.view != lang.ChainSection || m.mode != editMode {
 		t.Errorf("help %v, view %v, mode %v", m.help, m.view, m.mode)
 	}
-	m.press("esc", "f2")
-	if m.view != lang.ChainSection {
-		t.Errorf("F2 shows the chain: %v", m.view)
+	m.press("esc", "f3")
+	if m.view != lang.OpsSection {
+		t.Errorf("F3 shows ops: %v", m.view)
 	}
 }
 
 func TestTUIDefsRow(t *testing.T) {
 	m := newTestTUI(t, "# my chain", "range: 1..3")
-	m.press("f3")
-	wantScreen(t, m, []string{"▸       defs:   (e, ⏎ or a adds a constant)", "⋯ 2 lines of the chain (F2)"}, nil)
+	m.press("f4")
+	wantScreen(t, m, []string{"▸       def:   (e, ⏎ or a adds a constant)", "⋯ 2 lines of the chain (F2)"}, nil)
 	if m.dirty() {
 		t.Error("showing the defs: row does not change the document")
 	}
@@ -500,13 +500,13 @@ func TestTUIDefsRow(t *testing.T) {
 	m.press("up", "x=1", "esc")
 	wantLines(t, m, "# my chain", "range: 1..3")
 	m.press("a", "n=2", "alt+enter", "m=3", "enter")
-	wantLines(t, m, "# my chain", "defs:", "    n=2", "    m=3", "range: 1..3")
-	wantScreen(t, m, []string{"2  defs:"}, []string{"adds a constant"})
+	wantLines(t, m, "# my chain", "def:", "    n=2", "    m=3", "range: 1..3")
+	wantScreen(t, m, []string{"2  def:"}, []string{"adds a constant"})
 
-	// backspace keeps the cursor off defs:; without constants it goes away
+	// backspace keeps the cursor off def:; without constants it goes away
 	m.press("e", "backspace", "backspace", "backspace", "backspace")
 	if m.ed.row == 0 {
-		t.Fatal("the cursor is on defs:")
+		t.Fatal("the cursor is on def:")
 	}
 	m.press("backspace", "backspace", "backspace", "backspace")
 	if m.ed.row != 1 || len(m.ed.rows) != 2 {
@@ -517,54 +517,169 @@ func TestTUIDefsRow(t *testing.T) {
 }
 
 func TestTUIMovesWithinTheView(t *testing.T) {
-	m := newTestTUI(t, "defs:", "    size=3", "range: 1..3", "ops: twice", "    map: it * 2", "ops.twice")
-	m.press("f3", "m", "down", "down", "enter") // past ops: twice and its body, not past the chain
-	wantLines(t, m, "range: 1..3", "ops: twice", "    map: it * 2", "defs:", "    size=3", "ops.twice")
+	m := newTestTUI(t, "def:", "    size=3", "range: 1..3", "ops:", "    twice", "        map: it * 2", "ops.twice")
+	m.press("f2", "m", "down", "enter") // past ops.twice, not past ops:
+	wantLines(t, m, "def:", "    size=3", "ops:", "    twice", "        map: it * 2", "ops.twice", "range: 1..3")
+
+	// an operator under ops: moves with its body, past the others
+	m = newTestTUI(t, "ops:", "    a", "        map: it", "    b: n", "        map: it * ctx.n", "range: 1..2")
+	m.press("f3", "down", "m", "down", "enter")
+	wantLines(t, m, "ops:", "    b: n", "        map: it * ctx.n", "    a", "        map: it", "range: 1..2")
+
+	// constants move among the constants, def: with its block
+	m = newTestTUI(t, "def:", "    a=1", "    b=2", "range: 1..3")
+	m.press("f4", "down", "m", "down", "enter")
+	wantLines(t, m, "def:", "    b=2", "    a=1", "range: 1..3")
 }
 
 func TestTUIDollarListsConstants(t *testing.T) {
-	m := newTestTUI(t, "defs:", "    size=3", "range: 1..3")
+	m := newTestTUI(t, "def:", "    size=3", "range: 1..3")
 	m.press("G", "a", "map: it * $")
-	if m.menu == nil || len(m.menu.items) != 1 || m.menu.items[0].Value != "defs.size" {
+	if m.menu == nil || len(m.menu.items) != 1 || m.menu.items[0].Value != "def.size" {
 		t.Fatalf("$ lists the constants: %+v", m.menu)
 	}
 	m.press("enter", "enter")
-	wantLines(t, m, "defs:", "    size=3", "range: 1..3", "map: it * defs.size")
+	wantLines(t, m, "def:", "    size=3", "range: 1..3", "map: it * def.size")
 	m.press("a", "exec: echo $")
 	if m.menu == nil || m.menu.items[0].Value != "it" {
 		t.Fatalf("in a shell line, $ lists it and the ctx names: %+v", m.menu)
 	}
 	m.press("down", "enter")
-	if m.ed.text() != "exec: echo $defs_size" {
-		t.Errorf("shell lines read $defs_<name>: %q", m.ed.text())
+	if m.ed.text() != "exec: echo $def_size" {
+		t.Errorf("shell lines read $def_<name>: %q", m.ed.text())
 	}
 }
 
 func TestTUIReportsUndeclared(t *testing.T) {
-	m := newTestTUI(t, "defs:", "    size=3", "ops: twice", "    map: it * 2", "range: 1..3", "map: it * defs.size", "ops.twice")
+	m := newTestTUI(t, "def:", "    size=3", "ops:", "    twice", "        map: it * 2", "range: 1..3", "map: it * def.size", "ops.twice")
 	// renaming a constant in use: kept, and reported
-	m.press("f3", "g", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "backspace", "n=3", "enter")
-	wantLines(t, m, "defs:", "    n=3", "ops: twice", "    map: it * 2", "range: 1..3", "map: it * defs.size", "ops.twice")
-	if !m.isErr || !strings.Contains(m.msg, "line 6: defs.size is not declared") {
+	m.press("f4", "down", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "backspace", "n=3", "enter")
+	wantLines(t, m, "def:", "    n=3", "ops:", "    twice", "        map: it * 2", "range: 1..3", "map: it * def.size", "ops.twice")
+	if !m.isErr || !strings.Contains(m.msg, "line 7: def.size is not declared") {
 		t.Errorf("message %q", m.msg)
 	}
 	// still reported after the next edit, until it is fixed
-	m.press("down", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "double", "enter")
-	if !strings.Contains(m.msg, "defs.size is not declared; line 7: ops.twice is not declared") {
+	m.press("f3", "g", "down", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "double", "enter")
+	if !strings.Contains(m.msg, "def.size is not declared; line 8: ops.twice is not declared") {
 		t.Errorf("message %q", m.msg)
 	}
 	m.press("f2", "G", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "double", "enter")
 	m.press("up", "e", "backspace", "backspace", "backspace", "backspace", "n", "enter")
-	wantLines(t, m, "defs:", "    n=3", "ops: double", "    map: it * 2", "range: 1..3", "map: it * defs.n", "ops.double")
+	wantLines(t, m, "def:", "    n=3", "ops:", "    double", "        map: it * 2", "range: 1..3", "map: it * def.n", "ops.double")
 	if m.msg != "" {
 		t.Errorf("fixed, but: %q", m.msg)
 	}
 }
 
 func TestTUIDefDotListsDefs(t *testing.T) {
-	m := newTestTUI(t, "ops: twice", "    map: it * 2", "range: 1..3")
+	m := newTestTUI(t, "ops:", "    twice", "        map: it * 2", "range: 1..3")
 	m.press("G", "a", "ops.")
 	if m.ed.text() != "ops." || m.menu == nil || m.menu.items[0].Value != "ops.twice" {
 		t.Fatalf("text %q, menu %+v", m.ed.text(), m.menu)
 	}
+}
+
+func TestTUIDefsPageShowsValues(t *testing.T) {
+	m := newTestTUI(t, "def:", "    n=2", "    s=\"a b\"", "    l=values: 1; 2", "range: 1..3")
+	wantScreen(t, m, []string{"preview: 3 items", "= 1"}, []string{"values:"})
+	m.press("f4")
+	wantScreen(t, m, []string{"values: 3 constants", `  n = 2`, `  s = "a b"`, "  l = [1,2]    (values, line 4)"}, []string{"= 3"})
+	m.press("e")
+	wantScreen(t, m, []string{"values: 3 constants", "  l = [1,2]"}, nil)
+}
+
+func TestTUIEditsConstBlocks(t *testing.T) {
+	m := newTestTUI(t, "def:", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    n=2", "values: 1")
+	m.press("f4", "down")
+	if u, _ := m.focused(); u.From != 1 || u.To != 4 {
+		t.Fatalf("the block belongs to its constant: %+v", u)
+	}
+	m.press("down", "e", "up") // from n=2, past the closing line
+	if r := m.ed.cur(); r.kind != contentRow || string(r.text) != "a: 1" {
+		t.Fatalf("the block's line: %+v", m.ed.cur())
+	}
+	m.press("end", "alt+enter", "b: 2", "enter")
+	wantLines(t, m, "def:", "    cfg=fromyaml: '''", "        a: 1", "        b: 2", "        '''", "    n=2", "values: 1")
+	if m.pv.Defs["cfg"] == nil {
+		t.Fatalf("values: %+v (%v)", m.pv.Defs, m.pvErr)
+	}
+	if u, _ := m.focused(); u.From != 1 {
+		t.Errorf("the focus stays on the constant edited: %+v", u)
+	}
+	// a new constant with a block: Enter after ''' opens its text
+	m.press("G", "alt+enter", "s=exec: '''", "enter", "echo hi", "enter")
+	wantLines(t, m, "def:", "    cfg=fromyaml: '''", "        a: 1", "        b: 2", "        '''", "    n=2", "    s=exec: '''", "        echo hi", "        '''", "values: 1")
+}
+
+func TestTUIFocusesConstants(t *testing.T) {
+	m := newTestTUI(t, "def:", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    n=2", "range: 1..2")
+	m.press("f4", "down")
+	wantScreen(t, m, []string{"▸    2      cfg=fromyaml", "▸    4          '''", "     1  def:", "     5      n=2"}, nil)
+
+	// ⇧⏎ on a constant with a ''' value: a new constant after its text
+	m.press("alt+enter")
+	if r := m.ed.cur(); r.kind != valueRow || m.ed.row != 4 {
+		t.Fatalf("row %d: %+v", m.ed.row, r)
+	}
+	m.press("s=\"x\"", "enter")
+	wantLines(t, m, "def:", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
+
+	// a and A add next to the focused constant, after def: the first
+	m.press("g", "a", "f=1", "enter")
+	wantLines(t, m, "def:", "    f=1", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
+	if u, _ := m.focused(); u.From != 1 {
+		t.Errorf("the new constant is focused: %+v", u)
+	}
+	m.press("A", "e=0", "enter")
+	wantLines(t, m, "def:", "    e=0", "    f=1", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
+
+	// d deletes the constant; the last one takes def: with it
+	m.press("down", "down", "d")
+	wantLines(t, m, "def:", "    e=0", "    f=1", "    s=\"x\"", "    n=2", "range: 1..2")
+	m = newTestTUI(t, "def:", "    n=2", "range: 1..2")
+	m.press("f4", "down", "d")
+	wantLines(t, m, "range: 1..2")
+}
+
+func TestTUIAddsOps(t *testing.T) {
+	m := newTestTUI(t, "def:", "    n=1", "range: 1..3")
+	m.press("f3")
+	wantScreen(t, m, []string{"F3 OPS", "▸       ops:   (e, ⏎ or a adds an operator)", "⋯ 2 lines of def: (F4)"}, nil)
+	if m.dirty() {
+		t.Error("showing the ops: row does not change the document")
+	}
+	m.press("d")
+	if !strings.Contains(m.msg, "ops: is written with its first operator") {
+		t.Errorf("d on the ops: row: %q", m.msg)
+	}
+
+	// ops: is fixed: the edit starts on its first operator, below def:
+	m.press("a")
+	if m.ed.row != 1 || !m.ed.rows[0].fixed {
+		t.Fatalf("row %d, rows %+v", m.ed.row, m.ed.rows)
+	}
+	if !strings.Contains(m.hint, "declares an operator under ops:") {
+		t.Errorf("hint %q", m.hint)
+	}
+	m.press("x: n", "enter")
+	wantLines(t, m, "def:", "    n=1", "ops:", "    x: n", "range: 1..3")
+	if u, _ := m.focused(); u.From != 3 || m.view != lang.OpsSection {
+		t.Errorf("the operator is focused: %+v, view %v", u, m.view)
+	}
+	// its body goes below it, the next operator at its level
+	m.press("a", "map: it * ctx.n", "enter")
+	wantLines(t, m, "def:", "    n=1", "ops:", "    x: n", "        map: it * ctx.n", "range: 1..3")
+	m.press("a", "shift+tab", "y", "enter", "a", "count", "enter")
+	wantLines(t, m, "def:", "    n=1", "ops:", "    x: n", "        map: it * ctx.n", "    y", "        count", "range: 1..3")
+
+	// e on ops: does not edit it; d deletes an operator with its body,
+	// the last one ops: with it
+	m.press("g", "e")
+	if m.mode != focusMode || !strings.Contains(m.msg, "ops: is fixed") {
+		t.Errorf("mode %v, message %q", m.mode, m.msg)
+	}
+	m.press("down", "d")
+	wantLines(t, m, "def:", "    n=1", "ops:", "    y", "        count", "range: 1..3")
+	m.press("d")
+	wantLines(t, m, "def:", "    n=1", "range: 1..3")
 }

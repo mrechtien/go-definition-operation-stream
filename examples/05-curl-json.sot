@@ -6,19 +6,20 @@
 #   sot run examples/05-curl-json.sot -def users=10
 #
 
-defs:
+def:
     api="https://jsonplaceholder.typicode.com"
     users=3
 
-# GET a path below base and parse the JSON answer
-ops: get; base; path
-    exec: curl -sf "$base$path"
-    fromjson
+ops:
+    # GET a path below base and parse the JSON answer
+    get: base; path
+        exec: curl -sf "$base$path"
+        fromjson
 
-map: 1..defs.users
+map: 1..def.users
 flatten
 # params are expressions, one per line
-ops.get: base = defs.api
+ops.get: base = def.api
     - path = "/todos?userId=" + str(it)
 # one item per todo
 flatten

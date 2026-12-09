@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -71,9 +72,16 @@ func New(reg *op.Registry, env op.Env) *Engine {
 
 // Program is a compiled document, ready to run.
 type Program struct {
-	consts    []spec.Const
+	consts    []constant
 	lookupEnv func(string) (string, bool)
 	chain     stream.Stage
+}
+
+// constant is a constant of the document, with the compiled operator line
+// that computes it, if it is computed.
+type constant struct {
+	spec.Const
+	stage stream.Stage
 }
 
 // LoadFile parses and compiles the document at path.
@@ -131,6 +139,21 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 			return nil, err
 		}
 	}
+	consts := make([]constant, len(doc.Consts))
+	for i, k := range doc.Consts {
+		consts[i].Const = k
+		if k.Chain == nil {
+			continue
+		}
+		if _, builtin := c.reg.Lookup(k.Chain.Op); !builtin && !c.isDef(k.Chain.Op) {
+			return nil, fmt.Errorf(`line %d: def: %s: %q is neither a value nor an operator: a string is written in "quotes"`, k.Line, k.Name, k.Chain.Op)
+		}
+		st, _, err := c.step(*k.Chain, nil)
+		if err != nil {
+			return nil, fmt.Errorf("def %s: %w", k.Name, err)
+		}
+		consts[i].stage = located(st, *k.Chain)
+	}
 	chain, err := c.steps(doc.Steps)
 	if err != nil {
 		return nil, err
@@ -139,32 +162,36 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	if err := checkDefs(e.reg, doc); err != nil {
 		return nil, err
 	}
-	return &Program{consts: doc.Consts, lookupEnv: e.env.LookupEnv, chain: chain}, nil
+	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, chain: chain}, nil
 }
 
 // Stream returns the output of the document's chain. overrides replace
 // constants; only declared constants can be overridden. Every run of the
 // stream starts with an empty ctx.
 func (p *Program) Stream(overrides map[string]any) (stream.Stream, error) {
-	defs, err := p.Defs(overrides)
-	if err != nil {
+	if err := p.checkOverrides(overrides); err != nil {
 		return nil, err
 	}
-	return p.Runs(defs, func(int) *eval.Context { return eval.NewContext(nil) }), nil
+	return p.Runs(overrides, func(int, map[string]any) *eval.Context { return eval.NewContext(nil) }), nil
 }
 
-// Runs returns the output of the document's chain, run with the constants
-// defs and the ctx fresh returns. When a step asks to repeat (op.RepeatError), the run stops and a
+// Runs returns the output of the document's chain. It first works out the
+// constants (see Defs), with overrides replacing them, then runs the chain
+// with the ctx fresh returns, which also learns the constants. When a step asks to repeat (op.RepeatError), the run stops and a
 // new one starts from the chain's start with a fresh ctx, as long as the
 // step's limits allow; past them, the stream fails. fresh is called before
 // each run with its number, from 0; what earlier runs emitted is not taken
 // back.
-func (p *Program) Runs(defs map[string]any, fresh func(run int) *eval.Context) stream.Stream {
+func (p *Program) Runs(overrides map[string]any, fresh func(run int, defs map[string]any) *eval.Context) stream.Stream {
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
+		defs, err := p.Defs(ctx, overrides)
+		if err != nil {
+			return err
+		}
 		began := time.Now()
 		repeats := map[string]int{}
 		for run := 0; ; run++ {
-			err := p.Run(defs, fresh(run))(ctx, yield)
+			err := p.Run(defs, fresh(run, defs))(ctx, yield)
 			var r *op.RepeatError
 			if !errors.As(err, &r) {
 				return err
@@ -191,24 +218,33 @@ func plural(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
-// Defs returns the constants a run reads as defs.<name>, with overrides
-// replacing them.
-func (p *Program) Defs(overrides map[string]any) (map[string]any, error) {
+func (p *Program) checkOverrides(overrides map[string]any) error {
 	declared := map[string]bool{}
 	for _, c := range p.consts {
 		declared[c.Name] = true
 	}
 	for _, k := range sortedKeys(overrides) {
 		if !declared[k] {
-			return nil, fmt.Errorf("unknown constant %q: declare it under defs: to make it settable", k)
+			return fmt.Errorf("unknown constant %q: declare it under def: to make it settable", k)
 		}
+	}
+	return nil
+}
+
+// Defs returns the constants a run reads as def.<name>, with overrides
+// replacing them. They are worked out in the order they are declared: a
+// literal is read, an operator line runs (with the constants above it) and
+// its output is the value: its one item, or a list of all of them.
+func (p *Program) Defs(ctx context.Context, overrides map[string]any) (map[string]any, error) {
+	if err := p.checkOverrides(overrides); err != nil {
+		return nil, err
 	}
 	defs := map[string]any{}
 	for _, k := range p.consts {
 		v, overridden := overrides[k.Name]
 		if !overridden {
 			var err error
-			if v, err = p.constValue(k); err != nil {
+			if v, err = p.constValue(ctx, k, defs); err != nil {
 				return nil, err
 			}
 		}
@@ -262,13 +298,36 @@ type StepError struct {
 func (e *StepError) Error() string { return fmt.Sprintf("line %d: %s: %v", e.Line, e.Op, e.Err) }
 func (e *StepError) Unwrap() error { return e.Err }
 
-// constValue reads a constant: $NAME is the environment variable NAME, any
-// other text a literal.
-func (p *Program) constValue(c spec.Const) (any, error) {
-	if name, isEnv := strings.CutPrefix(c.Value, "$"); isEnv && eval.ValidName(name) {
+// constValue works out a constant: an operator line runs, with the
+// constants above it; $NAME is the environment variable NAME; a number may
+// group its digits with , ; any other text is a literal.
+func (p *Program) constValue(ctx context.Context, c constant, above map[string]any) (any, error) {
+	if c.stage != nil {
+		run := c.stage(stream.Items(stream.Item{}))
+		in := eval.WithDefs(eval.WithCtx(ctx, eval.NewContext(nil)), maps.Clone(above))
+		items, err := stream.Collect(in, run)
+		if err != nil {
+			return nil, fmt.Errorf("def %s: %w", c.Name, err)
+		}
+		switch len(items) {
+		case 0:
+			return nil, fmt.Errorf("line %d: def: %s: %s gave no value", c.Line, c.Name, c.Chain.Op)
+		case 1:
+			return items[0].Value, nil
+		}
+		list := make([]any, len(items))
+		for i, it := range items {
+			list[i] = it.Value
+		}
+		return list, nil
+	}
+	if spec.IsNumber(c.Value) {
+		return eval.Literal(strings.ReplaceAll(c.Value, ",", "")), nil
+	}
+	if name, isEnv := strings.CutPrefix(c.Value, "$"); isEnv {
 		v, ok := p.lookupEnv(name)
 		if !ok {
-			return nil, fmt.Errorf("line %d: defs: %s: environment variable %s is not set", c.Line, c.Name, name)
+			return nil, fmt.Errorf("line %d: def: %s: environment variable %s is not set", c.Line, c.Name, name)
 		}
 		return eval.Literal(v), nil
 	}

@@ -26,7 +26,7 @@ func (s *Session) Units() []Unit { return UnitsOf(s.lines) }
 
 // UnitsOf splits lines into units. An operator's unit holds the lines that
 // belong to it and cannot be separated from it: its `- ` value lines, the
-// lines of its block values, and for defs: its constants, with comments and
+// lines of its block values, and for def: its constants, with comments and
 // blank lines between them. A unit commented out by ToggleComment stays one
 // unit. Other lines are units of their own. It works on any lines, also ones
 // that do not parse.
@@ -70,7 +70,7 @@ func unitEnd(lines []string, i int) int {
 		case strings.HasPrefix(next, "-"):
 			end = blockEnd(lines, j)
 		case consts && width(lines[j]) > indent:
-			end = j + 1
+			end = blockEnd(lines, j) // a constant, with its ''' value
 		default:
 			return end
 		}
@@ -375,7 +375,7 @@ const IndentStep = 4
 // lines), that operator's own, then each enclosing level out to 0.
 func (s *Session) Indents() []int {
 	var stack []int // indentation of the operators enclosing the point
-	consts := -1    // indentation of an open defs: block, whose lines are values
+	consts := -1    // indentation of an open def: block, whose lines are values
 	for _, u := range s.Units() {
 		if u.From >= s.point {
 			break
@@ -411,6 +411,14 @@ func (s *Session) Indents() []int {
 // Indent is the indentation a new line at the point starts with: that of
 // the operator above it.
 func (s *Session) Indent() int {
+	if doc, pending, err := spec.ParseDraft(s.textBefore()); err == nil && doc.EndsInOps && pending.Block == 0 {
+		switch {
+		case doc.DefIndent < 0:
+			return IndentStep // the first operator under ops:
+		case len(pending.Defs) > 0 && pending.Defs[len(pending.Defs)-1].Name == doc.EndsInDef:
+			return doc.DefIndent + IndentStep // the body of the operator above
+		}
+	}
 	if levels := s.Indents(); len(levels) > 1 {
 		return levels[1]
 	}

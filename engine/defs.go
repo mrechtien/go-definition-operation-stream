@@ -11,7 +11,7 @@ import (
 	"github.com/mrechtien/fluent-shell-commands/spec"
 )
 
-// UndeclaredError reports constants that steps read but no defs: declares,
+// UndeclaredError reports constants that steps read but no def: declares,
 // and operators that steps call but no ops: declares, such as one that was
 // renamed or removed while still in use.
 type UndeclaredError struct {
@@ -26,6 +26,8 @@ type Ref struct {
 	Line int
 	Name string
 	Op   bool
+	// Below is set when a constant reads one declared below it.
+	Below bool
 }
 
 func (r Ref) String() string {
@@ -40,6 +42,9 @@ func (e *UndeclaredError) Error() string {
 	consts, ops := false, false
 	for i, r := range e.Refs {
 		parts[i] = fmt.Sprintf("line %d: %s is not declared", r.Line, r)
+		if r.Below {
+			parts[i] = fmt.Sprintf("line %d: %s is declared below it: a constant reads only those above it", r.Line, r)
+		}
 		consts, ops = consts || !r.Op, ops || r.Op
 	}
 	var declared []string
@@ -60,9 +65,9 @@ func (e *UndeclaredError) Error() string {
 }
 
 var (
-	// defs.name in an expression; defs?.name may be missing
+	// def.name in an expression; def?.name may be missing
 	exprConst = regexp.MustCompile(`\b` + eval.Defs + `(\??)\.([A-Za-z_][A-Za-z0-9_]*)`)
-	// $defs_name or ${defs_name} in a shell line
+	// $def_name or ${def_name} in a shell line
 	shellConst = regexp.MustCompile(`\$\{?` + eval.ShellDefs + `([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
@@ -80,17 +85,28 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 		defs[o.Name] = true
 		e.Ops = append(e.Ops, o.Name)
 	}
+	check := func(s spec.Step, line int, known map[string]bool) {
+		if called, ok := spec.CalledDef(s.Op); ok && !defs[called] {
+			e.Refs = append(e.Refs, Ref{Line: line, Name: called, Op: true})
+		}
+		for _, name := range constsRead(reg, s) {
+			if !known[name] {
+				e.Refs = append(e.Refs, Ref{Line: line, Name: name, Below: consts[name]})
+			}
+		}
+	}
+	// a constant's operator line reads the constants above it
+	above := map[string]bool{}
+	for _, k := range doc.Consts {
+		if k.Chain != nil {
+			check(*k.Chain, k.Line, above)
+		}
+		above[k.Name] = true
+	}
 	var walk func(steps []spec.Step)
 	walk = func(steps []spec.Step) {
 		for _, s := range steps {
-			if called, ok := spec.CalledDef(s.Op); ok && !defs[called] {
-				e.Refs = append(e.Refs, Ref{Line: s.Line, Name: called, Op: true})
-			}
-			for _, name := range constsRead(reg, s) {
-				if !consts[name] {
-					e.Refs = append(e.Refs, Ref{Line: s.Line, Name: name})
-				}
-			}
+			check(s, s.Line, consts)
 			walk(s.Children)
 		}
 	}
@@ -106,7 +122,7 @@ func checkDefs(reg *op.Registry, doc *spec.Document) error {
 }
 
 // constsRead returns the constants step s reads: in an expression, as
-// defs.<name> outside string literals; in a shell line, as $defs_<name>
+// def.<name> outside string literals; in a shell line, as $def_<name>
 // outside single quotes.
 func constsRead(reg *op.Registry, s spec.Step) []string {
 	texts := append([]string{s.Inline}, s.Values...)

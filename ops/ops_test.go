@@ -44,7 +44,7 @@ func TestCommands(t *testing.T) {
 		{"range down", "range: 3..1", "3|2|1"},
 		{"range step", "range: 0..10..5", "0|5|10"},
 		{"range quoted", `range: "1..2"`, "1|2"},
-		{"computed range", "defs: n=2\nmap: 1..defs.n + 1\nflatten", "1|2|3"},
+		{"computed range", "def:\n    n=2\nmap: 1..def.n + 1\nflatten", "1|2|3"},
 		{"values", `values: a; 1; {"k":"v"}`, `a|1|{"k":"v"}`},
 		{"values long form", "values:\n    - x; y\n    - 2.5", "x; y|2.5"},
 		{"values quoted", `values: "a; b"; "line\n2"; "7"`, "a; b|line\n2|7"},
@@ -193,7 +193,7 @@ func TestBuildErrors(t *testing.T) {
 		"unknown name":           "range: 1..2\nmap: x",
 		"missing expr":           "range: 1..2\nfilter",
 		"too many args":          "range: 1..2\nmap: it\n    - it",
-		"computed bound":         "defs: n=2\nrange: 1..ctx.n",
+		"computed bound":         "def:\n    n=2\nrange: 1..ctx.n",
 		"two exec lines":         "exec: echo a\n    - echo b",
 		"arg not allowed":        "range: 1..2\ncount: 3",
 		"bad range":              "range: 1-3",
@@ -248,10 +248,10 @@ func TestRuntimeErrorsNameTheStep(t *testing.T) {
 func TestSubChains(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"per item", "range: 1..3\n    map: 1..it\n    flatten\n    sum", "1|3|6"},
-		{"sees outer ctx", "defs: k=10\nrange: 1..2\nset: ctx.base = it\n    map: it * ctx.base * defs.k", "10|40"},
+		{"sees outer ctx", "def:\n    k=10\nrange: 1..2\nset: ctx.base = it\n    map: it * ctx.base * def.k", "10|40"},
 		{"continues outer chain", "range: 1..2\n    map: it * 10\nmap: it + 1", "11|21"},
 		{"nested levels", "range: 1..2\n    range: 1..2\n        map: it * 10\n    sum", "30|30"},
-		{"under a def call", "ops: d\n    map: it\nvalues: 1\nops.d\n    map: it + 1", "2"},
+		{"under a def call", "ops:\n    d\n        map: it\nvalues: 1\nops.d\n    map: it + 1", "2"},
 		{"starts from the outer ctx as it is", "set: ctx.n = 0\nrange: 1..3\nset: ctx.n += it\n    set: ctx.n = ctx.n * 100\n    map: ctx.n\nmap: [it, ctx.n]\ntojson", "[100,1]|[300,3]|[600,6]"},
 	}
 	for _, c := range cases {
@@ -265,8 +265,8 @@ func TestSubChains(t *testing.T) {
 func TestScopeBorders(t *testing.T) {
 	cases := map[string]string{
 		"sub-chain ctx stays inside":    "values: 1\n    set: ctx.inner = 1\nmap: ctx.inner",
-		"def cannot see caller ctx":     "ops: sneaky\n    map: ctx.secret\nset: ctx.secret = 1\nvalues: 1\nops.sneaky",
-		"def ctx stays inside":          "ops: d; p\n    set: ctx.local = 1\nvalues: 1\nops.d: p = 1\nmap: ctx.local",
+		"def cannot see caller ctx":     "ops:\n    sneaky\n        map: ctx.secret\nset: ctx.secret = 1\nvalues: 1\nops.sneaky",
+		"def ctx stays inside":          "ops:\n    d: p\n        set: ctx.local = 1\nvalues: 1\nops.d: p = 1\nmap: ctx.local",
 		"sub-chain change stays inside": "set: ctx.l = []\nvalues: 1\n    set: ctx.l += it\n        - ctx.inner = 1\nmap: ctx.inner",
 	}
 	for name, src := range cases {
@@ -278,14 +278,17 @@ func TestScopeBorders(t *testing.T) {
 
 func TestDefs(t *testing.T) {
 	src := `
-defs: secret=s; n=2
-ops: inner; p
-    set: ctx.local = 1
-    map: ctx.p + str(it) + str(ctx.local)
-map: 1..defs.n
+def:
+    secret="s"
+    n=2
+ops:
+    inner: p
+        set: ctx.local = 1
+        map: ctx.p + str(it) + str(ctx.local)
+map: 1..def.n
 flatten
 set: ctx.mine = it
-ops.inner: p = defs.secret
+ops.inner: p = def.secret
 map: it + str(ctx.mine)
 `
 	if got, err := run(t, ops.Registry(), src, nil); err != nil || got != "s111|s212" {
@@ -300,7 +303,7 @@ map: it + str(ctx.mine)
 }
 
 func TestConstants(t *testing.T) {
-	src := "defs:\n    home=$SOT_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [defs.home, defs.greeting, defs.n + 1]\ntojson"
+	src := "def:\n    home=$SOT_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [def.home, def.greeting, def.n + 1]\ntojson"
 	t.Setenv("SOT_TEST_HOME", "/home/x")
 	got, err := run(t, ops.Registry(), src, nil)
 	if want := `["/home/x","hi\tthere",3]`; err != nil || got != want {
@@ -309,7 +312,7 @@ func TestConstants(t *testing.T) {
 	if got, err := run(t, ops.Registry(), src, map[string]any{"home": "/override"}); err != nil || !strings.Contains(got, "/override") {
 		t.Fatalf("override: got %q, %v", got, err)
 	}
-	_, err = run(t, ops.Registry(), "defs: x=$SOT_TEST_UNSET_VARIABLE\nvalues: 1", nil)
+	_, err = run(t, ops.Registry(), "def:\n    x=$SOT_TEST_UNSET_VARIABLE\nvalues: 1", nil)
 	if err == nil || !strings.Contains(err.Error(), "SOT_TEST_UNSET_VARIABLE is not set") {
 		t.Fatalf("unset env: got %v", err)
 	}
@@ -317,12 +320,12 @@ func TestConstants(t *testing.T) {
 
 func TestDefErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing param": "ops: c; a\n    count\nc",
-		"unknown param": "ops: c; a\n    count\nc: a = 1\n    - b = 2",
-		"not a binding": "ops: c; a\n    count\nc: 1",
-		"cycle":         "ops: a\n    b\nops: b\n    a\na",
-		"builtin name":  "ops: map\n    count\ncount",
-		"defined twice": "ops: c\n    count\nops: c\n    count\nc",
+		"missing param": "ops:\n    c: a\n        count\nc",
+		"unknown param": "ops:\n    c: a\n        count\nc: a = 1\n    - b = 2",
+		"not a binding": "ops:\n    c: a\n        count\nc: 1",
+		"cycle":         "ops:\n    a\n        b\n    b\n        a\na",
+		"builtin name":  "ops:\n    map\n        count\ncount",
+		"defined twice": "ops:\n    c\n        count\n    c\n        count\nc",
 	}
 	for name, src := range cases {
 		if _, err := run(t, ops.Registry(), src, nil); err == nil {
@@ -437,11 +440,11 @@ func TestRead(t *testing.T) {
 
 func TestDefsAreConstants(t *testing.T) {
 	cases := []struct{ name, src, want string }{
-		{"in a def body", "defs: k=3\nops: scale\n    map: it * defs.k\nvalues: 2\nops.scale", "6"},
-		{"in a shell line", "defs: k=3\nexec: printf '%s' \"$defs_k\"", "3"},
-		{"optional", "values: 1\nmap: defs?.missing ?? 0", "0"},
-		{"not in ctx", "defs: k=3\nvalues: 1\nmap: ctx?.k ?? \"none\"", "none"},
-		{"not in strings", "values: 1\nmap: \"defs.x\"", "defs.x"},
+		{"in a def body", "def:\n    k=3\nops:\n    scale\n        map: it * def.k\nvalues: 2\nops.scale", "6"},
+		{"in a shell line", "def:\n    k=3\nexec: printf '%s' \"$def_k\"", "3"},
+		{"optional", "values: 1\nmap: def?.missing ?? 0", "0"},
+		{"not in ctx", "def:\n    k=3\nvalues: 1\nmap: ctx?.k ?? \"none\"", "none"},
+		{"not in strings", "values: 1\nmap: \"def.x\"", "def.x"},
 	}
 	for _, c := range cases {
 		got, err := run(t, ops.Registry(), c.src, nil)
@@ -450,9 +453,9 @@ func TestDefsAreConstants(t *testing.T) {
 		}
 	}
 	errs := map[string]string{
-		"read-only":                 "defs: k=3\nset: defs.k = 1",
-		"reserved":                  "defs: defs=3\nvalues: 1",
-		"a def is called with ops.": "ops: d\n    map: it\nvalues: 1\nd",
+		"read-only":                 "def:\n    k=3\nset: def.k = 1",
+		"reserved":                  "def:\n    def=3\nvalues: 1",
+		"a def is called with ops.": "ops:\n    d\n        map: it\nvalues: 1\nd",
 	}
 	for name, src := range errs {
 		if _, err := run(t, ops.Registry(), src, nil); err == nil {
@@ -462,14 +465,65 @@ func TestDefsAreConstants(t *testing.T) {
 }
 
 func TestUndeclared(t *testing.T) {
-	src := "defs: k=3\nops: d\n    map: it + defs.gone\nvalues: 1\nmap: defs.k + defs.kk\nexec: echo \"$defs_x\" '$defs_quoted'\nops.e"
+	src := "def:\n    k=3\nops:\n    d\n        map: it + def.gone\nvalues: 1\nmap: def.k + def.kk\nexec: echo \"$def_x\" '$def_quoted'\nops.e"
 	_, err := run(t, ops.Registry(), src, nil)
 	u, ok := errors.AsType[*engine.UndeclaredError](err)
 	if !ok {
 		t.Fatalf("got %v", err)
 	}
-	want := "line 3: defs.gone is not declared; line 5: defs.kk is not declared; line 6: defs.x is not declared; line 7: ops.e is not declared (constants: k; ops: d)"
+	want := "line 5: def.gone is not declared; line 7: def.kk is not declared; line 8: def.x is not declared; line 9: ops.e is not declared (constants: k; ops: d)"
 	if u.Error() != want {
 		t.Errorf("got  %s\nwant %s", u, want)
+	}
+}
+
+func TestComputedConstants(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"literals", "def:\n    n=1,234.5\n    b=true\n    s=\"x\"\nvalues: 1\nmap: [def.n, def.b, def.s]\ntojson", `[1234.5,true,"x"]`},
+		{"one item", "def:\n    n=map: 2 * 3\nvalues: 1\nmap: def.n", "6"},
+		{"several items are a list", "def:\n    l=values: 1; 2; 3\nvalues: 1\nmap: def.l\ntojson", "[1,2,3]"},
+		{"a command", "def:\n    s=exec: printf hi\nvalues: 1\nmap: def.s", "hi"},
+		{"reads the ones above", "def:\n    n=2\n    m=map: def.n + 1\nvalues: 1\nmap: def.m", "3"},
+	}
+	for _, c := range cases {
+		got, err := run(t, ops.Registry(), c.src, nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+	if got, err := run(t, ops.Registry(), "def:\n    n=exec: exit 1\nvalues: 1\nmap: def.n", map[string]any{"n": 5}); err != nil || got != "5" {
+		t.Errorf("an override does not run the line: %q, %v", got, err)
+	}
+	errs := map[string]string{
+		"unquoted string": "def:\n    s=hello\nvalues: 1",
+		"no value":        "def:\n    n=filter: false\nvalues: 1",
+		"fails":           "def:\n    n=exec: exit 3\nvalues: 1",
+	}
+	for name, src := range errs {
+		if _, err := run(t, ops.Registry(), src, nil); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	_, err := run(t, ops.Registry(), "def:\n    m=map: def.n\n    n=1\nvalues: 1", nil)
+	if err == nil || !strings.Contains(err.Error(), "line 2: def.n is declared below it") {
+		t.Errorf("a constant reads only those above it: %v", err)
+	}
+	_, err = run(t, ops.Registry(), "def:\n    s=hello\nvalues: 1", nil)
+	if err == nil || !strings.Contains(err.Error(), `a string is written in "quotes"`) {
+		t.Errorf("unquoted string: %v", err)
+	}
+}
+
+func TestConstBlocks(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"yaml", "def:\n    cfg=fromyaml: '''\n        name: api\n        ports: [80, 443]\n        '''\nvalues: 1\nmap: def.cfg\ntojson", `{"name":"api","ports":[80,443]}`},
+		{"json", "def:\n    cfg=fromjson: '''\n        {\n          \"a\": [1, 2]\n        }\n        '''\n    n=map: len(def.cfg.a)\nvalues: 1\nmap: def.n", "2"},
+		{"shell", "def:\n    s=exec: '''\n        printf a\n        printf b\n        '''\nvalues: 1\nmap: def.s", "ab"},
+	}
+	for _, c := range cases {
+		got, err := run(t, ops.Registry(), c.src, nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %q, %v; want %q", c.name, got, err, c.want)
+		}
 	}
 }

@@ -6,26 +6,32 @@ import (
 	"github.com/mrechtien/fluent-shell-commands/spec"
 )
 
-// Section is the part of a document a line belongs to: the chain, or the
-// declarations (defs: and ops:), which an editor can show apart.
+// Section is the part of a document a line belongs to: the chain, the
+// operator declarations (ops:) or the constants (def:), which an editor can
+// show apart.
 type Section int
 
 const (
 	// ChainSection holds the operators the document runs.
 	ChainSection Section = iota
-	// DefsSection holds defs: with its constants and ops: with its body.
-	DefsSection
+	// OpsSection holds each ops: with its body.
+	OpsSection
+	// ConstsSection holds def: with its constants.
+	ConstsSection
 )
 
 func (s Section) String() string {
-	if s == DefsSection {
-		return "defs"
+	switch s {
+	case OpsSection:
+		return spec.KeywordOperator + ":"
+	case ConstsSection:
+		return spec.KeywordConsts + ":"
 	}
 	return "chain"
 }
 
 // SectionsOf tells for each line which section it belongs to. A top-level
-// defs: or ops: starts declarations (also commented out), any other
+// def: or ops: starts its section (also commented out), any other
 // top-level operator the chain; deeper lines belong to the top-level line
 // above them. Comments indented into a body belong to it; other comments
 // and blank lines go with the line that follows them, at the end with the
@@ -49,21 +55,21 @@ func SectionsOf(lines []string) []Section {
 	for _, u := range UnitsOf(lines) {
 		first := lines[u.From]
 		indented := blanks(first) > 0
-		decl := !indented && declares(first)
+		decl := ChainSection
+		if !indented {
+			decl = declares(first)
+		}
 		switch {
-		case isNote(first) && indented && top && !decl:
+		case isNote(first) && indented && top && decl == ChainSection:
 			// a comment in the body of the top-level line above
-		case isNote(first) && !decl:
+		case isNote(first) && decl == ChainSection:
 			notes = append(notes, u)
 			continue
 		case indented && top:
 			// in the body of the top-level line above
 		default:
 			top = true
-			cur = ChainSection
-			if decl {
-				cur = DefsSection
-			}
+			cur = decl
 		}
 		flush()
 		put(u, cur)
@@ -72,10 +78,16 @@ func SectionsOf(lines []string) []Section {
 	return out
 }
 
-// declares reports whether line is defs: or ops:, also commented out.
-func declares(line string) bool {
+// declares returns the section a top-level line starts when it is def: or
+// ops:, also commented out, and else ChainSection.
+func declares(line string) Section {
 	t := strings.TrimLeft(strings.TrimSpace(line), "# ")
 	name, _, ok := strings.Cut(t, ":")
-	name = strings.TrimSpace(name)
-	return ok && (name == spec.KeywordConsts || name == spec.KeywordOperator)
+	switch name = strings.TrimSpace(name); {
+	case ok && name == spec.KeywordConsts:
+		return ConstsSection
+	case ok && name == spec.KeywordOperator:
+		return OpsSection
+	}
+	return ChainSection
 }

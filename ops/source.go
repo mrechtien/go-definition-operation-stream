@@ -226,7 +226,7 @@ func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
 
 // commandEnv is the process environment plus `it`, every ctx value and
 // every constant, as text: a shell line reads them as "$it", "$name" and
-// "$defs_name", and the shell does the quoting.
+// "$def_name", and the shell does the quoting.
 func commandEnv(ctx context.Context, it stream.Item) []string {
 	env := os.Environ()
 	for name, v := range eval.DefsOf(ctx) {
