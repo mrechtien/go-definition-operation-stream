@@ -1,98 +1,200 @@
+# sot: Streaming Operation Tasks
 
-# What is InStream ... 
+sot runs small data pipelines written in a light, line-based format: the
+`.sot` file. Each line is an operation. Items flow through the lines from top
+to bottom, so producing, filtering, transforming and collecting data, calling
+shell commands and HTTP APIs read like a list of steps:
 
-<!--
-#readme
--->
+```
+range: 1..20
+filter: it % 3 == 0
+map: it * it
+limit: 4
+sum
+```
 
-> `InStream` is a combination of `instruction` and `stream`.
+That prints `270`: the squares of 3, 6, 9 and 12, added up.
 
-> **Status:** a working implementation lives in this module: `.sot` chains, run with `go run ./cmd/sot run examples/01-basics.sot`, or built in a full-screen editor with `go run ./cmd/sot edit`. See [docs/language.md](docs/language.md) for the language, scoping rules and architecture.
+> **Status:** a working implementation in Go: the `sot` command line tool
+> with a full-screen editor, the language described in
+> [docs/language.md](docs/language.md), and examples in
+> [examples/](examples/). The language is still evolving.
 
-While `In` references _instruction_, `stream` was initially influenced by the `Java` approach to implement streams for handling data in a fluent API, providing data generation, filtering, mapping and aggregation steps.
+## Quick start
 
-- Based on the above the idea of this program is to define every action or decision as a instruction. 
-- Every instruction (potentially) consists of input data, parametrization and output data. 
-- To support the idea of streaming data processing commands are connected via their input and output.
-- Commands can be builtin or executing external programs. Ultimately this should provide flexibility and provide value right from the beginning by integrating existing programs in the processing chain.
+sot needs Go 1.26 or later.
 
-# Components of each instruction
+```
+make build                         # builds bin/sot
+bin/sot run examples/01-basics.sot
+bin/sot edit                       # write a chain with completion and live previews
+```
 
-- Name: Defines the instruction to execute. Prefixing every step in the processing chain.
-- Parameters: Provides configuration to an instruction, that is - depending on the specific instruction - either instantiation or input/output processing time relevant. 
-- Context: Passed as part of every event in the input information stream. Contains input data plus additional information. Can be defined and altered at arbitrary steps of the instruction chain (using instructions).
-- Kind: Linked to the implementation mapped by the name of the instruction.
+| Command | Does |
+|---|---|
+| `sot run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant |
+| `sot check <file>` | check the file without running anything |
+| `sot edit [file]` | edit in a full-screen editor, with completion and a live preview |
+| `sot ops` | list the builtin operations and what they take |
+| `sot help` | show the usage |
 
-# Kinds of instructions
+Each command can be shortened to its first letter: `sot r`, `sot c`, `sot e`, ...
 
-The generic approach this program is taking requires to define some boxes we put our items into.
+## The basics
 
-## Contributor
+- **Operations.** Every line that isn't empty or a `# comment` is an
+  operation: `name: value`, or just `name`. An operation produces items
+  (`range`, `values`, `read`, `exec`, `http`), works on each item (`map`,
+  `filter`, `select`, `print`), stops early (`limit`, `first`) or ends the
+  chain with one result (`sum`, `count`, `collect`, `join`). `sot ops`
+  lists them all.
+- **Items.** What flows through the chain. In an expression, `it` is the
+  current item. It is read-only: `map` is how an item changes.
+- **Values.** What follows the colon depends on the operation. Some take
+  literal data (`values: "a"; "b"`), some an expression (`map: it * 2`),
+  and `exec` takes a shell line as written. Expressions use
+  [expr-lang](https://expr-lang.org/docs/language-definition) syntax, and a
+  `"string"` in one can hold `{{ expression }}` templates.
+- **Params.** An operation with more than one setting takes them by name,
+  `name = value`, separated by `;` or one per `- ` line:
+  `http: url = def.api + "/users"; timeout = "5s"`.
+- **ctx.** A context of named values that the steps of a chain share.
+  `set: ctx.total = 0` writes a value, and `ctx.total` reads it.
+- **Sub-chains.** Lines indented below an operation run per item, with a
+  copy of `ctx`: what they change stays inside.
 
-> Provides data to the stream
-- 
-- **with:** ;1;2;3;22;123;99
-- **range:** 1..22
-- **from:** /tmp/read-this
-- **from:** /tmp/read-this | lines
-- **from:** /tmp/read-this | split-lines:;
+## The three sections: inc:, def: and ops:
 
-## External
+Besides the chain, a file has up to three sections. Each appears once, its
+keyword alone on a line, with one declaration per indented line below it.
 
-> Executes an external programm - parameter line/block will be executed after evaluation placeholders against current context.
+| Section | Declares | Used as |
+|---|---|---|
+| `inc:` | other `.sot` files to include, one `- path` per line | their constants and operations become this file's |
+| `def:` | constants, `name=value` | `def.<name>`, read-only, everywhere |
+| `ops:` | operations of your own: `name: param1; param2 = default`, with their steps indented below | `ops.<name>: param1 = value`, like a builtin |
 
-- **exec:** curl -X get http://host:port/path<ctx.id>
-- **exec:** [[parameter line]]
+How they connect, in [examples/12-overview.sot](examples/12-overview.sot):
 
+```
+# other files: their constants and operations become this file's
+inc:
+    - lib/text.sot
 
-## Condition & Filter
+# constants, read everywhere as def.<name>
+def:
+    greeting="hello"
 
-> Applies conditions on stream events
+# operations of your own, called as ops.<name>
+ops:
+    # a greeting for the item; mark has a default
+    greet: mark = "."
+        map: "{{def.greeting}}, {{it}}{{mark}}"
 
-- **switch:** 
-- **filter:** 
-- **:** 
+# the chain: one operation per line, the items flow from top to bottom
+values: "ada"; "linus"
+ops.greet: mark = "!"
+ops.wrap: prefix = "<"; suffix = ">"
+collect
+map: join(it, def.separator)
+```
 
-## Mapper
+```
+$ sot run examples/12-overview.sot
+<hello, ada!>, <hello, linus!>
+$ sot run examples/12-overview.sot -def greeting=hi
+<hi, ada!>, <hi, linus!>
+```
 
-> Transforms data and/or maps it 
+- **`inc:`** brings in [examples/lib/text.sot](examples/lib/text.sot). The
+  chain gets its operation `wrap` and its constant `separator`. An included
+  file's own chain does not run.
+- **`def:`** declares `greeting`. Every step reads it as `def.greeting`, the
+  body of `greet` included, and `-def greeting=hi` overrides it for a run.
+  A constant's value can be a literal, an expression of the constants above
+  it, or an operation line, such as `token=exec: cat token.txt`.
+- **`ops:`** declares `greet` with one param, `mark`, whose default is `"."`.
+  The chain calls it as `ops.greet: mark = "!"`. In its body, the item
+  arrives as `it` and the params are read by name, `mark`, read-only. The
+  body's `ctx` starts empty: nothing leaks in from the caller or back out.
+- **The chain** connects them: a builtin operation (`values`), your own
+  (`ops.greet`), an included one (`ops.wrap`), and constants from this file
+  and the included one (`def.greeting`, `def.separator`).
 
-- **:** 
+The prefixes tell where each name comes from: `def.` a constant, `ops.` a
+declared operation, `ctx.` the context, and a bare name in a body a param.
+A constant, operation or param that isn't declared is an error before
+anything runs.
 
-## Logger & Printer
+## How data flows
 
-- **:** 
+Four kinds of data are in play while a chain runs:
 
-## Aggregator
+| | Is | Lives | Is seen by | Changes by |
+|---|---|---|---|---|
+| `it` | the current item | from one step to the next | the step working on it | `map`, which hands a new item on |
+| `ctx.<name>` | named values of a chain level | one `ctx` per chain level and run | every step of that level | `set` |
+| `def.<name>` | a constant | worked out once, when a run starts | every step, in every file | nothing; `-def` overrides it for a run |
+| a param | a setting of a declared operation | one call, for one item | the operation's body only | nothing: it is read-only |
 
-TODO
+- **Down the chain:** each step takes the items of the step above and hands
+  items on: one per item (`map`), fewer (`filter`, `limit`), more
+  (`flatten`, `select`), or one at the end (`sum`, `collect`).
+- **Across items:** the steps of a chain share its `ctx`, so a value set
+  for one item is there for the next ones: `ctx` counts and collects.
+- **Into a sub-chain:** the lines indented below a step run for each item
+  it hands on, with a copy of `ctx`. Their items continue in the outer
+  chain; what they `set` stays inside.
+- **Into a declared operation:** `ops.<name>: param = value` works out each
+  param in the caller's view, seeing the caller's `it`, `ctx` and
+  constants. The body gets the item as `it`, the params by name and an
+  empty `ctx`. Its items continue in the caller's chain, and its `ctx`
+  stays behind.
+- **Through a shell line:** `exec` gets the item as stdin and the names as
+  environment variables (see below). Its output becomes the next item.
 
-- **:**
+```
+set: ctx.total = 0
+values: 1; 2; 3
+set: ctx.total += it
+    # a sub-chain: works on a copy of ctx
+    set: ctx.total = 100
+map: "{{it}}: total so far {{ctx.total}}"
+```
 
+```
+1: total so far 1
+2: total so far 3
+3: total so far 6
+```
 
-# Ideas - just dreaming here
+The chain's `ctx` keeps the running total from item to item. The sub-chain
+sets `100` in its own copy, so the outer chain never sees it.
 
+## Names at a glance
 
+A shell line (`exec`) reads the same names as environment variables, with
+`_` for the `.`:
 
-# finding the right name...
+| | In an expression | In a shell line |
+|---|---|---|
+| the item | `it` | `$it` |
+| a ctx value | `ctx.name` | `$ctx_name` |
+| a constant | `def.name` | `$def_name` |
+| a param, in a declared operation | `name` | `$name` |
 
-### terms
-- instruction, instruction, execution, program, processing
-- arguments, parameters, configuration
-- input & output
-- flow, stream, chain
-- step, stage,
+```
+exec: curl -sf "$def_api/users/$it" | jq .name
+```
 
+## Learn more
 
-### fart storming
-
-instream
-exstream
-prostream
-
-### NOT ideas
-
-- io processing
--
-
-....
+- [docs/language.md](docs/language.md): the whole language: values,
+  params, templates, `ctx` and sub-chains, all operations, HTTP, structured
+  data and selectors, parallel lanes, the editor and the architecture.
+- [examples/](examples/): runnable files, from the basics to shell commands,
+  declared operations, collections, JSON and YAML, repetition, parallel
+  lanes, includes and HTTP. `make examples` runs the ones that work offline.
+- [examples/sketches/](examples/sketches/): earlier ideas, rewritten in
+  today's syntax. They are checked but not run, since their hosts are made
+  up.

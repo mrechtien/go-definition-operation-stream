@@ -1,0 +1,27 @@
+#
+# The three sections at a glance, as in the README.
+#
+#   sot run examples/12-overview.sot
+#   sot run examples/12-overview.sot -def greeting=hi
+#
+
+# other files: their constants and operations become this file's
+inc:
+    - lib/text.sot
+
+# constants, read everywhere as def.<name>
+def:
+    greeting="hello"
+
+# operations of your own, called as ops.<name>
+ops:
+    # a greeting for the item; mark has a default
+    greet: mark = "."
+        map: "{{def.greeting}}, {{it}}{{mark}}"
+
+# the chain: one operation per line, the items flow from top to bottom
+values: "ada"; "linus"
+ops.greet: mark = "!"
+ops.wrap: prefix = "<"; suffix = ">"
+collect
+map: join(it, def.separator)

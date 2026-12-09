@@ -42,6 +42,8 @@ func TestExamples(t *testing.T) {
 		{[]string{"r", "../../examples/04-defs.sot", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
 		{[]string{"c", "../../examples/05-curl-json.sot"}, "ok"},
 		{[]string{"run", "../../examples/09-parallel.sot"}, "half 102\nsum 204"},
+		{[]string{"run", "../../examples/12-overview.sot"}, "<hello, ada!>, <hello, linus!>"},
+		{[]string{"run", "../../examples/12-overview.sot", "-def", "greeting=hi"}, "<hi, ada!>, <hi, linus!>"},
 	}
 	for _, c := range cases {
 		got, err := sot(t, c.args...)
