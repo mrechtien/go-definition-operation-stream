@@ -33,6 +33,9 @@ type erow struct {
 	indent int
 	dash   bool
 	text   []rune
+	// fixed is set on a defs: line: it heads its constants and is not
+	// edited
+	fixed bool
 }
 
 func (r erow) prefix() string {
@@ -75,6 +78,7 @@ func newEditor(lines []string) editor {
 	rows := []erow{{kind: opRow, indent: ind, text: []rune(strings.TrimLeft(first, " "))}}
 	name, _, _ := strings.Cut(strings.TrimSpace(first), ":")
 	consts := strings.TrimSpace(name) == spec.KeywordConsts
+	rows[0].fixed = strings.TrimSpace(first) == spec.KeywordConsts+":"
 	// content reads the lines of a block value from line i on, up to its
 	// closing ''', keeping their indentation relative to each other.
 	content := func(i, base int) int {
@@ -120,6 +124,10 @@ func newEditor(lines []string) editor {
 			rows = append(rows, erow{kind: noteRow, indent: indentOf(l), text: []rune(strings.TrimLeft(l, " "))})
 		}
 	}
+	if rows[0].fixed && len(rows) == 1 {
+		// a defs: line alone: room for its first constant
+		rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep})
+	}
 	e := editor{rows: rows}
 	e.row = e.lastEditable()
 	e.col = len(e.rows[e.row].text)
@@ -150,6 +158,9 @@ func (e *editor) lines() []string {
 		}
 		out = append(out, strings.TrimRight(r.String(), " "))
 	}
+	if len(out) == 1 && e.rows[0].fixed {
+		return nil // a defs: line without constants is not kept
+	}
 	return out
 }
 
@@ -160,7 +171,7 @@ func (e *editor) cur() *erow { return &e.rows[e.row] }
 // typed is the text of the cursor's row up to the cursor.
 func (e *editor) typed() string { return string(e.cur().text[:e.col]) }
 
-func (e *editor) editable(i int) bool { return e.rows[i].kind != closerRow }
+func (e *editor) editable(i int) bool { return e.rows[i].kind != closerRow && !e.rows[i].fixed }
 
 func (e *editor) lastEditable() int {
 	for i := len(e.rows) - 1; i > 0; i-- {
@@ -216,6 +227,9 @@ func (e *editor) backspace() {
 	if e.row == 0 || r.kind == opRow {
 		return
 	}
+	if e.row == 1 && !e.editable(0) && len(e.rows) == 2 {
+		return // the only line that can be edited stays
+	}
 	prev := e.rows[e.row-1]
 	switch {
 	case r.kind == contentRow && prev.kind == contentRow:
@@ -237,6 +251,9 @@ func (e *editor) removeRow() {
 	e.row--
 	for e.row > 0 && !e.editable(e.row) {
 		e.row--
+	}
+	if !e.editable(e.row) {
+		e.down() // below a defs: line
 	}
 	e.col = min(e.col, len(e.cur().text))
 }
@@ -392,7 +409,7 @@ func (e *editor) addLine() error {
 		op := e.rows[0]
 		name, _, _ := strings.Cut(strings.TrimSpace(string(op.text)), ":")
 		name = strings.TrimSpace(name)
-		if !spec.ValidWord(name) {
+		if !spec.ValidOperator(name) {
 			return errNoOperator // a comment, a blank line
 		}
 		if e.valueLines != nil {

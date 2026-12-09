@@ -86,11 +86,14 @@ func (t *tui) fixedRows() int { return 3 + len(t.keyHelp()) }
 
 // docRows is the height of the document area, up to 3/5 of the screen:
 // the document's lines plus room for the spacing of an edit, so the
-// preview stays in place when an edit starts. Only a completion menu makes
-// it grow for a while.
+// preview stays in place when an edit starts. Only an edit that needs more
+// room, such as one with a completion menu, makes it grow for a while.
 func (t *tui) docRows() int {
-	need := len(t.s.Lines()) + 4
-	if t.mode == editMode && t.menu != nil {
+	need := shownRows(t.inView(t.s.Lines())) + 4
+	if _, ok := t.defsRow(); ok {
+		need++
+	}
+	if t.mode == editMode {
 		doc, _ := t.documentRows()
 		need = max(need, len(doc))
 	}
@@ -108,7 +111,8 @@ func (t *tui) statusLine() string {
 		name += " *"
 	}
 	mode := map[mode]string{focusMode: "", editMode: " · EDIT", moveMode: " · MOVE", promptMode: ""}[t.mode]
-	return sgrReverse + padTo(fmt.Sprintf(" sot · %s · effects in previews: %s%s", name, t.s.Effects, mode), t.w) + sgrReset
+	view := map[lang.Section]string{lang.ChainSection: "F2 CHAIN", lang.DefsSection: "F3 DEFS"}[t.view]
+	return sgrReverse + padTo(fmt.Sprintf(" sot · %s · %s · effects in previews: %s%s", name, view, t.s.Effects, mode), t.w) + sgrReset
 }
 
 // anchor is the part of the document area to keep in view.
@@ -125,9 +129,8 @@ func (t *tui) documentRows() ([]row, anchor) {
 	switch t.mode {
 	case editMode:
 		lines := t.base
-		for i := 0; i < t.from; i++ {
-			rows = append(rows, plainRow(i+1, "  ", lines[i]))
-		}
+		shown := t.inView(lines)
+		rows, _ = t.filtered(rows, shown, 0, t.from, func(i int) row { return plainRow(i+1, "  ", lines[i]) })
 		at.from = len(rows)
 		rows = append(rows, row{cursor: -1}) // room above the edit
 		for i, r := range t.ed.rows {
@@ -144,7 +147,7 @@ func (t *tui) documentRows() ([]row, anchor) {
 			}
 			text = string([]rune(text)[min(start, len([]rune(text))):])
 			style := sgrBold
-			if r.kind == closerRow || r.kind == noteRow {
+			if r.kind == closerRow || r.kind == noteRow || r.fixed {
 				style = sgrDim
 			}
 			rows = append(rows, row{text: sgrYellow + sgrBold + fmt.Sprintf("✎ %4d  ", t.from+i+1) + sgrReset + dimmed(prefix) + style + text + sgrReset, cursor: cursor})
@@ -159,18 +162,17 @@ func (t *tui) documentRows() ([]row, anchor) {
 		rows = append(rows, row{cursor: -1}) // room below
 		at.span = len(rows) - at.from
 		shift := len(t.ed.rows) - (t.to - t.from)
-		for i := t.to; i < len(lines); i++ {
-			rows = append(rows, plainRow(i+1+shift, "  ", lines[i]))
-		}
+		rows, _ = t.filtered(rows, shown, t.to, len(lines), func(i int) row { return plainRow(i+1+shift, "  ", lines[i]) })
 	case moveMode:
-		at.from = -1
-		for i, l := range t.work {
+		shown := t.inView(t.work)
+		for i := t.moving.From; i < t.moving.To; i++ {
+			shown[i] = true
+		}
+		var pos []int
+		rows, pos = t.filtered(rows, shown, 0, len(t.work), func(i int) row {
+			l := t.work[i]
 			if !t.moving.Contains(i) {
-				rows = append(rows, plainRow(i+1, "  ", l))
-				continue
-			}
-			if at.from < 0 {
-				at = anchor{len(rows), t.moving.To - t.moving.From}
+				return plainRow(i+1, "  ", l)
 			}
 			ind := indentOf(l)
 			text := strings.TrimLeft(l, " ")
@@ -182,26 +184,100 @@ func (t *tui) documentRows() ([]row, anchor) {
 			if i == t.moving.To-1 {
 				text += " ]"
 			}
-			rows = append(rows, row{text: sgrCyan + "↕ " + fmt.Sprintf("%4d  ", i+1) + strings.Repeat(" ", ind) + sgrReverse + text + sgrReset, cursor: -1})
-		}
+			return row{text: sgrCyan + "↕ " + fmt.Sprintf("%4d  ", i+1) + strings.Repeat(" ", ind) + sgrReverse + text + sgrReset, cursor: -1}
+		})
+		at = anchor{pos[t.moving.From], t.moving.To - t.moving.From}
 	default:
 		lines := t.s.Lines()
 		u, ok := t.focused()
-		for i, l := range lines {
+		var pos []int
+		rows, pos = t.filtered(rows, t.inView(lines), 0, len(lines), func(i int) row {
 			if ok && u.Contains(i) {
-				if i == u.From {
-					at = anchor{len(rows), u.To - u.From}
-				}
-				rows = append(rows, row{text: sgrReverse + padTo(fmt.Sprintf("▸ %4d  %s", i+1, l), t.w) + sgrReset, cursor: -1})
-				continue
+				return row{text: sgrReverse + padTo(fmt.Sprintf("▸ %4d  %s", i+1, lines[i]), t.w) + sgrReset, cursor: -1}
 			}
-			rows = append(rows, plainRow(i+1, "  ", l))
+			return plainRow(i+1, "  ", lines[i])
+		})
+		if ok && !isDefsRow(u) {
+			at = anchor{pos[u.From], u.To - u.From}
 		}
-		if len(lines) == 0 {
-			rows = append(rows, row{text: dimmed("        the document is empty: a adds a line, ? shows the keys"), cursor: -1})
+		if d, shown := t.defsRow(); shown {
+			// the defs: row, written with its first constant
+			r := len(rows)
+			if d < len(lines) {
+				r = pos[d]
+			}
+			text := dimmed("        defs:   (e, ⏎ or a adds a constant)")
+			if isDefsRow(u) {
+				text = sgrReverse + padTo("▸       defs:   (e, ⏎ or a adds a constant)", t.w) + sgrReset
+				at = anchor{r, 1}
+			} else if at.from >= r {
+				at.from++
+			}
+			rows = append(rows[:r], append([]row{{text: text, cursor: -1}}, rows[r:]...)...)
+		}
+		if !ok {
+			rows = append(rows, row{text: dimmed("        " + t.emptyView(len(lines) == 0)), cursor: -1})
 		}
 	}
 	return rows, at
+}
+
+// emptyView says what to do when the view shows nothing.
+func (t *tui) emptyView(empty bool) string {
+	switch {
+	case empty:
+		return "the document is empty: a adds a line, F1 shows the keys"
+	case t.view == lang.DefsSection:
+		return "no defs yet: a adds one (defs: for constants, ops: name; params for an operator)"
+	}
+	return "no chain yet: a adds its first operator"
+}
+
+// filtered appends to rows the lines from..to that are shown, with one row
+// for each run of lines that are not, and returns where each line went
+// (indexed from from).
+func (t *tui) filtered(rows []row, shown []bool, from, to int, render func(i int) row) ([]row, []int) {
+	pos := make([]int, to-from)
+	gap := 0
+	flush := func() {
+		if gap > 0 {
+			rows = append(rows, t.gapRow(gap))
+			gap = 0
+		}
+	}
+	for i := from; i < to; i++ {
+		pos[i-from] = len(rows)
+		if !shown[i] {
+			gap++
+			continue
+		}
+		flush()
+		pos[i-from] = len(rows)
+		rows = append(rows, render(i))
+	}
+	flush()
+	return rows, pos
+}
+
+// gapRow stands for n lines of the section not shown.
+func (t *tui) gapRow(n int) row {
+	other := 1 - t.view
+	s := "s"
+	if n == 1 {
+		s = ""
+	}
+	return row{text: dimmed(fmt.Sprintf("        ⋯ %d line%s of the %s (%s)", n, s, other, viewKey[other])), cursor: -1}
+}
+
+// shownRows counts the rows the shown lines take, gaps included.
+func shownRows(shown []bool) int {
+	n := 0
+	for i, s := range shown {
+		if s || i == 0 || shown[i-1] {
+			n++
+		}
+	}
+	return n
 }
 
 const menuRows = 8
@@ -346,7 +422,7 @@ func (t *tui) keyHelp() []string {
 	case promptMode:
 		keys = []string{"⏎ run", "esc cancel"}
 	default:
-		keys = []string{"↑↓ focus", "e/⏎ edit", "a/A add after/before", "⇧⏎ add a value line", "d delete", "# comment out / in", "m move", "c copy", "⇥/⇧⇥ indent", "z/Z undo/redo", "^S save", "^R run", ": command", "? help", "q quit"}
+		keys = []string{"↑↓ focus", "e/⏎ edit", "a/A add after/before", "⇧⏎ add a value line", "d delete", "# comment out / in", "m move", "c copy", "⇥/⇧⇥ indent", "z/Z undo/redo", "^S save", "^R run", ": command", "F1/? help", "F2 chain", "F3 defs", "q quit"}
 	}
 	var lines []string
 	line := ""
@@ -391,7 +467,9 @@ func mapsKeys(m map[string]any) func(func(string) bool) {
 	}
 }
 
-const tuiHelp = `  Focus (a line is highlighted)
+const tuiHelp = `  Views (any time but during an edit or a move)
+    F1 (or ? in focus) this help    F2 the chain (the start)    F3 the defs: defs: and ops:
+  Focus (a line is highlighted)
     ↑ ↓  k j  Home End PgUp PgDn   move the focus
     e  ⏎        edit the unit: an operator with its "- " value lines and ''' text
     a  A        add a line after / before
@@ -405,6 +483,7 @@ const tuiHelp = `  Focus (a line is highlighted)
     ⇧⏎ (⌥⏎)  keep what is there, add a "- " value line or a line of a ''' text
     ⏎ right after : ''' or - ''' opens the value's text and its closing '''
     .  at the start: the operators; after ctx: its names
+    $  in an expression: the constants, defs.<name>; in a shell line: $it, ctx, $defs_<name>
     ⇥  complete (operators, also on an empty line; ctx names; shell words)
     ⇥  ⇧⇥  with nothing to complete: the unit's level; in a ''' text, the line's
   Commands (:)

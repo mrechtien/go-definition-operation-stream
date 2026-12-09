@@ -280,3 +280,10 @@ func Aggregate[S any](
 func Each(body Stage) Stage {
 	return FlatMap(func(_ context.Context, it Item) Stream { return body(Items(it)) })
 }
+
+// Fail returns a stage that fails with err when it runs.
+func Fail(err error) Stage {
+	return func(Stream) Stream {
+		return func(context.Context, func(Item) bool) error { return err }
+	}
+}

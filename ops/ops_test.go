@@ -3,6 +3,7 @@ package ops_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,7 +44,7 @@ func TestCommands(t *testing.T) {
 		{"range down", "range: 3..1", "3|2|1"},
 		{"range step", "range: 0..10..5", "0|5|10"},
 		{"range quoted", `range: "1..2"`, "1|2"},
-		{"computed range", "defs: n=2\nmap: 1..ctx.n + 1\nflatten", "1|2|3"},
+		{"computed range", "defs: n=2\nmap: 1..defs.n + 1\nflatten", "1|2|3"},
 		{"values", `values: a; 1; {"k":"v"}`, `a|1|{"k":"v"}`},
 		{"values long form", "values:\n    - x; y\n    - 2.5", "x; y|2.5"},
 		{"values quoted", `values: "a; b"; "line\n2"; "7"`, "a; b|line\n2|7"},
@@ -247,10 +248,10 @@ func TestRuntimeErrorsNameTheStep(t *testing.T) {
 func TestSubChains(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"per item", "range: 1..3\n    map: 1..it\n    flatten\n    sum", "1|3|6"},
-		{"sees outer ctx", "defs: k=10\nrange: 1..2\nset: ctx.base = it\n    map: it * ctx.base * ctx.k", "10|40"},
+		{"sees outer ctx", "defs: k=10\nrange: 1..2\nset: ctx.base = it\n    map: it * ctx.base * defs.k", "10|40"},
 		{"continues outer chain", "range: 1..2\n    map: it * 10\nmap: it + 1", "11|21"},
 		{"nested levels", "range: 1..2\n    range: 1..2\n        map: it * 10\n    sum", "30|30"},
-		{"under a def call", "def: d\n    map: it\nvalues: 1\nd\n    map: it + 1", "2"},
+		{"under a def call", "ops: d\n    map: it\nvalues: 1\nops.d\n    map: it + 1", "2"},
 		{"starts from the outer ctx as it is", "set: ctx.n = 0\nrange: 1..3\nset: ctx.n += it\n    set: ctx.n = ctx.n * 100\n    map: ctx.n\nmap: [it, ctx.n]\ntojson", "[100,1]|[300,3]|[600,6]"},
 	}
 	for _, c := range cases {
@@ -264,8 +265,8 @@ func TestSubChains(t *testing.T) {
 func TestScopeBorders(t *testing.T) {
 	cases := map[string]string{
 		"sub-chain ctx stays inside":    "values: 1\n    set: ctx.inner = 1\nmap: ctx.inner",
-		"def cannot see caller ctx":     "defs: secret=s\ndef: sneaky\n    map: ctx.secret\nvalues: 1\nsneaky",
-		"def ctx stays inside":          "def: d; p\n    set: ctx.local = 1\nvalues: 1\nd: p = 1\nmap: ctx.local",
+		"def cannot see caller ctx":     "ops: sneaky\n    map: ctx.secret\nset: ctx.secret = 1\nvalues: 1\nops.sneaky",
+		"def ctx stays inside":          "ops: d; p\n    set: ctx.local = 1\nvalues: 1\nops.d: p = 1\nmap: ctx.local",
 		"sub-chain change stays inside": "set: ctx.l = []\nvalues: 1\n    set: ctx.l += it\n        - ctx.inner = 1\nmap: ctx.inner",
 	}
 	for name, src := range cases {
@@ -278,13 +279,13 @@ func TestScopeBorders(t *testing.T) {
 func TestDefs(t *testing.T) {
 	src := `
 defs: secret=s; n=2
-def: inner; p
+ops: inner; p
     set: ctx.local = 1
     map: ctx.p + str(it) + str(ctx.local)
-map: 1..ctx.n
+map: 1..defs.n
 flatten
 set: ctx.mine = it
-inner: p = ctx.secret
+ops.inner: p = defs.secret
 map: it + str(ctx.mine)
 `
 	if got, err := run(t, ops.Registry(), src, nil); err != nil || got != "s111|s212" {
@@ -299,7 +300,7 @@ map: it + str(ctx.mine)
 }
 
 func TestConstants(t *testing.T) {
-	src := "defs:\n    home=$SOT_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [ctx.home, ctx.greeting, ctx.n + 1]\ntojson"
+	src := "defs:\n    home=$SOT_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [defs.home, defs.greeting, defs.n + 1]\ntojson"
 	t.Setenv("SOT_TEST_HOME", "/home/x")
 	got, err := run(t, ops.Registry(), src, nil)
 	if want := `["/home/x","hi\tthere",3]`; err != nil || got != want {
@@ -316,12 +317,12 @@ func TestConstants(t *testing.T) {
 
 func TestDefErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing param": "def: c; a\n    count\nc",
-		"unknown param": "def: c; a\n    count\nc: a = 1\n    - b = 2",
-		"not a binding": "def: c; a\n    count\nc: 1",
-		"cycle":         "def: a\n    b\ndef: b\n    a\na",
-		"builtin name":  "def: map\n    count\ncount",
-		"defined twice": "def: c\n    count\ndef: c\n    count\nc",
+		"missing param": "ops: c; a\n    count\nc",
+		"unknown param": "ops: c; a\n    count\nc: a = 1\n    - b = 2",
+		"not a binding": "ops: c; a\n    count\nc: 1",
+		"cycle":         "ops: a\n    b\nops: b\n    a\na",
+		"builtin name":  "ops: map\n    count\ncount",
+		"defined twice": "ops: c\n    count\nops: c\n    count\nc",
 	}
 	for name, src := range cases {
 		if _, err := run(t, ops.Registry(), src, nil); err == nil {
@@ -431,5 +432,44 @@ func TestRead(t *testing.T) {
 		if _, err := run(t, ops.Registry(), src, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v, want %q", src, err, want)
 		}
+	}
+}
+
+func TestDefsAreConstants(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"in a def body", "defs: k=3\nops: scale\n    map: it * defs.k\nvalues: 2\nops.scale", "6"},
+		{"in a shell line", "defs: k=3\nexec: printf '%s' \"$defs_k\"", "3"},
+		{"optional", "values: 1\nmap: defs?.missing ?? 0", "0"},
+		{"not in ctx", "defs: k=3\nvalues: 1\nmap: ctx?.k ?? \"none\"", "none"},
+		{"not in strings", "values: 1\nmap: \"defs.x\"", "defs.x"},
+	}
+	for _, c := range cases {
+		got, err := run(t, ops.Registry(), c.src, nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+	errs := map[string]string{
+		"read-only":                 "defs: k=3\nset: defs.k = 1",
+		"reserved":                  "defs: defs=3\nvalues: 1",
+		"a def is called with ops.": "ops: d\n    map: it\nvalues: 1\nd",
+	}
+	for name, src := range errs {
+		if _, err := run(t, ops.Registry(), src, nil); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestUndeclared(t *testing.T) {
+	src := "defs: k=3\nops: d\n    map: it + defs.gone\nvalues: 1\nmap: defs.k + defs.kk\nexec: echo \"$defs_x\" '$defs_quoted'\nops.e"
+	_, err := run(t, ops.Registry(), src, nil)
+	u, ok := errors.AsType[*engine.UndeclaredError](err)
+	if !ok {
+		t.Fatalf("got %v", err)
+	}
+	want := "line 3: defs.gone is not declared; line 5: defs.kk is not declared; line 6: defs.x is not declared; line 7: ops.e is not declared (constants: k; ops: d)"
+	if u.Error() != want {
+		t.Errorf("got  %s\nwant %s", u, want)
 	}
 }

@@ -131,7 +131,7 @@ defs:
     envVar=$ENV_VAR_NAME
     - flag=true
 defs: short=1; other="a; b"
-def: twice; factor; offset
+ops: twice; factor; offset
     map: it * 2
 range: 1..3
 `)
@@ -148,7 +148,7 @@ range: 1..3
 	}
 	o := doc.Operators[0]
 	if o.Name != "twice" || !reflect.DeepEqual(o.Params, []string{"factor", "offset"}) || shape(o.Steps) != "map(it * 2)" {
-		t.Fatalf("def: got %+v", o)
+		t.Fatalf("ops: got %+v", o)
 	}
 	if shape(doc.Steps) != "range(1..3)" {
 		t.Fatalf("declarations must not be steps: %s", shape(doc.Steps))
@@ -167,11 +167,11 @@ func TestInvalidDocuments(t *testing.T) {
 		"bad const":         "defs: a\ncount\n",
 		"bad const name":    "defs:\n    1a=1\ncount\n",
 		"duplicate const":   "defs: a=1\ndefs: a=2\ncount\n",
-		"def without name":  "def:\n    count\ncount\n",
-		"def without body":  "def: x\ncount\n",
-		"def bad param":     "def: x; 1p\n    count\ncount\n",
-		"def dup param":     "def: x; p; p\n    count\ncount\n",
-		"def named keyword": "def: defs\n    count\ncount\n",
+		"def without name":  "ops:\n    count\ncount\n",
+		"def without body":  "ops: x\ncount\n",
+		"def bad param":     "ops: x; 1p\n    count\ncount\n",
+		"def dup param":     "ops: x; p; p\n    count\ncount\n",
+		"def named keyword": "ops: defs\n    count\ncount\n",
 		"old block":         "exec: \"\"\"\n    echo\n    \"\"\"\n",
 		"old value block":   "values:\n    - \"\"\"\n      a\n      \"\"\"\n",
 	}
@@ -197,5 +197,16 @@ func TestBlockSpans(t *testing.T) {
 	}
 	if want := []Span{{2, 3}}; !reflect.DeepEqual(doc.Blocks, want) {
 		t.Errorf("open block %v, want %v", doc.Blocks, want)
+	}
+}
+
+func TestOldOperatorKeyword(t *testing.T) {
+	for src, want := range map[string]string{
+		"def: twice\n    map: it * 2": "line 1: def: is written ops: now",
+		"values: 1\ndef.twice":        "line 2: def.twice is written ops.twice now",
+	} {
+		if _, err := Parse(src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", src, err)
+		}
 	}
 }

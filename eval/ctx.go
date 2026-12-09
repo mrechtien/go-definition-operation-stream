@@ -76,6 +76,22 @@ func (c *Context) Reset(from *Context) {
 
 type ctxKey struct{}
 
+type defsKey struct{}
+
+// WithDefs returns a context whose run reads the constants defs. They are
+// read only: nothing may change the map.
+func WithDefs(ctx context.Context, defs map[string]any) context.Context {
+	return context.WithValue(ctx, defsKey{}, defs)
+}
+
+// DefsOf returns the constants of the run in ctx; none if there are none.
+func DefsOf(ctx context.Context) map[string]any {
+	if d, ok := ctx.Value(defsKey{}).(map[string]any); ok {
+		return d
+	}
+	return map[string]any{}
+}
+
 // WithCtx returns a context whose chain level uses c.
 func WithCtx(ctx context.Context, c *Context) context.Context {
 	return context.WithValue(ctx, ctxKey{}, c)

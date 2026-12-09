@@ -25,7 +25,7 @@
 //
 //	defs:                    constants, one `name=value` per indented line
 //	    name="value"
-//	def: name; param; ...    a reusable operator, its body indented below
+//	ops: name; param; ...    a reusable operator, its body indented below
 //
 // Text and values are kept as written (quotes included); the operators decide
 // how to read them. SplitValues splits the text of value lists.
@@ -42,8 +42,42 @@ import (
 // Keywords that declare instead of adding an operator to the chain.
 const (
 	KeywordConsts   = "defs"
-	KeywordOperator = "def"
+	KeywordOperator = "ops"
 )
+
+// DefCall prefixes the name of an operator declared with ops: where a chain
+// uses it: ops.<name>.
+const DefCall = KeywordOperator + "."
+
+// CalledDef returns the name of the def that the operator name op calls,
+// if it calls one: ops.<name>.
+func CalledDef(op string) (string, bool) {
+	name, ok := strings.CutPrefix(op, DefCall)
+	return name, ok && ValidWord(name)
+}
+
+// oldKeywordOperator is how ops: was written before; it is refused with a
+// hint.
+const oldKeywordOperator = "def"
+
+func oldOperatorKeyword(name string, num int) error {
+	if name == oldKeywordOperator {
+		return fmt.Errorf("line %d: def: is written ops: now (and a call, def.<name>, ops.<name>)", num)
+	}
+	if called, ok := strings.CutPrefix(name, oldKeywordOperator+"."); ok && ValidWord(called) {
+		return fmt.Errorf("line %d: def.%s is written %s%s now", num, called, DefCall, called)
+	}
+	return nil
+}
+
+// ValidOperator reports whether s can be written as an operator: a word,
+// or ops.<name>.
+func ValidOperator(s string) bool {
+	if _, ok := CalledDef(s); ok {
+		return true
+	}
+	return ValidWord(s)
+}
 
 const blockQuote = `'''`
 
@@ -155,7 +189,7 @@ func Parse(src string) (*Document, error) {
 		return nil, fmt.Errorf(`line %d: ''' is not closed`, pending.Block)
 	case len(pending.Defs) > 0:
 		d := pending.Defs[0]
-		return nil, fmt.Errorf("line %d: def %s has no operators indented below it", d.Line, d.Name)
+		return nil, fmt.Errorf("line %d: ops: %s has no operators indented below it", d.Line, d.Name)
 	case len(doc.Steps) == 0:
 		return nil, fmt.Errorf("the document has no operators to run")
 	}
@@ -298,7 +332,10 @@ func dedent(lines []string) string {
 func parseOperator(text string, num int) (s Step, opensBlock bool, err error) {
 	name, rest, hasValues := strings.Cut(text, ":")
 	name = strings.TrimSpace(name)
-	if !ValidWord(name) {
+	if err := oldOperatorKeyword(name, num); err != nil {
+		return Step{}, false, err
+	}
+	if !ValidOperator(name) {
 		if !hasValues {
 			return Step{}, false, fmt.Errorf("line %d: expected `operator: values`, got %q", num, text)
 		}
@@ -422,7 +459,7 @@ func parseOperatorDecl(n *node) (Operator, error) {
 		return Operator{}, err
 	}
 	if len(args) == 0 || !ValidWord(args[0]) {
-		return Operator{}, fmt.Errorf("line %d: expected def: name; param; ...", s.Line)
+		return Operator{}, fmt.Errorf("line %d: expected ops: name; param; ...", s.Line)
 	}
 	o := Operator{Name: args[0], Line: s.Line, Steps: steps(n.children)}
 	if o.Name == KeywordConsts || o.Name == KeywordOperator {
@@ -431,10 +468,10 @@ func parseOperatorDecl(n *node) (Operator, error) {
 	seen := map[string]bool{}
 	for _, p := range args[1:] {
 		if err := eval.CheckName(p); err != nil {
-			return Operator{}, fmt.Errorf("line %d: def %s: %w", s.Line, o.Name, err)
+			return Operator{}, fmt.Errorf("line %d: ops: %s: %w", s.Line, o.Name, err)
 		}
 		if seen[p] {
-			return Operator{}, fmt.Errorf("line %d: def %s: param %q is listed twice", s.Line, o.Name, p)
+			return Operator{}, fmt.Errorf("line %d: ops: %s: param %q is listed twice", s.Line, o.Name, p)
 		}
 		seen[p] = true
 		o.Params = append(o.Params, p)

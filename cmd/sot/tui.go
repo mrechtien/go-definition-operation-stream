@@ -18,6 +18,7 @@ import (
 	"github.com/mrechtien/fluent-shell-commands/lang"
 	"github.com/mrechtien/fluent-shell-commands/op"
 	"github.com/mrechtien/fluent-shell-commands/ops"
+	"github.com/mrechtien/fluent-shell-commands/spec"
 	"github.com/mrechtien/fluent-shell-commands/stream"
 )
 
@@ -36,7 +37,7 @@ const (
 	promptMode
 )
 
-// tui is the full-screen editor of `sot repl`: the document on top, the
+// tui is the full-screen editor of `sot edit`: the document on top, the
 // preview of its output below.
 type tui struct {
 	s     *lang.Session
@@ -45,6 +46,11 @@ type tui struct {
 	w, h  int
 	mode  mode
 	focus int // the first line of the focused unit
+	// view is the section shown: the chain (F2) or the defs (F3)
+	view lang.Section
+	// onDefs: the focus is on the defs: row the defs view shows when the
+	// document has none
+	onDefs bool
 
 	// edit mode: the editor replaces the lines from..to of base, the
 	// document as it was when the edit began; fresh lines are new ones.
@@ -134,11 +140,14 @@ func (t *tui) load(path string) error {
 	if err := s.Load(string(data)); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	t.s, t.path, t.saved, t.focus = s, path, s.Text(), 0
+	t.s, t.path, t.saved, t.focus, t.view = s, path, s.Text(), 0, lang.ChainSection
 	return nil
 }
 
-func (t *tui) Init() tea.Cmd { return t.preview() }
+func (t *tui) Init() tea.Cmd {
+	t.problems()
+	return t.preview()
+}
 
 // preview runs the preview of the document in the background; a newer one
 // replaces it.
@@ -184,24 +193,55 @@ func (t *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return t, nil
 	case tea.KeyPressMsg:
-		if k := msg.String(); k != "q" && k != "ctrl+c" {
-			t.quitting = false
+		before := t.s.Text()
+		cmd := t.key(msg)
+		if t.s.Text() != before {
+			t.problems()
 		}
-		if t.help {
-			t.help = false
-			return t, nil
-		}
-		switch t.mode {
-		case editMode:
-			return t, t.editKey(msg)
-		case moveMode:
-			return t, t.moveKey(msg)
-		case promptMode:
-			return t, t.promptKey(msg)
-		}
-		return t, t.focusKey(msg)
+		return t, cmd
 	}
 	return t, nil
+}
+
+// problems shows what the document uses but does not declare, after every
+// change: the change is kept, the error stays until it is fixed.
+func (t *tui) problems() {
+	if err := t.s.Problems(); err != nil {
+		t.fail(err)
+	}
+}
+
+func (t *tui) key(msg tea.KeyPressMsg) tea.Cmd {
+	k := msg.String()
+	if k != "q" && k != "ctrl+c" {
+		t.quitting = false
+	}
+	switch k {
+	case "f1":
+		t.help = !t.help
+		return nil
+	case "f2":
+		t.help = false
+		t.show(lang.ChainSection)
+		return nil
+	case "f3":
+		t.help = false
+		t.show(lang.DefsSection)
+		return nil
+	}
+	if t.help {
+		t.help = false
+		return nil
+	}
+	switch t.mode {
+	case editMode:
+		return t.editKey(msg)
+	case moveMode:
+		return t.moveKey(msg)
+	case promptMode:
+		return t.promptKey(msg)
+	}
+	return t.focusKey(msg)
 }
 
 // --- focus mode
@@ -214,11 +254,9 @@ func (t *tui) focusKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "down", "j":
 		t.step(1)
 	case "home", "g":
-		t.focus = 0
+		t.step(-len(t.s.Lines()) - 1)
 	case "end", "G":
-		if units := t.s.Units(); len(units) > 0 {
-			t.focus = units[len(units)-1].From
-		}
+		t.step(len(t.s.Lines()) + 1)
 	case "pgup":
 		t.step(-max(1, t.docRows()-1))
 	case "pgdown":
@@ -277,37 +315,132 @@ func (t *tui) focusKey(msg tea.KeyPressMsg) tea.Cmd {
 
 func (t *tui) dirty() bool { return t.s.Text() != t.saved }
 
-// focused returns the focused unit.
-func (t *tui) focused() (lang.Unit, bool) {
-	units := t.s.Units()
-	if len(units) == 0 {
-		return lang.Unit{}, false
-	}
-	for _, u := range units {
-		if u.Contains(t.focus) {
-			return u, true
-		}
-	}
-	return units[len(units)-1], true
-}
-
-// step moves the focus by n units.
-func (t *tui) step(n int) {
-	units := t.s.Units()
-	if len(units) == 0 {
+// show switches to the view of section s. Only focus mode switches: an
+// edit or a move ends first.
+func (t *tui) show(s lang.Section) {
+	if t.mode != focusMode {
+		t.info("F2 and F3 switch the view once the " + map[mode]string{editMode: "edit", moveMode: "move", promptMode: "command"}[t.mode] + " is done (⏎ or esc)")
 		return
 	}
-	i := len(units) - 1
-	for j, u := range units {
-		if u.Contains(t.focus) {
-			i = j
+	if t.view != s {
+		t.view, t.focus, t.onDefs = s, 0, false
+	}
+	t.msg = ""
+}
+
+// inView marks the lines of the view's section.
+func (t *tui) inView(lines []string) []bool {
+	shown := make([]bool, len(lines))
+	for i, s := range lang.SectionsOf(lines) {
+		shown[i] = s == t.view
+	}
+	return shown
+}
+
+// units returns the units of the view.
+func (t *tui) units() []lang.Unit {
+	shown := t.inView(t.s.Lines())
+	var units []lang.Unit
+	for _, u := range t.s.Units() {
+		if shown[u.From] {
+			units = append(units, u)
 		}
 	}
-	t.focus = units[max(0, min(len(units)-1, i+n))].From
+	return units
 }
+
+// defsRow returns the line where the defs view shows a defs: row when the
+// document has none: above the first operator, below the comments that open
+// the file. Its first constant writes it.
+func (t *tui) defsRow() (int, bool) {
+	if t.view != lang.DefsSection {
+		return 0, false
+	}
+	lines := t.s.Lines()
+	for _, l := range lines {
+		if name, _, ok := strings.Cut(l, ":"); ok && strings.TrimRight(name, " ") == spec.KeywordConsts {
+			return 0, false
+		}
+	}
+	return firstOperator(lines), true
+}
+
+// isDefsRow reports whether u is the defs: row of defsRow, the only unit
+// without lines.
+func isDefsRow(u lang.Unit) bool { return u.From == u.To }
+
+// slots returns what the focus steps through: the units of the view, and
+// the defs: row if it is shown, with its index (or -1).
+func (t *tui) slots() ([]lang.Unit, int) {
+	units := t.units()
+	at, ok := t.defsRow()
+	if !ok {
+		return units, -1
+	}
+	i := 0
+	for i < len(units) && units[i].From < at {
+		i++
+	}
+	return append(append(append([]lang.Unit{}, units[:i]...), lang.Unit{From: at, To: at}), units[i:]...), i
+}
+
+// focused returns the focused unit: the one of the view that holds the
+// focus line, or else the next one, or the last one.
+func (t *tui) focused() (lang.Unit, bool) {
+	slots, d := t.slots()
+	if len(slots) == 0 {
+		return lang.Unit{}, false
+	}
+	return slots[t.focusIndex(slots, d)], true
+}
+
+func (t *tui) focusIndex(slots []lang.Unit, defsRow int) int {
+	if t.onDefs && defsRow >= 0 {
+		return defsRow
+	}
+	last := defsRow
+	for i, u := range slots {
+		if i == defsRow {
+			continue
+		}
+		if u.Contains(t.focus) || u.From > t.focus {
+			return i
+		}
+		last = i
+	}
+	return last
+}
+
+// step moves the focus by n units of the view.
+func (t *tui) step(n int) {
+	slots, d := t.slots()
+	if len(slots) == 0 {
+		return
+	}
+	i := max(0, min(len(slots)-1, t.focusIndex(slots, d)+n))
+	t.focus, t.onDefs = slots[i].From, i == d
+}
+
+// reveal focuses the unit that holds line i, switching the view to its
+// section if needed: an ops: typed in the chain goes to the defs.
+func (t *tui) reveal(i int) {
+	lines := t.s.Lines()
+	if len(lines) > 0 {
+		i = max(0, min(i, len(lines)-1))
+		if s := lang.SectionsOf(lines)[i]; s != t.view {
+			t.view = s
+			t.info(fmt.Sprintf("line %d is in the %s: showing the %s now (%s shows the %s)", i+1, s, s, viewKey[1-s], 1-s))
+		}
+	}
+	t.refocus(i)
+}
+
+// viewKey is the key that shows a section.
+var viewKey = map[lang.Section]string{lang.ChainSection: "F2", lang.DefsSection: "F3"}
 
 // refocus puts the focus on the unit that holds line i.
 func (t *tui) refocus(i int) {
+	t.onDefs = false
 	t.focus = max(0, min(i, len(t.s.Lines())-1))
 	if u, ok := t.focused(); ok {
 		t.focus = u.From
@@ -321,6 +454,10 @@ func (t *tui) edit() {
 		t.add(true)
 		return
 	}
+	if isDefsRow(u) {
+		t.addConsts(u.From)
+		return
+	}
 	t.beginEdit(u.From, u.To, t.s.Lines()[u.From:u.To], false)
 }
 
@@ -330,6 +467,10 @@ func (t *tui) extend() {
 	u, ok := t.focused()
 	if !ok {
 		t.add(true)
+		return
+	}
+	if isDefsRow(u) {
+		t.addConsts(u.From)
 		return
 	}
 	t.beginEdit(u.From, u.To, t.s.Lines()[u.From:u.To], false)
@@ -352,7 +493,20 @@ func (t *tui) add(after bool) {
 	lines := t.s.Lines()
 	u, ok := t.focused()
 	if !ok {
-		t.beginEdit(0, 0, nil, true)
+		at := len(lines) // the chain goes at the end
+		if t.view == lang.DefsSection {
+			// the defs go before the chain, below the comments that open it
+			at = firstOperator(lines)
+		}
+		t.beginEdit(at, at, nil, true)
+		return
+	}
+	if isDefsRow(u) {
+		if after {
+			t.addConsts(u.From)
+		} else {
+			t.beginEdit(u.From, u.From, nil, true)
+		}
 		return
 	}
 	at, indent := u.From, indentOf(lines[u.From])
@@ -362,6 +516,33 @@ func (t *tui) add(after bool) {
 		indent = t.s.Indent()
 	}
 	t.beginEdit(at, at, []string{strings.Repeat(" ", indent)}, true)
+}
+
+// firstOperator returns the first line that is not a comment or blank, or
+// the end.
+func firstOperator(lines []string) int {
+	for i, l := range lines {
+		if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
+			return i
+		}
+	}
+	return len(lines)
+}
+
+// addConsts starts the defs: block with its first constant at line at. The
+// defs: line is fixed: only constants are typed.
+func (t *tui) addConsts(at int) {
+	t.beginEdit(at, at, []string{spec.KeywordConsts + ":"}, true)
+}
+
+// onlyWithConsts refuses an action on the defs: row that is not written
+// yet.
+func (t *tui) onlyWithConsts() bool {
+	if u, ok := t.focused(); ok && isDefsRow(u) {
+		t.info("defs: is written with its first constant: e, ⏎ or a adds one")
+		return true
+	}
+	return false
 }
 
 func (t *tui) beginEdit(from, to int, lines []string, fresh bool) {
@@ -376,6 +557,9 @@ func (t *tui) beginEdit(from, to int, lines []string, fresh bool) {
 
 // remove deletes the focused unit.
 func (t *tui) remove() tea.Cmd {
+	if t.onlyWithConsts() {
+		return nil
+	}
 	u, ok := t.focused()
 	if !ok {
 		return nil
@@ -394,6 +578,9 @@ func (t *tui) remove() tea.Cmd {
 // toggleComment comments the focused unit out, all its lines and the
 // sub-chain below it, or puts them back.
 func (t *tui) toggleComment() tea.Cmd {
+	if t.onlyWithConsts() {
+		return nil
+	}
 	u, ok := t.focused()
 	if !ok {
 		return nil
@@ -434,12 +621,15 @@ func (t *tui) undo(do func() bool, nothing string) tea.Cmd {
 	for i < len(before) && i < len(after) && before[i] == after[i] {
 		i++
 	}
-	t.refocus(i)
+	t.reveal(i)
 	return t.preview()
 }
 
 // reindent moves the focused unit one level in or out.
 func (t *tui) reindent(deeper bool) tea.Cmd {
+	if t.onlyWithConsts() {
+		return nil
+	}
 	u, ok := t.focused()
 	if !ok {
 		return nil
@@ -494,7 +684,7 @@ func (t *tui) editKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "esc", "ctrl+c":
 		t.mode, t.menu = focusMode, nil
 		if t.kept {
-			t.refocus(t.from)
+			t.reveal(t.from)
 			t.info("the last line was dropped; the lines before it are kept (z undoes them)")
 		} else {
 			t.info("edit cancelled")
@@ -539,6 +729,9 @@ func (t *tui) editKey(msg tea.KeyPressMsg) tea.Cmd {
 		case text == ".":
 			t.dot()
 			return nil
+		case text == "$":
+			t.dollar()
+			return nil
 		case text != "":
 			t.ed.insert(text)
 		default:
@@ -573,10 +766,11 @@ func (t *tui) complete() lang.Completion {
 }
 
 // dot handles ".": where an operator starts, it lists the operators (it is
-// never part of one); after ctx it is typed and lists the names in ctx.
+// never part of one); after def it is typed and lists the defs to call,
+// after ctx or defs the names in them.
 func (t *tui) dot() {
 	before := t.ed.typed()
-	if t.ed.cur().kind == opRow && palette(before) {
+	if t.ed.cur().kind == opRow && palette(before) && strings.TrimSpace(before) != spec.KeywordOperator {
 		if c := t.complete(); len(c.Candidates) > 0 {
 			t.menu = &menu{prefix: c.Prefix, items: c.Candidates}
 			return
@@ -584,10 +778,21 @@ func (t *tui) dot() {
 	}
 	t.ed.insert(".")
 	t.edited()
-	if ctxRef.MatchString(before) {
+	if ctxRef.MatchString(before) || (t.ed.cur().kind == opRow && strings.TrimSpace(before) == spec.KeywordOperator) {
 		if c := t.complete(); len(c.Candidates) > 0 {
 			t.menu = &menu{prefix: c.Prefix, items: c.Candidates}
 		}
+	}
+}
+
+// dollar types "$" and lists what it can stand for: in an expression the
+// constants from the defs (taking one writes ctx.<name>), in a shell line
+// the item and the ctx names.
+func (t *tui) dollar() {
+	t.ed.insert("$")
+	t.edited()
+	if c := t.complete(); len(c.Candidates) > 0 {
+		t.menu = &menu{prefix: c.Prefix, items: c.Candidates}
 	}
 }
 
@@ -730,7 +935,7 @@ func (t *tui) commit() tea.Cmd {
 	t.mode, t.menu = focusMode, nil
 	if cmd != nil || t.kept {
 		t.msg = ""
-		t.refocus(t.from)
+		t.reveal(t.from)
 	}
 	return cmd
 }
@@ -738,6 +943,9 @@ func (t *tui) commit() tea.Cmd {
 // --- move mode
 
 func (t *tui) startMove(copying bool) {
+	if t.onlyWithConsts() {
+		return
+	}
 	u, ok := t.focused()
 	if !ok {
 		return
@@ -767,7 +975,7 @@ func (t *tui) moveKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		t.mode, t.msg = focusMode, ""
-		t.refocus(t.moving.From)
+		t.reveal(t.moving.From)
 		return t.preview()
 	case "esc", "ctrl+c":
 		t.mode = focusMode
@@ -780,7 +988,14 @@ func (t *tui) moveKey(msg tea.KeyPressMsg) tea.Cmd {
 func (t *tui) moveBy(n int) {
 	block := append([]string{}, t.work[t.moving.From:t.moving.To]...)
 	rest := append(append([]string{}, t.work[:t.moving.From]...), t.work[t.moving.To:]...)
-	units := lang.UnitsOf(rest)
+	// only the units of the view count: the block goes past hidden ones
+	shown := t.inView(rest)
+	var units []lang.Unit
+	for _, u := range lang.UnitsOf(rest) {
+		if shown[u.From] {
+			units = append(units, u)
+		}
+	}
 	// the index in units before which the block sits now
 	at := len(units)
 	for i, u := range units {
@@ -791,8 +1006,11 @@ func (t *tui) moveBy(n int) {
 	}
 	at = max(0, min(len(units), at+n))
 	line := len(rest)
-	if at < len(units) {
+	switch {
+	case at < len(units):
 		line = units[at].From
+	case len(units) > 0:
+		line = units[len(units)-1].To
 	}
 	t.work = append(rest[:line], append(block, rest[line:]...)...)
 	t.moving = lang.Unit{From: line, To: line + len(block)}

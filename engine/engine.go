@@ -118,10 +118,10 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	for i := range doc.Operators {
 		d := &doc.Operators[i]
 		if _, clash := e.reg.Lookup(d.Name); clash {
-			return nil, fmt.Errorf("line %d: def %s has the name of a builtin operator", d.Line, d.Name)
+			return nil, fmt.Errorf("line %d: ops: %s has the name of a builtin operator", d.Line, d.Name)
 		}
 		if _, dup := c.defs[d.Name]; dup {
-			return nil, fmt.Errorf("line %d: def %s is defined twice", d.Line, d.Name)
+			return nil, fmt.Errorf("line %d: ops: %s is declared twice", d.Line, d.Name)
 		}
 		c.defs[d.Name] = d
 	}
@@ -135,33 +135,36 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
+	// last, so an UndeclaredError means everything else is fine
+	if err := checkDefs(e.reg, doc); err != nil {
+		return nil, err
+	}
 	return &Program{consts: doc.Consts, lookupEnv: e.env.LookupEnv, chain: chain}, nil
 }
 
 // Stream returns the output of the document's chain. overrides replace
 // constants; only declared constants can be overridden. Every run of the
-// stream starts from a fresh ctx.
+// stream starts with an empty ctx.
 func (p *Program) Stream(overrides map[string]any) (stream.Stream, error) {
-	start, err := p.Context(overrides)
+	defs, err := p.Defs(overrides)
 	if err != nil {
 		return nil, err
 	}
-	initial := start.Map()
-	return p.Runs(func(int) *eval.Context { return eval.NewContext(initial) }), nil
+	return p.Runs(defs, func(int) *eval.Context { return eval.NewContext(nil) }), nil
 }
 
-// Runs returns the output of the document's chain, run with the ctx fresh
-// returns. When a step asks to repeat (op.RepeatError), the run stops and a
+// Runs returns the output of the document's chain, run with the constants
+// defs and the ctx fresh returns. When a step asks to repeat (op.RepeatError), the run stops and a
 // new one starts from the chain's start with a fresh ctx, as long as the
 // step's limits allow; past them, the stream fails. fresh is called before
 // each run with its number, from 0; what earlier runs emitted is not taken
 // back.
-func (p *Program) Runs(fresh func(run int) *eval.Context) stream.Stream {
+func (p *Program) Runs(defs map[string]any, fresh func(run int) *eval.Context) stream.Stream {
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
 		began := time.Now()
 		repeats := map[string]int{}
 		for run := 0; ; run++ {
-			err := p.Run(fresh(run))(ctx, yield)
+			err := p.Run(defs, fresh(run))(ctx, yield)
 			var r *op.RepeatError
 			if !errors.As(err, &r) {
 				return err
@@ -188,9 +191,9 @@ func plural(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
-// Context returns the ctx a run starts with: the constants, with overrides
+// Defs returns the constants a run reads as defs.<name>, with overrides
 // replacing them.
-func (p *Program) Context(overrides map[string]any) (*eval.Context, error) {
+func (p *Program) Defs(overrides map[string]any) (map[string]any, error) {
 	declared := map[string]bool{}
 	for _, c := range p.consts {
 		declared[c.Name] = true
@@ -200,7 +203,7 @@ func (p *Program) Context(overrides map[string]any) (*eval.Context, error) {
 			return nil, fmt.Errorf("unknown constant %q: declare it under defs: to make it settable", k)
 		}
 	}
-	c := eval.NewContext(nil)
+	defs := map[string]any{}
 	for _, k := range p.consts {
 		v, overridden := overrides[k.Name]
 		if !overridden {
@@ -209,18 +212,19 @@ func (p *Program) Context(overrides map[string]any) (*eval.Context, error) {
 				return nil, err
 			}
 		}
-		c.Set(k.Name, v)
+		defs[k.Name] = v
 	}
-	return c, nil
+	return defs, nil
 }
 
-// Run returns the output of the document's chain, run with c as the
-// top-level ctx. c changes as the stream runs.
-func (p *Program) Run(c *eval.Context) stream.Stream {
+// Run returns the output of the document's chain, run with the constants
+// defs and c as the top-level ctx. c changes as the stream runs; defs do
+// not.
+func (p *Program) Run(defs map[string]any, c *eval.Context) stream.Stream {
 	// The seed is a single empty item: sources emit once for it.
 	out := p.chain(stream.Items(stream.Item{}))
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
-		return out(eval.WithCtx(ctx, c), yield)
+		return out(eval.WithDefs(eval.WithCtx(ctx, c), defs), yield)
 	}
 }
 
@@ -335,19 +339,29 @@ func blockEnd(steps []spec.Step, i int, until string) int {
 	return len(steps)
 }
 
+// isDef reports whether the operator name calls a declared one: ops.<name>.
 func (c *compiler) isDef(name string) bool {
-	_, ok := c.defs[name]
+	_, ok := spec.CalledDef(name)
 	return ok
 }
 
 func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested bool, err error) {
-	if d, ok := c.defs[s.Op]; ok {
+	if called, ok := spec.CalledDef(s.Op); ok {
+		d, declared := c.defs[called]
+		if !declared {
+			// checkDefs reports it, once the rest of the document compiled
+			return stream.Fail(fmt.Errorf("op %s is not declared", called)), false, nil
+		}
 		st, err := c.call(d, s)
 		return st, false, err
 	}
 	def, ok := c.reg.Lookup(s.Op)
 	if !ok {
-		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: errors.New("unknown operator")}
+		err := errors.New("unknown operator")
+		if _, isDef := c.defs[s.Op]; isDef {
+			err = fmt.Errorf("unknown operator: an operator declared with ops: is called as %s%s", spec.DefCall, s.Op)
+		}
+		return nil, false, &StepError{Line: s.Line, Op: s.Op, Err: err}
 	}
 	if s.ValueLines() > 0 {
 		if err := def.ValueLinesError(); err != nil {
@@ -374,13 +388,13 @@ func (c *compiler) def(name string) (stream.Stage, error) {
 		return st, nil
 	}
 	if c.building[name] {
-		return nil, fmt.Errorf("def %s calls itself", name)
+		return nil, fmt.Errorf("op %s calls itself", name)
 	}
 	c.building[name] = true
 	defer delete(c.building, name)
 	st, err := c.steps(c.defs[name].Steps)
 	if err != nil {
-		return nil, fmt.Errorf("def %s: %w", name, err)
+		return nil, fmt.Errorf("op %s: %w", name, err)
 	}
 	c.compiled[name] = st
 	return st, nil
@@ -459,7 +473,7 @@ func bindParams(args []string, d *spec.Operator) (map[string]*eval.Expr, error) 
 			return nil, err
 		}
 		if !declared[b.Name] {
-			return nil, fmt.Errorf("def %s has no param %q", d.Name, b.Name)
+			return nil, fmt.Errorf("op %s has no param %q", d.Name, b.Name)
 		}
 		out[b.Name] = b.Expr
 	}

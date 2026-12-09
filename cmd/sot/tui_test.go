@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mrechtien/fluent-shell-commands/eval"
+	"github.com/mrechtien/fluent-shell-commands/lang"
 )
 
 // newTestTUI opens an editor on a file with the given lines.
@@ -43,7 +44,7 @@ func (m *tui) do(cmd tea.Cmd) {
 }
 
 // press sends keys: names such as "enter", "alt+enter", "esc", "up",
-// "tab", "shift+tab", "backspace", or text to type.
+// "tab", "shift+tab", "backspace", "f1".."f3", or text to type.
 func (m *tui) press(keys ...string) {
 	special := map[string]tea.KeyPressMsg{
 		"enter":     {Code: tea.KeyEnter},
@@ -54,6 +55,9 @@ func (m *tui) press(keys ...string) {
 		"tab":       {Code: tea.KeyTab},
 		"shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift},
 		"backspace": {Code: tea.KeyBackspace},
+		"f1":        {Code: tea.KeyF1},
+		"f2":        {Code: tea.KeyF2},
+		"f3":        {Code: tea.KeyF3},
 	}
 	for _, k := range keys {
 		if msg, ok := special[k]; ok {
@@ -413,5 +417,154 @@ func TestTUIDocumentAreaKeepsItsSize(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Errorf("view lacks %q:\n%s", want, view)
 		}
+	}
+}
+
+func screen(m *tui) string { return ansi.Strip(m.View().Content) }
+
+func wantScreen(t *testing.T, m *tui, want []string, not []string) {
+	t.Helper()
+	view := screen(m)
+	for _, w := range want {
+		if !strings.Contains(view, w) {
+			t.Errorf("screen lacks %q:\n%s", w, view)
+		}
+	}
+	for _, w := range not {
+		if strings.Contains(view, w) {
+			t.Errorf("screen shows %q:\n%s", w, view)
+		}
+	}
+}
+
+func TestTUIViews(t *testing.T) {
+	m := newTestTUI(t, "# header", "defs:", "    size=3", "ops: twice", "    map: it * 2", "range: 1..3", "ops.twice")
+	wantScreen(t, m, []string{"F2 CHAIN", "⋯ 5 lines of the defs (F3)", "6  range: 1..3", "7  ops.twice"}, []string{"size=3", "ops: twice"})
+	if u, _ := m.focused(); u.From != 5 {
+		t.Errorf("the focus starts on the chain: line %d", u.From+1)
+	}
+	m.press("f3")
+	wantScreen(t, m, []string{"F3 DEFS", "1  # header", "3      size=3", "4  ops: twice", "⋯ 2 lines of the chain (F2)"}, []string{"range: 1..3"})
+	m.press("G")
+	if u, _ := m.focused(); u.From != 4 {
+		t.Errorf("G goes to the last line of the defs: line %d", u.From+1)
+	}
+	m.press("down")
+	if u, _ := m.focused(); u.From != 4 {
+		t.Errorf("the focus stays in the defs: line %d", u.From+1)
+	}
+
+	// a line that belongs to the other section switches the view
+	m.press("a", "shift+tab", "map: it + 1", "enter")
+	wantLines(t, m, "# header", "defs:", "    size=3", "ops: twice", "    map: it * 2", "map: it + 1", "range: 1..3", "ops.twice")
+	if m.view != lang.ChainSection || !strings.Contains(m.msg, "line 6 is in the chain") {
+		t.Errorf("view %v, message %q", m.view, m.msg)
+	}
+	m.press("G", "a", "ops: half", "enter")
+	if m.view != lang.DefsSection {
+		t.Errorf("a def typed in the chain shows the defs: %v (%q)", m.view, m.msg)
+	}
+
+	// F1 shows the help, any key closes it; F2 and F3 wait for an edit
+	m.press("f1")
+	if !m.help {
+		t.Error("F1 shows the help")
+	}
+	m.press("f1", "e", "f2")
+	if m.help || m.view != lang.DefsSection || m.mode != editMode {
+		t.Errorf("help %v, view %v, mode %v", m.help, m.view, m.mode)
+	}
+	m.press("esc", "f2")
+	if m.view != lang.ChainSection {
+		t.Errorf("F2 shows the chain: %v", m.view)
+	}
+}
+
+func TestTUIDefsRow(t *testing.T) {
+	m := newTestTUI(t, "# my chain", "range: 1..3")
+	m.press("f3")
+	wantScreen(t, m, []string{"▸       defs:   (e, ⏎ or a adds a constant)", "⋯ 2 lines of the chain (F2)"}, nil)
+	if m.dirty() {
+		t.Error("showing the defs: row does not change the document")
+	}
+	m.press("d")
+	if !strings.Contains(m.msg, "written with its first constant") {
+		t.Errorf("d on the defs: row: %q", m.msg)
+	}
+
+	// the defs: line is fixed: the edit starts on its first constant
+	m.press("e")
+	if m.ed.row != 1 || !m.ed.rows[0].fixed {
+		t.Fatalf("row %d, rows %+v", m.ed.row, m.ed.rows)
+	}
+	m.press("up", "x=1", "esc")
+	wantLines(t, m, "# my chain", "range: 1..3")
+	m.press("a", "n=2", "alt+enter", "m=3", "enter")
+	wantLines(t, m, "# my chain", "defs:", "    n=2", "    m=3", "range: 1..3")
+	wantScreen(t, m, []string{"2  defs:"}, []string{"adds a constant"})
+
+	// backspace keeps the cursor off defs:; without constants it goes away
+	m.press("e", "backspace", "backspace", "backspace", "backspace")
+	if m.ed.row == 0 {
+		t.Fatal("the cursor is on defs:")
+	}
+	m.press("backspace", "backspace", "backspace", "backspace")
+	if m.ed.row != 1 || len(m.ed.rows) != 2 {
+		t.Fatalf("the last constant line stays: row %d, %+v", m.ed.row, m.ed.rows)
+	}
+	m.press("enter")
+	wantLines(t, m, "# my chain", "range: 1..3")
+}
+
+func TestTUIMovesWithinTheView(t *testing.T) {
+	m := newTestTUI(t, "defs:", "    size=3", "range: 1..3", "ops: twice", "    map: it * 2", "ops.twice")
+	m.press("f3", "m", "down", "down", "enter") // past ops: twice and its body, not past the chain
+	wantLines(t, m, "range: 1..3", "ops: twice", "    map: it * 2", "defs:", "    size=3", "ops.twice")
+}
+
+func TestTUIDollarListsConstants(t *testing.T) {
+	m := newTestTUI(t, "defs:", "    size=3", "range: 1..3")
+	m.press("G", "a", "map: it * $")
+	if m.menu == nil || len(m.menu.items) != 1 || m.menu.items[0].Value != "defs.size" {
+		t.Fatalf("$ lists the constants: %+v", m.menu)
+	}
+	m.press("enter", "enter")
+	wantLines(t, m, "defs:", "    size=3", "range: 1..3", "map: it * defs.size")
+	m.press("a", "exec: echo $")
+	if m.menu == nil || m.menu.items[0].Value != "it" {
+		t.Fatalf("in a shell line, $ lists it and the ctx names: %+v", m.menu)
+	}
+	m.press("down", "enter")
+	if m.ed.text() != "exec: echo $defs_size" {
+		t.Errorf("shell lines read $defs_<name>: %q", m.ed.text())
+	}
+}
+
+func TestTUIReportsUndeclared(t *testing.T) {
+	m := newTestTUI(t, "defs:", "    size=3", "ops: twice", "    map: it * 2", "range: 1..3", "map: it * defs.size", "ops.twice")
+	// renaming a constant in use: kept, and reported
+	m.press("f3", "g", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "backspace", "n=3", "enter")
+	wantLines(t, m, "defs:", "    n=3", "ops: twice", "    map: it * 2", "range: 1..3", "map: it * defs.size", "ops.twice")
+	if !m.isErr || !strings.Contains(m.msg, "line 6: defs.size is not declared") {
+		t.Errorf("message %q", m.msg)
+	}
+	// still reported after the next edit, until it is fixed
+	m.press("down", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "double", "enter")
+	if !strings.Contains(m.msg, "defs.size is not declared; line 7: ops.twice is not declared") {
+		t.Errorf("message %q", m.msg)
+	}
+	m.press("f2", "G", "e", "backspace", "backspace", "backspace", "backspace", "backspace", "double", "enter")
+	m.press("up", "e", "backspace", "backspace", "backspace", "backspace", "n", "enter")
+	wantLines(t, m, "defs:", "    n=3", "ops: double", "    map: it * 2", "range: 1..3", "map: it * defs.n", "ops.double")
+	if m.msg != "" {
+		t.Errorf("fixed, but: %q", m.msg)
+	}
+}
+
+func TestTUIDefDotListsDefs(t *testing.T) {
+	m := newTestTUI(t, "ops: twice", "    map: it * 2", "range: 1..3")
+	m.press("G", "a", "ops.")
+	if m.ed.text() != "ops." || m.menu == nil || m.menu.items[0].Value != "ops.twice" {
+		t.Fatalf("text %q, menu %+v", m.ed.text(), m.menu)
 	}
 }

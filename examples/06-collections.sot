@@ -15,7 +15,7 @@ defs:
 set: ctx.counts = {}
     - ctx.shout = []
 
-map: ctx.text
+map: defs.text
 split
 
 # per word: count it, and append it to the list

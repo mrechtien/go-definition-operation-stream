@@ -9,9 +9,9 @@ defs:
     text="the quick brown fox jumps over the lazy dog the end"
 
 # exec takes its line as written: a shell line, never split at ;
-# `it` and every ctx value are environment variables, so "$text" needs no
-# quoting tricks.
-exec: printf '%s' "$text"; echo
+# `it`, every ctx value and every constant (as $defs_<name>) are environment
+# variables, so "$defs_text" needs no quoting tricks.
+exec: printf '%s' "$defs_text"; echo
 split
 distinct
 # The item is the command's stdin, so commands chain like pipes.

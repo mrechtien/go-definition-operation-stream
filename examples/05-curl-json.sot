@@ -11,14 +11,14 @@ defs:
     users=3
 
 # GET a path below base and parse the JSON answer
-def: get; base; path
+ops: get; base; path
     exec: curl -sf "$base$path"
     fromjson
 
-map: 1..ctx.users
+map: 1..defs.users
 flatten
 # params are expressions, one per line
-get: base = ctx.api
+ops.get: base = defs.api
     - path = "/todos?userId=" + str(it)
 # one item per todo
 flatten

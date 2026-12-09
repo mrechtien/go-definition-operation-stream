@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"strings"
 	"sync"
 
@@ -123,6 +122,10 @@ func (s *Session) Pending() spec.Pending {
 }
 
 // check parses a draft and compiles everything that is complete.
+//
+// A document that reads constants or calls defs it does not declare is
+// accepted, so that a rename can be finished in later edits: Problems
+// reports them.
 func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 	doc, pending, err := spec.ParseDraft(text)
 	if err != nil || pending.Block > 0 {
@@ -130,7 +133,25 @@ func (s *Session) check(text string) (*spec.Document, spec.Pending, error) {
 		return doc, pending, err
 	}
 	_, err = engine.New(s.reg, s.env).Compile(doc)
+	if _, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
+		err = nil
+	}
 	return doc, pending, err
+}
+
+// Problems reports what the document uses but does not declare: constants
+// (defs.<name>) and declared operators (ops.<name>). Edits are accepted with them, but
+// the document does not run until they are fixed.
+func (s *Session) Problems() error {
+	doc, pending, err := spec.ParseDraft(s.Text())
+	if err != nil || pending.Block > 0 {
+		return nil
+	}
+	_, err = engine.New(s.reg, s.env).Compile(doc)
+	if u, undeclared := errors.AsType[*engine.UndeclaredError](err); undeclared {
+		return u
+	}
+	return nil
 }
 
 // Run returns the complete document's output, running every step for real:
@@ -220,11 +241,10 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 	if err != nil {
 		return Preview{}, err
 	}
-	start, err := p.Context(nil)
+	defs, err := p.Defs(nil)
 	if err != nil {
 		return Preview{}, err
 	}
-	initial := start.Map()
 	if n <= 0 {
 		n = DefaultSampleSize
 	}
@@ -232,8 +252,8 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 	var c *eval.Context
 	cut := -1
 	// a repeat (repeatIf) starts the sample over: it shows the last run
-	out := p.Runs(func(run int) *eval.Context {
-		c = eval.NewContext(initial)
+	out := p.Runs(defs, func(run int) *eval.Context {
+		c = eval.NewContext(nil)
 		pv, cut, repeating = Preview{Repeats: run}, -1, run > 0
 		printed.Reset()
 		stderr.Reset()
@@ -245,7 +265,7 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 			return false
 		}
 		pv.Items = append(pv.Items, it)
-		pv.Ctx = append(pv.Ctx, changed(initial, c.Map()))
+		pv.Ctx = append(pv.Ctx, c.Map())
 		if len(pv.Items) == n {
 			cut = printed.Len()
 		}
@@ -325,19 +345,9 @@ func (s *Session) allowed(policy Policy, stepKey string) bool {
 	return s.approved[stepKey]
 }
 
-// inputKey identifies what a step sees of an item: its value and its ctx.
+// inputKey identifies what a step sees of an item: its value, its ctx and
+// the constants.
 func inputKey(ctx context.Context, it stream.Item) string {
-	b, _ := json.Marshal([]any{it.Value, eval.CtxOf(ctx).Map()})
+	b, _ := json.Marshal([]any{it.Value, eval.CtxOf(ctx).Map(), eval.DefsOf(ctx)})
 	return string(b)
-}
-
-// changed returns the values of now that are not in start, or differ.
-func changed(start, now map[string]any) map[string]any {
-	out := map[string]any{}
-	for name, v := range now {
-		if was, ok := start[name]; !ok || !reflect.DeepEqual(was, v) {
-			out[name] = v
-		}
-	}
-	return out
 }

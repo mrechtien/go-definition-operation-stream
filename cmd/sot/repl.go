@@ -26,7 +26,7 @@ import (
 const replHelp = `Lines read from a pipe go into the document one by one: each is checked
 against the document, and the chain is previewed on a sample after each
 change. New lines go in at the point (at first: the end). A ''' value
-continues until its closing ''' line. In a terminal, sot repl is a
+continues until its closing ''' line. In a terminal, sot edit is a
 full-screen editor instead (? there lists its keys).
 
   :<n>  :0  :$        put the point below line n, at the top, at the end
@@ -49,7 +49,7 @@ full-screen editor instead (? there lists its keys).
 `
 
 // repl reads a document line by line from input that is not a terminal,
-// such as a pipe; in a terminal, sot repl is the full-screen editor (tui).
+// such as a pipe; in a terminal, sot edit is the full-screen editor (tui).
 type repl struct {
 	s      *lang.Session
 	out    io.Writer
@@ -161,7 +161,7 @@ func (r *repl) handle(input string) (quit bool) {
 	case pending.Block > 0:
 		// wait for the end of the value
 	case len(pending.Defs) > 0:
-		fmt.Fprintf(r.out, "  def %s: indent its operators below it\n", pending.Defs[0].Name)
+		fmt.Fprintf(r.out, "  ops: %s: indent its operators below it\n", pending.Defs[0].Name)
 	case strings.HasPrefix(trimmed, "#"):
 	default:
 		r.preview()
@@ -410,7 +410,7 @@ func (r *repl) load(path string) error {
 	return nil
 }
 
-func replCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func editCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) > 1 {
 		return errors.New("expected at most one file\n" + usage)
 	}
@@ -442,8 +442,9 @@ func scripted(r *repl, in io.Reader) error {
 }
 
 // Errors the arrow keys end an input with, to move the point.
-// ctxRef matches text ending in a reference to ctx, which "." completes.
-var ctxRef = regexp.MustCompile(`(^|[^A-Za-z0-9_.])ctx\??$`)
+// ctxRef matches text ending in a reference to ctx or defs, whose names "."
+// completes.
+var ctxRef = regexp.MustCompile(`(^|[^A-Za-z0-9_.])(ctx|defs)\??$`)
 
 // palette reports whether "." typed after before opens the operator
 // palette: where an operator starts, also after the start of its name.

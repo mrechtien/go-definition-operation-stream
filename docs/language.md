@@ -10,8 +10,9 @@ aggregate them. Shell commands are operators like any other, so existing tools (
 go run ./cmd/sot run examples/01-basics.sot
 go run ./cmd/sot run examples/02-shell.sot -def text="a b a"
 go run ./cmd/sot check examples/05-curl-json.sot   # validate only
-go run ./cmd/sot repl                              # build a chain in a full-screen editor
+go run ./cmd/sot edit                              # build a chain in a full-screen editor
 go run ./cmd/sot ops                               # list the operators
+go run ./cmd/sot r examples/01-basics.sot          # every command also by its first letter: r, c, e, o, h
 ```
 
 Whatever reaches the end of the chain is printed: strings as they are, other
@@ -52,7 +53,7 @@ takes as a value, compute it with `map` first. For example, a range up to a
 constant:
 
 ```
-map: 1..ctx.n
+map: 1..defs.n
 flatten
 ```
 
@@ -87,7 +88,7 @@ Values come in three forms:
 
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operators that take several values have `- ` lines: `values`, `read`, `set`,
-`fromjson`, `fromyaml`, `select`, `defs:`, `def:` and calls of defs with
+`fromjson`, `fromyaml`, `select`, `defs:`, `ops:` and calls of declared operators with
 params. An operator that takes one value (`map`, `filter`, `exec`, `limit`,
 ...) takes it after the colon, or as a block opened there (`exec: '''`); one
 that takes none (`count`, `flatten`, ...) has nothing after its colon. A
@@ -128,7 +129,7 @@ defs:
     name="value"
     num=123
     home=$HOME
-def: name; param1; param2
+ops: name; param1; param2
     ...body, indented...
 ```
 
@@ -136,22 +137,33 @@ def: name; param1; param2
   (the `- ` and single-line forms work too). `$NAME` reads the environment
   variable `NAME` when the run starts; an unset variable is an error.
   `sot run -def name=value` overrides a constant, and only declared names can
-  be overridden.
-- `def` declares a reusable operator. Call it like a builtin, passing each
-  param as an expression on its own line:
-  `name: param1 = <expr>`, then `- param2 = <expr>`. **Provisional:** this
-  syntax was chosen before operator declarations were designed.
+  be overridden. Steps read a constant as `defs.<name>` (in a shell line,
+  `$defs_<name>`), everywhere: in the chain, in sub-chains and in defs.
+  Constants are read-only, and they are not in `ctx`.
+- `ops` declares a reusable operator. A chain calls it as `ops.<name>`, so
+  where an operator comes from is always clear: `ops.name: param1 = <expr>`,
+  then `- param2 = <expr>`, each param as an expression on its own line. An
+  operator without params is called as `ops.name` alone. (`def:` and
+  `def.<name>` are the old spelling; they are refused with a hint.)
+
+A step that reads a constant or calls an operator that is not declared is an
+error, found before anything runs: `sot check` and `sot run` refuse the
+document. Such a name is often one that was just renamed. `sot edit` keeps
+the edit, so the rename can be finished in the next ones, and shows the
+error after each change until it is fixed.
 
 ## it and ctx
 
-Every step sees two names:
+Every step sees three names:
 
 - `it`: the current item's value. It is read-only: `map` is how an item
   changes, and `set: it = ...` is an error.
 - `ctx`: the context, a map of named values. There is one per chain level, not
-  per item. It starts with the document's constants (in a def: its params) and
-  holds whatever `set` puts there. Every step of the chain shares it, so what
-  `set` puts in `ctx` for one item, the next items see.
+  per item. It starts empty (in a declared operator: with its params) and holds whatever
+  `set` puts there. Every step of the chain shares it, so what `set` puts in
+  `ctx` for one item, the next items see.
+- `defs`: the constants declared under `defs:`, read-only and the same in
+  every chain and declared operator: `defs.size`. `set: defs.size = ...` is an error.
 
 `ctx.name` reads a value, and `set` writes one with the same notation:
 
@@ -175,7 +187,7 @@ map: {"counts": ctx.seen, "order": ctx.order}
 Reading `ctx.name` when there's no `name` in `ctx` is an error, so a typo or
 a value from outside the current scope can't go unnoticed. `ctx?.name` reads
 an optional value (nil when missing), for example
-`ctx?.limit ?? 10`.
+`ctx?.limit ?? 10`. The same holds for `defs.name` and `defs?.name`.
 
 What `set` can write:
 
@@ -193,8 +205,8 @@ What `set` can write:
 - **Lines run in order:** each `- ` line sees what the lines before it set.
 - **Always `ctx.<name>`:** a ctx name is written the same way when set as
   when read, so `set: id = ...` is an error (write `set: ctx.id = ...`).
-  `it` and `ctx` are reserved names, so `set: it = ...` and `ctx.it` are
-  errors too, and `it` always means the item.
+  `it`, `ctx` and `defs` are reserved names, so `set: it = ...`, `ctx.it`
+  and a constant named `defs` are errors too, and `it` always means the item.
 - **Values never change in place:** setting inside a list or map copies it.
   So a value from the item (`set: ctx.m = it`, then `ctx.m.a = 1`) changes in
   `ctx` only, never in the item.
@@ -223,8 +235,8 @@ and `toJSON` are available, plus:
   - without arguments, the item.
 
 Only operators that take an expression evaluate one; there are no
-placeholders inside values or shell lines. A shell line reads `it` and `ctx`
-through environment variables (see [Shell commands](#shell-commands)).
+placeholders inside values or shell lines. A shell line reads `it`, `ctx`
+and the constants through environment variables (see [Shell commands](#shell-commands)).
 
 ## Sub-chains and ctx
 
@@ -250,22 +262,25 @@ Commands indented below a step form its sub-chain:
 
 So `ctx` is passed down a chain level by reference and into an indented chain
 as a copy. Each run of a document (`sot run`, each preview) starts with a
-fresh `ctx` holding the constants.
+fresh, empty `ctx`.
 
-## Defs
+## Declared operators (ops)
 
 ```
-def: times; factor
+ops: times; factor
     map: it * ctx.factor
 
 range: 1..3
-times: factor = it + 1
+ops.times: factor = it + 1
 ```
 
-A def call passes the caller's item value as `it`. Each call gets a new `ctx`
-holding only the params, each evaluated as an expression in the caller's view. A def can't see
-the caller's `ctx`, and nothing it sets comes back out. Defs can call other
-defs, but not themselves. A def can't take the name of a builtin.
+A call passes the caller's item value as `it`. Each call gets a new `ctx`
+holding only the params, each evaluated as an expression in the caller's
+view. The operator can't see the caller's `ctx`, and nothing it sets comes
+back out; the constants (`defs.<name>`) it reads like any step. Declared
+operators can call each other, as `ops.<name>` too, but not themselves. One
+can't take the name of a builtin, and calling one without `ops.` is an
+error.
 
 ## Shell commands
 
@@ -276,9 +291,10 @@ defs, but not themselves. A def can't take the name of a builtin.
   `exec: for i in 1 2 3; do echo "$i"; done`. Write longer scripts as a
   `'''` block.
 - **Input:** the item's value, as text, is the command's stdin.
-- **Environment:** `it` and every `ctx` value are environment variables:
-  `exec: curl -sf "$base/users/$it" | jq .name`. The shell does the quoting,
-  so a value can't change the command line.
+- **Environment:** `it`, every `ctx` value and every constant (as
+  `defs_<name>`) are environment variables:
+  `exec: curl -sf "$defs_api/users/$it" | jq .name`. The shell does the
+  quoting, so a value can't change the command line.
 - **Output:** stdout becomes the item's new value, with a single trailing
   newline removed. Use `lines`, `split`, `fromjson` or `fromyaml` to
   reshape it.
@@ -370,8 +386,8 @@ repeatIf: it != "done"; max=30; timeout=60000
 
 - For each item, the expression is evaluated. If it is false, the item
   passes on. If it is true, the run stops: what runs is cancelled (commands
-  too), and the chain runs again from the document's start, with a fresh ctx
-  from the constants. That holds for a `repeatIf` in a sub-chain or a def,
+  too), and the chain runs again from the document's start, with a fresh,
+  empty ctx. That holds for a `repeatIf` in a sub-chain or a declared operator,
   too.
 - `max=<n>` allows at most n repeats; `timeout=<ms>` allows repeating only so
   many milliseconds after the first run started. One of them is required, so
@@ -475,7 +491,7 @@ all the items before, so a result can be combined with it:
 
 ## Building a chain interactively
 
-`sot repl [file]` opens a full-screen editor for a document. The document is
+`sot edit [file]` (or `sot e`) opens a full-screen editor for a document. The document is
 on top and the preview of its output below it. Every change is checked
 against the whole document, exactly as `sot check` would check the file. A
 change that would make the document invalid is refused, and the editor stays
@@ -484,7 +500,7 @@ change, the chain runs on a sample in the background. Every item shows with
 the ctx values the chain set:
 
 ```
- sot · chain.sot * · effects in previews: ask
+ sot · chain.sot * · F2 CHAIN · effects in previews: ask
      1  range: 1..3
 ▸    2  set: ctx.sq = it * it
      3  map: it + ctx.sq
@@ -503,6 +519,23 @@ edited, moved, copied and deleted as a whole: moving an operator moves its
 value lines with it. Other lines (notes, blank lines) are units of their own.
 The editor has three modes.
 
+**Views.** The editor shows one part of the document at a time: F2 the
+chain (where it starts), F3 the declarations, that is `defs:` with its
+constants and each `ops:` with its body. Comments and blank lines go with
+the line below them, so a file's opening comment shows with whatever comes
+first. Hidden lines are one dim row, such as `⋯ 5 lines of the defs (F3)`;
+line numbers stay those of the file. The keys act on the units of the view:
+the focus steps through them, and a move goes past them only. A line added
+or moved that belongs to the other part switches the view, with a message.
+Without constants, the defs view shows a
+`defs:` row of its own, above the first operator and below the comments
+that open the file: e, Enter or a on it starts its first constant, and the
+`defs:` line is written with it. Opening the view alone changes nothing.
+When a `defs:` unit is edited, the `defs:` line is fixed: the cursor only
+goes to its constants, and the last constant line cannot be removed. A
+`defs:` left without constants goes away. F1 shows the keys, like `?`. F2 and F3 work
+in focus mode; an edit or a move ends first.
+
 **Focus.** One unit is highlighted with `▸`. Keys act on it:
 
 | Key | Does |
@@ -520,7 +553,8 @@ The editor has three modes.
 | y, n | allow or refuse a command with effects in previews, when the preview asks |
 | Ctrl-S, Ctrl-R | save; run the document for real in the terminal (Enter comes back) |
 | `:` | a command: `:w [file]`, `:load <file>`, `:effects ask\|on\|off`, `:run`, `:clear`, `:q`, `:q!` |
-| ?, q | the keys; quit (with unsaved changes, press q twice) |
+| F1 (?), F2, F3 | the keys; the chain; the defs |
+| q | quit (with unsaved changes, press q twice) |
 
 **Edit.** The unit gets room above and below. A hint under the line says
 what the operator expects, including the ctx names known there.
@@ -548,12 +582,21 @@ and others). Alt-Enter does the same everywhere.
 **`.` and Tab complete.** Once text is typed, Tab completes whatever is
 being typed. No operator starts with a `.`. Typed where an operator
 starts, `.` lists the operators instead of being typed. The list is grouped
-by kind, has descriptions, and also offers def names and the keywords.
-Typing on filters the list (`ra` leaves `range`). After `ctx`, `.` is typed
-as usual and lists the ctx names known there: constants, the names `set`
-binds in the steps above, in the same chain and the chains around it, and
-inside a def only its params and sets. In a list, Tab, Shift-Tab and the
+by kind, has descriptions, and also offers the declared operators (as
+`ops.<name>`) and the keywords. Typing on filters the list (`ra` leaves
+`range`). After `ops`, `.` is typed and lists the declared operators to
+call. After `ctx`, `.` is typed as usual
+and lists the ctx names known there: the names `set` binds in the steps
+above, in the same chain and the chains around it, and inside a declared operator only its
+params and sets. After `defs`, it lists the constants. In a list, Tab, Shift-Tab and the
 arrows step through the candidates, Enter takes one and Esc closes it.
+
+**`$` lists the constants.** In an expression (`map`, `filter`, the value
+of `set`, an `ops.<name>` call's `param = ...`), `$` lists the constants declared
+under `defs:` anywhere in the document, with their values; taking one
+writes `defs.<name>` in place of the `$`. Typing on filters the list
+(`$si`). Within a string literal, `$` is just typed. In a shell line, `$`
+lists `$it`, the ctx names and the constants as `$defs_<name>`.
 
 **Shell lines.** In `exec`'s shell line, once its text has
 begun, and in the lines of an `exec` `'''` value, Tab completes the way a
@@ -582,7 +625,7 @@ do not repeat the command. `:effects on` runs them without asking, and
 `:effects off` never runs them. Ctrl-R runs the whole document for real,
 without sample or cache.
 
-**Piped input.** When input is not a terminal (`sot repl < lines.txt`), each
+**Piped input.** When input is not a terminal (`sot edit < lines.txt`), each
 line read goes into the document, and `:` commands (`:e`, `:d`, `:u`,
 `:preview`, `:run`, `:save`, ...) act on it. Nothing is asked: previews stop
 before an operator with effects unless `:effects on` is given.
@@ -606,18 +649,19 @@ cmd/sot ──> lang ──> engine ──> spec   (.sot text -> document)
 | `engine` | Compiles a document against a registry, splits each operator's text by its input kind, resolves constants, enforces the scope borders, runs it | Specific operators |
 | `ops` | The builtin operators | The document syntax |
 | `lang` | Language services for building a document: line-by-line checks, previews with the effects policy and cache, completion and hints | Terminals, editors |
-| `cmd/sot` | The command-line interface; `repl` is a full-screen editor (Bubble Tea) on top of `lang` | |
+| `cmd/sot` | The command-line interface; `edit` is a full-screen editor (Bubble Tea) on top of `lang` | |
 
 **Execution model.** A `Stream` is a function that pushes items to a callback
 and stops when the callback returns `false`. That's how short-circuiting works
 end to end: `limit: 3` after `exec` means the command runs only 3 times. Every
 operator, whatever its kind, is a `Stage` (`Stream` to `Stream`), so stages
 compose freely. Streams hold no state between runs, which is what lets
-sub-chains and defs run once per item.
+sub-chains and declared operators run once per item.
 
 **Errors.** Every step is built when the document is loaded. Unknown
 operators, wrong value counts, invalid expressions, references to anything
-but `it` and `ctx`, missing def params and def cycles all fail before anything
+but `it`, `ctx` and `defs`, constants and operators that are not declared,
+missing params and operators that call themselves all fail before anything
 runs, with a line number. Runtime errors name the step that failed.
 
 ## Extending in Go
@@ -665,8 +709,6 @@ is the hook for control-flow operators such as `parallel` or `switch`.
 
 These are not decided yet:
 
-- How operators are declared (`def:` is a placeholder, and close to `defs:`).
-  Today a def call takes expressions, one `param = <expr>` per line.
 - Whether a sub-chain runs per item (today: `sum` inside it adds up per item)
   or over the whole stream.
 - Includes, to share declarations between files.

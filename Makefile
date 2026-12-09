@@ -15,7 +15,7 @@ EXAMPLES     := $(filter-out examples/05-curl-json.sot,$(wildcard examples/*.sot
 NET_EXAMPLES := examples/05-curl-json.sot
 
 .DEFAULT_GOAL := help
-.PHONY: help build install run repl check-file ops examples examples-net test \
+.PHONY: help build install run edit check-file ops examples examples-net test \
 	test-race cover cover-html vet fmt fmt-check tidy verify clean
 
 ## help: list the targets
@@ -36,9 +36,9 @@ install:
 run:
 	$(GO) run ./cmd/sot run $(FILE) $(ARGS)
 
-## repl: edit a chain in the full-screen editor; make repl FILE=x.sot opens a file
-repl: build
-	$(SOT) repl $(if $(filter command line,$(origin FILE)),$(FILE))
+## edit: edit a chain in the full-screen editor; make edit FILE=x.sot opens a file
+edit: build
+	$(SOT) edit $(if $(filter command line,$(origin FILE)),$(FILE))
 
 ## check-file: validate FILE without running it
 check-file:

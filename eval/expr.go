@@ -20,6 +20,7 @@ type Expr struct {
 	src  string
 	prog *vm.Program
 	reqs []string // ctx entries the expression requires
+	defs []string // the constants it requires
 }
 
 // functions available in every expression, on top of expr's builtins.
@@ -116,7 +117,7 @@ func CompileFormat(args string) (*Expr, error) {
 }
 
 // Compile parses and compiles src. Besides functions and names declared
-// with let, it may only refer to `it` and `ctx`.
+// with let, it may only refer to `it`, `ctx` and `defs`.
 func Compile(src string) (*Expr, error) {
 	src = strings.TrimSpace(src)
 	if src == "" {
@@ -128,9 +129,9 @@ func Compile(src string) (*Expr, error) {
 	}
 	refs := collect(prog.Node())
 	if len(refs.unknown) > 0 {
-		return nil, fmt.Errorf("%q: unknown name %q: use it or ctx.<name>", src, refs.unknown[0])
+		return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name> or defs.<name>", src, refs.unknown[0])
 	}
-	return &Expr{src: src, prog: prog, reqs: refs.required}, nil
+	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs}, nil
 }
 
 // MustCompile is Compile for expressions known to be valid.
@@ -147,12 +148,12 @@ func (e *Expr) String() string { return e.src }
 
 // Env returns every name visible to an expression evaluated for it.
 func Env(ctx context.Context, it stream.Item) map[string]any {
-	return map[string]any{It: it.Value, Ctx: CtxOf(ctx).Map()}
+	return map[string]any{It: it.Value, Ctx: CtxOf(ctx).Map(), Defs: DefsOf(ctx)}
 }
 
 // Eval evaluates the expression for it.
 func (e *Expr) Eval(ctx context.Context, it stream.Item) (any, error) {
-	return e.run(it, CtxOf(ctx).Map())
+	return e.run(it, CtxOf(ctx).Map(), DefsOf(ctx))
 }
 
 // EvalWith evaluates the expression for it with extra values in ctx, which
@@ -163,14 +164,23 @@ func (e *Expr) EvalWith(ctx context.Context, it stream.Item, extra map[string]an
 		c = map[string]any{}
 	}
 	maps.Copy(c, extra)
-	return e.run(it, c)
+	return e.run(it, c, DefsOf(ctx))
 }
 
-func (e *Expr) run(it stream.Item, c map[string]any) (any, error) {
-	env := map[string]any{It: it.Value, Ctx: c}
+func (e *Expr) run(it stream.Item, c, defs map[string]any) (any, error) {
+	env := map[string]any{It: it.Value, Ctx: c, Defs: defs}
 	for _, name := range e.reqs {
 		if _, ok := c[name]; !ok {
-			return nil, fmt.Errorf("%q: ctx has no %q (ctx: %s)", e.src, name, keys(c))
+			hint := ""
+			if _, isConst := defs[name]; isConst {
+				hint = fmt.Sprintf("; %s is a constant: defs.%s", name, name)
+			}
+			return nil, fmt.Errorf("%q: ctx has no %q (ctx: %s)%s", e.src, name, keys(c), hint)
+		}
+	}
+	for _, name := range e.defs {
+		if _, ok := defs[name]; !ok {
+			return nil, fmt.Errorf("%q: defs has no %q (defs: %s); constants are declared under defs:", e.src, name, keys(defs))
 		}
 	}
 	out, err := expr.Run(e.prog, env)
@@ -211,6 +221,7 @@ type refCollector struct {
 	callees  map[string]bool
 	declared map[string]bool
 	required []string // ctx.<name>, but not ctx?.<name>
+	defs     []string // defs.<name>, but not defs?.<name>
 }
 
 func (c *refCollector) Visit(node *ast.Node) {
@@ -226,8 +237,13 @@ func (c *refCollector) Visit(node *ast.Node) {
 	case *ast.MemberNode:
 		id, isIdent := n.Node.(*ast.IdentifierNode)
 		prop, isName := n.Property.(*ast.StringNode)
-		if isIdent && isName && id.Value == Ctx && !n.Optional {
-			c.required = append(c.required, prop.Value)
+		if isIdent && isName && !n.Optional {
+			switch id.Value {
+			case Ctx:
+				c.required = append(c.required, prop.Value)
+			case Defs:
+				c.defs = append(c.defs, prop.Value)
+			}
 		}
 	}
 }
@@ -235,6 +251,7 @@ func (c *refCollector) Visit(node *ast.Node) {
 type refs struct {
 	unknown  []string
 	required []string
+	defs     []string
 }
 
 func collect(root ast.Node) refs {
@@ -242,11 +259,11 @@ func collect(root ast.Node) refs {
 	ast.Walk(&root, c)
 	var r refs
 	for _, id := range c.idents {
-		if id == It || id == Ctx || c.callees[id] || c.declared[id] {
+		if id == It || id == Ctx || id == Defs || c.callees[id] || c.declared[id] {
 			continue
 		}
 		r.unknown = append(r.unknown, id)
 	}
-	r.required = c.required
+	r.required, r.defs = c.required, c.defs
 	return r
 }

@@ -3,8 +3,10 @@
 //
 //	sot run   <file> [-def name=value ...]
 //	sot check <file>
-//	sot repl  [file]
+//	sot edit  [file]
 //	sot ops
+//
+// Each command can be shortened to its first letter.
 package main
 
 import (
@@ -30,9 +32,11 @@ import (
 const usage = `usage:
   sot run   <file> [-def name=value ...]   run the file's chain
   sot check <file>                         validate a file without running it
-  sot repl  [file]                         edit a chain in a full-screen editor,
+  sot edit  [file]                         edit a chain in a full-screen editor,
                                            with completion and live previews
   sot ops                                  list the builtin operators
+  sot help                                 show this
+Each command can be shortened to its first letter: sot r, c, e, o, h.
 `
 
 func main() {
@@ -47,9 +51,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return errors.New("missing command\n" + usage)
 	}
 	switch args[0] {
-	case "run":
+	case "run", "r":
 		return runCmd(args[1:], stdout, stderr)
-	case "check":
+	case "check", "c":
 		if len(args) != 2 {
 			return errors.New(usage)
 		}
@@ -58,12 +62,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintln(stdout, "ok")
 		return nil
-	case "repl":
-		return replCmd(args[1:], os.Stdin, stdout, stderr)
-	case "ops":
+	case "edit", "e":
+		return editCmd(args[1:], os.Stdin, stdout, stderr)
+	case "ops", "o":
 		listOps(ops.Registry(), stdout)
 		return nil
-	case "help", "-h", "--help":
+	case "help", "h", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil
 	}

@@ -1,5 +1,5 @@
 #
-# Reusable operators with def.
+# Reusable operators, declared with ops:.
 #
 #   sot run examples/04-defs.sot
 #   sot run examples/04-defs.sot -def size=5
@@ -8,23 +8,24 @@
 defs:
     size=3
 
-# def: name; params. Inside, ctx holds only the params - nothing from the
-# caller leaks in. The caller's item arrives as `it`.
-def: times; factor
+# ops: name; params. Inside, ctx holds only the params - nothing from the
+# caller leaks in. The caller's item arrives as `it`. A chain calls it as
+# ops.<name>; the constants are defs.<name>, read-only, everywhere.
+ops: times; factor
     map: it * ctx.factor
 
 # defs can use other defs
-def: row; n
+ops: row; n
     set: ctx.row = it
     map: 1..ctx.n
     flatten
-    times: factor = ctx.row
+    ops.times: factor = ctx.row
     collect
 
-map: 1..ctx.size
+map: 1..defs.size
 flatten
 set: ctx.row_no = it
 # the caller decides what the def sees
-row: n = ctx.size
+ops.row: n = defs.size
 # ctx.row_no survived the call; ctx.row (set inside) did not leak out
 map: str(ctx.row_no) + ": " + join(map(it, str(#)), " ")

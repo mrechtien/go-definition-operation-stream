@@ -31,12 +31,24 @@ func TestExamples(t *testing.T) {
 		{[]string{"run", "../../examples/06-collections.sot", "-def", "text=b a b c"}, "4 words, 3 different\nB A B C\na: 1\nb: 2\nc: 1"},
 		{[]string{"run", "../../examples/07-json-yaml.sot"}, "api: 3 replicas, port 8080\nworker: 2 replicas"},
 		{[]string{"run", "../../examples/08-repeat.sot"}, "rolled a 6"},
+		{[]string{"r", "../../examples/04-defs.sot", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
+		{[]string{"c", "../../examples/05-curl-json.sot"}, "ok"},
 		{[]string{"run", "../../examples/09-parallel.sot"}, "half 102\nsum 204"},
 	}
 	for _, c := range cases {
 		got, err := sot(t, c.args...)
 		if err != nil || got != c.want {
 			t.Errorf("sot %s:\n got %q, %v\nwant %q", strings.Join(c.args, " "), got, err, c.want)
+		}
+	}
+}
+
+func TestShortCommands(t *testing.T) {
+	for _, short := range [][2]string{{"o", "ops"}, {"h", "help"}} {
+		got, err := sot(t, short[0])
+		want, _ := sot(t, short[1])
+		if err != nil || got != want || got == "" {
+			t.Errorf("sot %s: got %q, %v", short[0], got, err)
 		}
 	}
 }
