@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 func TestTemplates(t *testing.T) {

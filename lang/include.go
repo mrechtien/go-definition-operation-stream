@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // incHint says what an inc: line takes.

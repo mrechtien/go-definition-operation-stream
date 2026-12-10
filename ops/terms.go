@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // A term is a value as an operation with Input Values writes it: a

@@ -9,9 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/lang"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/lang"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 const (

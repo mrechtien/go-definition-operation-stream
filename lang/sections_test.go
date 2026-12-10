@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/go-definition-operation-stream/lang"
+	"github.com/mrechtien/go-defops/lang"
 )
 
 func TestSectionsOf(t *testing.T) {

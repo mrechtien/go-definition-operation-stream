@@ -14,12 +14,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/lang"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/ops"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/lang"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/ops"
+	"github.com/mrechtien/go-defops/spec"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // mode is what the keys act on.

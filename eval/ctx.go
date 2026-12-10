@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // Context holds the named values of one chain level. Every step of a chain

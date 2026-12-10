@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/go-definition-operation-stream/lang"
-	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-defops/lang"
+	"github.com/mrechtien/go-defops/ops"
 )
 
 var tokenNames = map[lang.Token]string{

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/mrechtien/go-definition-operation-stream/lang"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/lang"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // rowKind is what a line of an edited unit is.

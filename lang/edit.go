@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // Unit is what the document is navigated and edited by: one line, or all

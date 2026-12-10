@@ -43,7 +43,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-defops/eval"
 )
 
 // Keywords that declare instead of adding an operation to the chain. Each

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/ops"
 )
 
 func TestShellWord(t *testing.T) {

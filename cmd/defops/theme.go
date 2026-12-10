@@ -3,7 +3,7 @@ package main
 import (
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/lang"
+	"github.com/mrechtien/go-defops/lang"
 )
 
 // theme styles the tokens of the language (lang.Highlight), as SGR

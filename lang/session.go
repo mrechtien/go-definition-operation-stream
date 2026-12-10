@@ -15,11 +15,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mrechtien/go-definition-operation-stream/engine"
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/engine"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/spec"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // Policy decides whether previews may run steps with effects (op.Def.Effects).

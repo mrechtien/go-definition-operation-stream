@@ -4,9 +4,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // Token is the kind of a part of a line, for highlighting: what it means

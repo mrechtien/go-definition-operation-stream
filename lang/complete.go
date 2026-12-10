@@ -6,10 +6,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/engine"
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/engine"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // Completion is what can be offered for the text before the cursor.

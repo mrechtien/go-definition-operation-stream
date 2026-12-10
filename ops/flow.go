@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // Operations that steer the run: pause it, repeat it, or look aside.

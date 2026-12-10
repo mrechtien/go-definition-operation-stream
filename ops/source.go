@@ -11,9 +11,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // Initiating operations run once for every item they receive; at the start of

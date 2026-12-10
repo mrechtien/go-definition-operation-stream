@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // UndeclaredError reports constants that steps read but no def: declares,

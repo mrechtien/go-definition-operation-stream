@@ -1,4 +1,4 @@
-module github.com/mrechtien/go-definition-operation-stream
+module github.com/mrechtien/go-defops
 
 go 1.26.0
 

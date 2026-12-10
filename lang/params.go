@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/engine"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/engine"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // GroupParams holds the params of an operation.

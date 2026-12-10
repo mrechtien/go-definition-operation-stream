@@ -3,7 +3,7 @@ package lang
 import (
 	"strings"
 
-	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-defops/spec"
 )
 
 // Section is the part of a document a line belongs to: the chain, the

@@ -21,11 +21,11 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/mrechtien/go-definition-operation-stream/engine"
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/ops"
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/engine"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/ops"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 const usage = `usage:

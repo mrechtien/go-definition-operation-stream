@@ -14,7 +14,7 @@ import (
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/vm"
 
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // Expr is a compiled expression, see https://expr-lang.org for the language.

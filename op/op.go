@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // Kind is the role an operation plays in a pipeline.

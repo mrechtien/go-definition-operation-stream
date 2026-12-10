@@ -33,10 +33,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrechtien/go-definition-operation-stream/eval"
-	"github.com/mrechtien/go-definition-operation-stream/op"
-	"github.com/mrechtien/go-definition-operation-stream/spec"
-	"github.com/mrechtien/go-definition-operation-stream/stream"
+	"github.com/mrechtien/go-defops/eval"
+	"github.com/mrechtien/go-defops/op"
+	"github.com/mrechtien/go-defops/spec"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // Engine compiles documents with a fixed set of operations.
