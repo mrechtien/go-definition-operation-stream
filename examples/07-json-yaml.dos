@@ -2,7 +2,7 @@
 # fromjson and fromyaml parse each item, or the text given after the colon:
 # then they need no source before them. select picks parts of the result.
 #
-#   sot run examples/07-json-yaml.sot
+#   defops run examples/07-json-yaml.dos
 #
 
 # given YAML

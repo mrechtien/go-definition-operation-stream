@@ -1,4 +1,4 @@
-module github.com/mrechtien/fluent-shell-commands
+module github.com/mrechtien/go-definition-operation-stream
 
 go 1.26.0
 

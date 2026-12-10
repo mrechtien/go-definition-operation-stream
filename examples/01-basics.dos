@@ -1,7 +1,7 @@
 #
 # One chain: every line is a step, items flow from top to bottom.
 #
-#   sot run examples/01-basics.sot
+#   defops run examples/01-basics.dos
 #
 
 # source: emit 1, 2, ..., 20

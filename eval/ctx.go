@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // Context holds the named values of one chain level. Every step of a chain

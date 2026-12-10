@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/ops"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
 )
 
 func TestShellWord(t *testing.T) {
@@ -49,8 +49,8 @@ func TestCompleteShell(t *testing.T) {
 		}
 	}
 	files := map[string]os.FileMode{
-		filepath.Join(bin, "sotcmd"):            0o755,
-		filepath.Join(bin, "sotdata"):           0o644, // not executable
+		filepath.Join(bin, "mycmd"):             0o755,
+		filepath.Join(bin, "mydata"):            0o644, // not executable
 		filepath.Join(work, "notes.txt"):        0o644,
 		filepath.Join(work, "run.sh"):           0o755,
 		filepath.Join(work, ".hidden"):          0o644,
@@ -76,7 +76,7 @@ func TestCompleteShell(t *testing.T) {
 		prefix string
 		want   []string
 	}{
-		{"exec: sot", "sot", []string{"sotcmd "}},
+		{"exec: myc", "myc", []string{"mycmd "}},
 		{"exec: ech", "ech", []string{"echo "}},
 		{"exec: cat ", "", []string{"notes.txt ", "run.sh ", "src/", `sub\ dir/`}},
 		{"exec: cat s", "s", []string{"src/", `sub\ dir/`}},
@@ -84,7 +84,7 @@ func TestCompleteShell(t *testing.T) {
 		{`exec: cat "sub dir/`, `"sub dir/`, []string{`"sub dir/a.txt" `}},
 		{"exec: cat .h", ".h", []string{".hidden "}},
 		{"exec: ./", "./", []string{"./run.sh ", "./src/", `./sub\ dir/`}}, // a command: executables and directories
-		{"exec: ls | so", "so", []string{"sotcmd "}},
+		{"exec: ls | myc", "myc", []string{"mycmd "}},
 		{"exec: echo $ctx_na", "ctx_na", []string{"ctx_name"}},
 		{"exec: echo $HOME/x", "$HOME/x", nil},
 		{"exec: '''\n    cat no", "no", []string{"notes.txt "}},

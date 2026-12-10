@@ -3,7 +3,7 @@ package lang
 import (
 	"strings"
 
-	"github.com/mrechtien/fluent-shell-commands/spec"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
 )
 
 // Section is the part of a document a line belongs to: the chain, the

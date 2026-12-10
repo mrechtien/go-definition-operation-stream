@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/fluent-shell-commands/engine"
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/ops"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/engine"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // run compiles src and returns the text of every item it emits, joined by |.
@@ -73,7 +73,7 @@ func TestCommands(t *testing.T) {
 		{"fromjson given lines", "fromjson:\n    - [1, 2]\n    - {\"k\": true}\ntojson", `[1,2]|{"k":true}`},
 		{"fromjson given per item", "range: 1..2\nfromjson: [0]\nmap: [it[0], ctx?.x ?? 0]\ntojson", "[0,0]|[0,0]"},
 		{"fromyaml", "values: a\nmap: 'n: 1\\nl: [x, 2]'\nfromyaml\ntojson", `{"l":["x",2],"n":1}`},
-		{"fromyaml given", "fromyaml: '''\n    name: sot\n    tags:\n      - a\n      - b\n    '''\nmap: it.name + ':' + join(it.tags, ',')", "sot:a,b"},
+		{"fromyaml given", "fromyaml: '''\n    name: defops\n    tags:\n      - a\n      - b\n    '''\nmap: it.name + ':' + join(it.tags, ',')", "defops:a,b"},
 		{"fromyaml documents", "fromyaml: '''\n    a: 1\n    ---\n    a: 2\n    '''\nmap: it.a", "1|2"},
 		{"fromyaml inline", "fromyaml: {a: 1, b: [x]}\ntojson", `{"a":1,"b":["x"]}`},
 		{"fromyaml keeps dates and keys", "fromyaml: '''\n    when: 2024-01-02\n    1: one\n    '''\ntojson", `{"1":"one","when":"2024-01-02"}`},
@@ -304,8 +304,8 @@ map: it + str(ctx.mine)
 }
 
 func TestConstants(t *testing.T) {
-	src := "def:\n    home=$SOT_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [def.home, def.greeting, def.n + 1]\ntojson"
-	t.Setenv("SOT_TEST_HOME", "/home/x")
+	src := "def:\n    home=$DEFOPS_TEST_HOME\n    greeting=\"hi\\tthere\"\n    n=2\nvalues: 1\nmap: [def.home, def.greeting, def.n + 1]\ntojson"
+	t.Setenv("DEFOPS_TEST_HOME", "/home/x")
 	got, err := run(t, ops.Registry(), src, nil)
 	if want := `["/home/x","hi\tthere",3]`; err != nil || got != want {
 		t.Fatalf("got %q, %v; want %q", got, err, want)
@@ -313,8 +313,8 @@ func TestConstants(t *testing.T) {
 	if got, err := run(t, ops.Registry(), src, map[string]any{"home": "/override"}); err != nil || !strings.Contains(got, "/override") {
 		t.Fatalf("override: got %q, %v", got, err)
 	}
-	_, err = run(t, ops.Registry(), "def:\n    x=$SOT_TEST_UNSET_VARIABLE\nvalues: 1", nil)
-	if err == nil || !strings.Contains(err.Error(), "SOT_TEST_UNSET_VARIABLE is not set") {
+	_, err = run(t, ops.Registry(), "def:\n    x=$DEFOPS_TEST_UNSET_VARIABLE\nvalues: 1", nil)
+	if err == nil || !strings.Contains(err.Error(), "DEFOPS_TEST_UNSET_VARIABLE is not set") {
 		t.Fatalf("unset env: got %v", err)
 	}
 }
@@ -543,9 +543,9 @@ func TestIncludes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("lib/math.sot", "def:\n    factor=map: 2 + 1\nops:\n    scale: by\n        map: it * by\n# runs on its own, not when included\nvalues: 100\n")
-	write("lib/broken.sot", "ops:\n    bad\n        map: def.gone\n")
-	write("main.sot", "inc:\n    - lib/math.sot\nrange: 1..2\nops.scale: by = def.factor\n")
+	write("lib/math.dos", "def:\n    factor=map: 2 + 1\nops:\n    scale: by\n        map: it * by\n# runs on its own, not when included\nvalues: 100\n")
+	write("lib/broken.dos", "ops:\n    bad\n        map: def.gone\n")
+	write("main.dos", "inc:\n    - lib/math.dos\nrange: 1..2\nops.scale: by = def.factor\n")
 	run := func(file string, vars map[string]any) (string, error) {
 		p, err := engine.New(ops.Registry(), op.Env{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Dir: dir}).LoadFile(filepath.Join(dir, file))
 		if err != nil {
@@ -562,14 +562,14 @@ func TestIncludes(t *testing.T) {
 		}
 		return strings.Join(out, "|"), err
 	}
-	if got, err := run("main.sot", nil); err != nil || got != "3|6" {
+	if got, err := run("main.dos", nil); err != nil || got != "3|6" {
 		t.Errorf("got %q, %v", got, err)
 	}
-	if got, err := run("main.sot", map[string]any{"factor": 10}); err != nil || got != "10|20" {
+	if got, err := run("main.dos", map[string]any{"factor": 10}); err != nil || got != "10|20" {
 		t.Errorf("an included constant can be overridden: %q, %v", got, err)
 	}
-	write("main.sot", "inc:\n    - lib/broken.sot\nvalues: 1\n")
-	if _, err := run("main.sot", nil); err == nil || !strings.Contains(err.Error(), "lib/broken.sot: line 3: def.gone is not declared") {
+	write("main.dos", "inc:\n    - lib/broken.dos\nvalues: 1\n")
+	if _, err := run("main.dos", nil); err == nil || !strings.Contains(err.Error(), "lib/broken.dos: line 3: def.gone is not declared") {
 		t.Errorf("errors name the included file: %v", err)
 	}
 }

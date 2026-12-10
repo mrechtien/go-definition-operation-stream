@@ -1,8 +1,8 @@
 #
 # Sketch: get JSON over HTTP and work with it.
-# The hosts are made up: sot check validates the file, it does not run.
+# The hosts are made up: defops check validates the file, it does not run.
 #
-#   sot check examples/sketches/curl-json.sot
+#   defops check examples/sketches/curl-json.dos
 #
 
 def:

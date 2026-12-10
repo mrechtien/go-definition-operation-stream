@@ -1,8 +1,8 @@
 #
 # Sketch: the syntax at a glance. The host and the mongo database are made
-# up: sot check validates the file, it does not run.
+# up: defops check validates the file, it does not run.
 #
-#   sot check examples/sketches/syntax.sot
+#   defops check examples/sketches/syntax.dos
 #
 
 def:

@@ -1,8 +1,8 @@
 #
 # Shell commands as sources and mappers.
 #
-#   sot run examples/02-shell.sot
-#   sot run examples/02-shell.sot -def text="to be or not to be"
+#   defops run examples/02-shell.dos
+#   defops run examples/02-shell.dos -def text="to be or not to be"
 #
 
 def:

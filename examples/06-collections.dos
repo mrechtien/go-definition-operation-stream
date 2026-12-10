@@ -1,8 +1,8 @@
 #
 # Collecting across items in ctx.
 #
-#   sot run examples/06-collections.sot
-#   sot run examples/06-collections.sot -def text="b a b c"
+#   defops run examples/06-collections.dos
+#   defops run examples/06-collections.dos -def text="b a b c"
 #
 # ctx belongs to the chain, not to an item: every step of a chain shares it,
 # so what set puts there for one item, the next items see.

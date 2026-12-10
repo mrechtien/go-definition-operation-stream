@@ -15,18 +15,18 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/lang"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/ops"
-	"github.com/mrechtien/fluent-shell-commands/spec"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 const replHelp = `Lines read from a pipe go into the document one by one: each is checked
 against the document, and the chain is previewed on a sample after each
 change. New lines go in at the point (at first: the end). A ''' value
-continues until its closing ''' line. In a terminal, sot edit is a
+continues until its closing ''' line. In a terminal, defops edit is a
 full-screen editor instead (? there lists its keys).
 
   :<n>  :0  :$        put the point below line n, at the top, at the end
@@ -49,7 +49,7 @@ full-screen editor instead (? there lists its keys).
 `
 
 // repl reads a document line by line from input that is not a terminal,
-// such as a pipe; in a terminal, sot edit is the full-screen editor (tui).
+// such as a pipe; in a terminal, defops edit is the full-screen editor (tui).
 type repl struct {
 	s      *lang.Session
 	out    io.Writer
@@ -77,7 +77,7 @@ func newRepl(path string, stdout, stderr io.Writer) (*repl, error) {
 }
 
 // session starts a session whose commands and relative paths resolve
-// against the directory of path, like sot run does.
+// against the directory of path, like defops run does.
 func (r *repl) session(path string) *lang.Session {
 	dir := ""
 	if path != "" {
@@ -91,7 +91,7 @@ func (r *repl) prompt() string {
 	if r.partial != "" {
 		return "...> "
 	}
-	return "sot> "
+	return "defops> "
 }
 
 // document writes the numbered lines, marking the point and the lines being

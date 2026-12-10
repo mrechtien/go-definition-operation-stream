@@ -1,11 +1,11 @@
-// Command sot runs Streaming Operation Tasks: chains of operations, shell
-// commands among them, described in .sot files.
+// Command defops runs DefOpS (definition operation streams): chains of operations, shell
+// commands among them, described in .dos files.
 //
-//	sot run   <file> [-def name=value ...]
-//	sot cli   <file> [-def name=value ...]
-//	sot check <file>
-//	sot edit  [file]
-//	sot ops
+//	defops run   <file> [-def name=value ...]
+//	defops cli   <file> [-def name=value ...]
+//	defops check <file>
+//	defops edit  [file]
+//	defops ops
 //
 // Each command but cli can be shortened to its first letter.
 package main
@@ -23,27 +23,27 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/mrechtien/fluent-shell-commands/engine"
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/ops"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/engine"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 const usage = `usage:
-  sot run   <file> [-def name=value ...]   run the file's chain; prompts take their defaults
-  sot cli   <file> [-def name=value ...]   run it and ask the prompts on the terminal
-  sot check <file>                         validate a file without running it
-  sot edit  [file]                         edit a chain in a full-screen editor,
+  defops run   <file> [-def name=value ...]   run the file's chain; prompts take their defaults
+  defops cli   <file> [-def name=value ...]   run it and ask the prompts on the terminal
+  defops check <file>                         validate a file without running it
+  defops edit  [file]                         edit a chain in a full-screen editor,
                                            with completion and live previews
-  sot ops                                  list the builtin operations
-  sot help                                 show this
-Each command but cli can be shortened to its first letter: sot r, c, e, o, h.
+  defops ops                                  list the builtin operations
+  defops help                                 show this
+Each command but cli can be shortened to its first letter: defops r, c, e, o, h.
 `
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "sot:", err)
+		fmt.Fprintln(os.Stderr, "defops:", err)
 		os.Exit(1)
 	}
 }
@@ -90,7 +90,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 // newEngine returns an engine for the document at path. Commands and relative
 // file paths resolve against the document's directory, so a document behaves
-// the same wherever sot is started.
+// the same wherever defops is started.
 func newEngine(path string, env op.Env) *engine.Engine {
 	env.Dir = filepath.Dir(path)
 	return engine.New(ops.Registry(), env)
@@ -109,8 +109,8 @@ func (v varFlags) Set(s string) error {
 	return nil
 }
 
-// runCmd runs a file. With a terminal, its prompts ask there (sot cli);
-// without one, they take their defaults (sot run).
+// runCmd runs a file. With a terminal, its prompts ask there (defops cli);
+// without one, they take their defaults (defops run).
 func runCmd(args []string, stdout, stderr io.Writer, t *terminal) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)

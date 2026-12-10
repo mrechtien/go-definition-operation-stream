@@ -4,9 +4,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/spec"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
 )
 
 // Token is the kind of a part of a line, for highlighting: what it means

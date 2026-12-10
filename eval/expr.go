@@ -13,7 +13,7 @@ import (
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/vm"
 
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // Expr is a compiled expression, see https://expr-lang.org for the language.
@@ -193,7 +193,7 @@ func (e *Expr) EvalWith(ctx context.Context, it stream.Item, extra map[string]an
 }
 
 // subject is the name a predicate's # stands for, see CompilePredicate.
-const subject = "__sot_subject"
+const subject = "__defops_subject"
 
 // CompilePredicate compiles src, an expression in which # is a value given
 // when it is evaluated, with EvalOn: `# > 0 && # <= 30`. It sees it, ctx,

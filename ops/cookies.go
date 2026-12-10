@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrechtien/fluent-shell-commands/op"
+	"github.com/mrechtien/go-definition-operation-stream/op"
 )
 
 // jarKey keeps the cookie jars of a run, one per cookie file ("" is the
@@ -192,7 +192,7 @@ func (j *jar) save() error {
 		return nil
 	}
 	var b strings.Builder
-	b.WriteString("# Netscape HTTP Cookie File\n# written by sot\n\n")
+	b.WriteString("# Netscape HTTP Cookie File\n# written by defops\n\n")
 	now := time.Now()
 	tf := map[bool]string{true: "TRUE", false: "FALSE"}
 	for _, c := range j.cookies {

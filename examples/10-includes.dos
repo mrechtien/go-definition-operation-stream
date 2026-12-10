@@ -2,12 +2,12 @@
 # Includes: use the def: and ops: of other files. Paths are relative to
 # this file (or absolute); an included file's own chain does not run.
 #
-#   sot run examples/10-includes.sot
-#   sot run examples/10-includes.sot -def separator=" / "
+#   defops run examples/10-includes.dos
+#   defops run examples/10-includes.dos -def separator=" / "
 #
 
 inc:
-    - lib/text.sot
+    - lib/text.dos
 
 values: "hello"; "world"
 ops.shout

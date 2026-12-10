@@ -4,7 +4,7 @@
 # max and timeout keep it from repeating forever. pause waits, here a
 # random 10 to 30 milliseconds before each roll.
 #
-#   sot run examples/08-repeat.sot
+#   defops run examples/08-repeat.dos
 #
 
 pause: 10..30

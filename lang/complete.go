@@ -6,10 +6,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrechtien/fluent-shell-commands/engine"
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/spec"
+	"github.com/mrechtien/go-definition-operation-stream/engine"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
 )
 
 // Completion is what can be offered for the text before the cursor.

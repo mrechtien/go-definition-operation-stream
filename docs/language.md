@@ -1,19 +1,19 @@
-# sot: language and architecture
+# DefOpS: language and architecture
 
-`sot` (Streaming Operation Tasks) runs chains of operations written in `.sot`
-files. Items flow through the chain as in a Java stream: initiating operations
+DefOpS (definition operation streams) runs chains of operations written in
+`.dos` files, with the `defops` command. Items flow through the chain as in a Java stream: initiating operations
 produce them, intermediate operations filter and map them, and terminal operations
 aggregate them. Shell commands are operations like any other, so existing tools (`curl`,
 `jq`, database clients) plug straight into a chain.
 
 ```sh
-go run ./cmd/sot run examples/01-basics.sot
-go run ./cmd/sot run examples/02-shell.sot -def text="a b a"
-go run ./cmd/sot cli examples/sketches/cleanup-previews.sot   # run, and ask the prompts on the terminal
-go run ./cmd/sot check examples/05-curl-json.sot   # validate only
-go run ./cmd/sot edit                              # build a chain in a full-screen editor
-go run ./cmd/sot ops                               # list the operations
-go run ./cmd/sot r examples/01-basics.sot          # every command but cli also by its first letter: r, c, e, o, h
+go run ./cmd/defops run examples/01-basics.dos
+go run ./cmd/defops run examples/02-shell.dos -def text="a b a"
+go run ./cmd/defops cli examples/sketches/cleanup-previews.dos   # run, and ask the prompts on the terminal
+go run ./cmd/defops check examples/05-curl-json.dos   # validate only
+go run ./cmd/defops edit                              # build a chain in a full-screen editor
+go run ./cmd/defops ops                               # list the operations
+go run ./cmd/defops r examples/01-basics.dos          # every command but cli also by its first letter: r, c, e, o, h
 ```
 
 Whatever reaches the end of the chain is printed: strings as they are, other
@@ -36,7 +36,7 @@ sum
 - **Operation:** `word: values`, or just `word` when there are no values.
   The lines at the top level form one chain, top to bottom. An operation may
   work like an operator (`filter`, `map`), a function (`merge`) or a command
-  (`exec`, `http`); `sot ops` lists them all.
+  (`exec`, `http`); `defops ops` lists them all.
 - **Indentation:** operations indented below an operation form a sub-chain of
   it. See [Sub-chains and ctx](#sub-chains-and-ctx).
 
@@ -52,7 +52,7 @@ responsibilities apart: data, code and shell lines never mix.
 | Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. (`merge` and `concat` take several, split at `;`.) |
 | Named | `http`, `read`, `parallel`, `repeatIf`, calls of declared operations (`ops.<name>`) | params, `name = <value>`, split at `;` or one per `- ` line. See [Params](#params). |
 
-`sot ops` shows each operation's input. To compute something that an operation
+`defops ops` shows each operation's input. To compute something that an operation
 takes as a value, compute it with `map` first. For example, a range up to a
 constant:
 
@@ -215,7 +215,7 @@ before anything runs (the editor accepts the line, as the param may still
 come on a `- ` line below, and shows the problem until it does). An
 operation's params have types: a literal of the wrong type is refused when
 the document is checked, any other value when it is worked out, with the
-param's name in the message. `sot ops` lists the params of each operation,
+param's name in the message. `defops ops` lists the params of each operation,
 and the editor completes their names and choices (such as `method`).
 
 **Templates.** In an expression, a `"double-quoted"` string may hold
@@ -234,7 +234,7 @@ once per file, in this order by convention (see [Includes](#includes) for
 
 ```
 inc:
-    - lib/text.sot
+    - lib/text.dos
 def:
     name="value"
     num=1,234.5
@@ -275,7 +275,7 @@ ops:
   bare word is neither: a string is written in quotes. Constants are worked out in the order they
   are declared, so an operation line reads the constants above it, not those
   below. A command there has effects like any other: previews ask first.
-  `sot run -def name=value` overrides a constant (its operation line then
+  `defops run -def name=value` overrides a constant (its operation line then
   does not run), and only declared names can be overridden; there,
   quotes are optional. Steps read a constant as `def.<name>` (in a shell line,
   `$def_<name>`), everywhere: in the chain, in sub-chains and in declared
@@ -295,8 +295,8 @@ ops:
   the params by name, see [Declared operations](#declared-operations-ops).
 
 A step that reads a constant or calls an operation that is not declared is an
-error, found before anything runs: `sot check` and `sot run` refuse the
-document. Such a name is often one that was just renamed. `sot edit` keeps
+error, found before anything runs: `defops check` and `defops run` refuse the
+document. Such a name is often one that was just renamed. `defops edit` keeps
 the edit, so the rename can be finished in the next ones, and shows the
 error after each change until it is fixed.
 
@@ -374,7 +374,7 @@ Operations such as `map`, `filter` and `sort` take an
 uses Go-like syntax.
 
 **Functions.** An expression can call functions: expr-lang's builtins, plus
-two of sot's own. The ones used most:
+two of DefOpS's own. The ones used most:
 
 | For | Functions |
 |---|---|
@@ -388,10 +388,10 @@ two of sot's own. The ones used most:
 | Time | `now()`, `date(s)`, `duration(s)` |
 | Formatting | `sprintf(format, args...)` |
 
-- `str(x)` (sot's own) is the text form of `x`, the way values are printed
+- `str(x)` (DefOpS's own) is the text form of `x`, the way values are printed
   everywhere: numbers as written, lists and maps as JSON. `string(x)` is
   expr-lang's, with Go's formatting.
-- `sprintf(format, args...)` (sot's own) is Go's `fmt.Sprintf`, with lists
+- `sprintf(format, args...)` (DefOpS's own) is Go's `fmt.Sprintf`, with lists
   and maps formatted as JSON: `sprintf("%03d", it)`.
 - The functions with a predicate work on one list, inside an expression.
   In the predicate, `#` is the list's element and `.name` a field of it;
@@ -458,7 +458,7 @@ Commands indented below a step form its sub-chain:
   inside.
 
 So `ctx` is passed down a chain level by reference and into an indented chain
-as a copy. Each run of a document (`sot run`, each preview) starts with a
+as a copy. Each run of a document (`defops run`, each preview) starts with a
 fresh, empty `ctx`.
 
 ## Sidechains
@@ -493,7 +493,7 @@ print: "{{it.name}}: {{size / 1000000}} MB"
 
   A sidechain runs for one item at a time, so it never combines items: an
   aggregation inside (`count`, `sum`, `collect`, `first`, ...) gives one
-  value per item. `sot check` and the editor note a sidechain whose steps
+  value per item. `defops check` and the editor note a sidechain whose steps
   may emit several values per item (`lines`, `split`, `flatten`, `select`,
   `values: a; b`, ...), since each turns into an event of its own. End it
   with `collect` for one list, or `first` for one value, if that is what
@@ -567,14 +567,14 @@ to it, until the name is changed. Calling one without `ops.` is an error.
 
 ```
 inc:
-    - lib/text.sot
-    - /shared/http.sot
+    - lib/text.dos
+    - /shared/http.dos
 
 values: "hello"; "world"
 ops.shout
 ```
 
-`inc:` brings in the constants and the declared operations of other `.sot`
+`inc:` brings in the constants and the declared operations of other `.dos`
 files, to share them between documents. It stands alone, once per file, with
 one `- path` per line indented below it.
 
@@ -590,8 +590,8 @@ one `- path` per line indented below it.
   itself, through others, is an error.
 - **Names:** a constant or operation name is declared once across all the
   files; the same name in two of them is an error that names both places.
-- **Errors** in an included file name it: `lib/text.sot: line 3: ...`.
-- `sot run` and `sot check` refuse a file that cannot be included. `sot
+- **Errors** in an included file name it: `lib/text.dos: line 3: ...`.
+- `defops run` and `defops check` refuse a file that cannot be included. `defops
   edit` reports it, like an undeclared name, so a document whose library
   moved still opens and can be fixed.
 
@@ -628,11 +628,11 @@ one `- path` per line indented below it.
 - **Failure:** a non-zero exit stops the run with an error naming the step's
   line.
 
-Commands and relative paths resolve against the `.sot` file's directory.
+Commands and relative paths resolve against the `.dos` file's directory.
 
 ## Operations
 
-`sot ops` prints the full list with value syntax.
+`defops ops` prints the full list with value syntax.
 
 | Kind | Operations |
 |---|---|
@@ -709,9 +709,9 @@ Where the answers come from:
 
 | Run | Prompts |
 |---|---|
-| `sot cli <file>` | ask on the terminal. The question is written to and the answer read from the terminal itself, so `sot cli file > out.txt` still asks. Without a terminal, `sot cli` is an error. |
-| `sot run <file>` | take their defaults and ask nothing. A prompt without a default is an error when the file loads, before anything runs. |
-| `sot check`, editor previews | take their defaults; a prompt without one is fine for `check`, and a preview stops there, waiting for an answer. |
+| `defops cli <file>` | ask on the terminal. The question is written to and the answer read from the terminal itself, so `defops cli file > out.txt` still asks. Without a terminal, `defops cli` is an error. |
+| `defops run <file>` | take their defaults and ask nothing. A prompt without a default is an error when the file loads, before anything runs. |
+| `defops check`, editor previews | take their defaults; a prompt without one is fine for `check`, and a preview stops there, waiting for an answer. |
 
 **HTTP.** `http` sends a request per item (once at the start of a chain) and
 emits the response body as text; follow it with `fromjson`. Its params:
@@ -730,7 +730,7 @@ emits the response body as text; follow it with `fromjson`. Its params:
 
 In previews, a request whose method is written as `GET` or `HEAD` (or that
 has neither method nor body) runs without asking, cached like any effect;
-any other asks first. See `examples/11-http.sot`.
+any other asks first. See `examples/11-http.dos`.
 
 **merge and concat.** `merge: {a: 1}; def.base` merges maps, later keys
 winning; `concat: [1]; def.more` joins lists. Each takes expressions,
@@ -750,7 +750,7 @@ text that does not parse is an error when the document loads.
 
 ```
 fromyaml: '''
-    name: sot
+    name: defops
     tags: [stream, shell]
     '''
 map: it.name + " " + join(it.tags, ",")
@@ -921,16 +921,16 @@ all the items before, so a result can be combined with it:
 
 ## Building a chain interactively
 
-`sot edit [file]` (or `sot e`) opens a full-screen editor for a document. The document is
+`defops edit [file]` (or `defops e`) opens a full-screen editor for a document. The document is
 on top and the preview of its output below it. Every change is checked
-against the whole document, exactly as `sot check` would check the file. A
+against the whole document, exactly as `defops check` would check the file. A
 change that would make the document invalid is refused, and the editor stays
 in the mode it was in, so the change can be fixed or cancelled. After each
 change, the chain runs on a sample in the background. Every item shows with
 the ctx values the chain set:
 
 ```
- sot · chain.sot * · F2 CHAIN · effects in previews: ask
+ defops · chain.dos * · F2 CHAIN · effects in previews: ask
      1  range: 1..3
 ▸    2  set: ctx.sq = it * it
      3  map: it + ctx.sq
@@ -955,7 +955,7 @@ they are: references to an event's values. In a shell line, `$it`, `$it_<field>`
 `$ctx_<name>`, `$def_<name>`, params and sidechain names take the colors of what they
 hold. The focused lines are on a dark blue band, lines with a problem have
 a red `✗` in the margin. The colors are 256-color codes, in one table
-(`cmd/sot/theme.go`).
+(`cmd/defops/theme.go`).
 
 The editor works on units. A unit is an operation line together with the
 lines that belong to it: its `- ` value lines (with the notes between them),
@@ -1003,7 +1003,7 @@ shows the constants' values instead of the chain's items, in their order:
 `name = value`, strings in quotes, and for one an operation line works out,
 which operation and line. F5 works like F4 for `inc:`: its row shows when
 there is none, at the top of the file; each path is a unit of its own; Tab
-completes paths relative to the file (directories, and `.sot` files with
+completes paths relative to the file (directories, and `.dos` files with
 what each declares, the file itself left out). Below the document, F5 lists
 the files included, by which file, with their constants and operations, or
 why they cannot be included. F1 shows the keys, like `?`. F2 to F5 work in
@@ -1104,7 +1104,7 @@ do not repeat the command. `:effects on` runs them without asking, and
 `:effects off` never runs them. Ctrl-R runs the whole document for real,
 without sample or cache.
 
-**Piped input.** When input is not a terminal (`sot edit < lines.txt`), each
+**Piped input.** When input is not a terminal (`defops edit < lines.txt`), each
 line read goes into the document, and `:` commands (`:e`, `:d`, `:u`,
 `:preview`, `:run`, `:save`, ...) act on it. Nothing is asked: previews stop
 before an operation with effects unless `:effects on` is given.
@@ -1114,7 +1114,7 @@ before an operation with effects unless `:effects on` is given.
 Dependencies point one way, from the CLI down to the core:
 
 ```
-cmd/sot ──> lang ──> engine ──> spec   (.sot text -> document)
+cmd/defops ──> lang ──> engine ──> spec   (.dos text -> document)
    │                   │   └──> op     (extension contract) ──> stream
    └──> ops ───────────┴──────> eval   (expressions, values, it/ctx) ──> stream
 ```
@@ -1124,11 +1124,11 @@ cmd/sot ──> lang ──> engine ──> spec   (.sot text -> document)
 | `stream` | `Item`, immutable `Vars`, `Stream`, `Stage`, and the generic operations (`Map`, `Filter`, `FlatMap`, `Limit`, `Aggregate`, `Each`, ...) | Everything else |
 | `eval` | Expressions, `it`/`ctx`, the ctx of a chain level, `set` assignments, reading literal values | The document syntax, operations |
 | `op` | `Def`, `Kind`, `Arg`, `Env`, `Registry` | The document syntax, the builtins |
-| `spec` | Parsing `.sot` text into a tree of steps, structural checks | What operations mean, how their text is split |
+| `spec` | Parsing `.dos` text into a tree of steps, structural checks | What operations mean, how their text is split |
 | `engine` | Compiles a document against a registry, splits each operation's text by its input kind, resolves constants, enforces the scope borders, runs it | Specific operations |
 | `ops` | The builtin operations | The document syntax |
 | `lang` | Language services for building a document: line-by-line checks, previews with the effects policy and cache, completion and hints | Terminals, editors |
-| `cmd/sot` | The command-line interface; `edit` is a full-screen editor (Bubble Tea) on top of `lang` | |
+| `cmd/defops` | The command-line interface; `edit` is a full-screen editor (Bubble Tea) on top of `lang` | |
 
 **Execution model.** A `Stream` is a function that pushes items to a callback
 and stops when the callback returns `false`. That's how short-circuiting works
@@ -1172,7 +1172,7 @@ reg.MustRegister(op.Def{
         }), nil
     },
 })
-prog, err := engine.New(reg, op.Env{}).LoadFile("chain.sot")
+prog, err := engine.New(reg, op.Env{}).LoadFile("chain.dos")
 ```
 
 Set `Effects: true` on an operation that changes or reaches outside the

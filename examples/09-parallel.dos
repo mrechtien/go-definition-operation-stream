@@ -1,7 +1,7 @@
 #
 # parallel runs the steps after it, up to gather, in lanes at the same time.
 #
-#   sot run examples/09-parallel.sot
+#   defops run examples/09-parallel.dos
 #
 # With lanes = n, the items are spread over n lanes: the eight slow
 # commands below take about two rounds instead of eight.

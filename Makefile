@@ -1,17 +1,17 @@
-# Shortcuts for building, testing and trying sot. Run `make` for the list.
+# Shortcuts for building, testing and trying DefOpS. Run `make` for the list.
 #
 # Packages are those of this module (./...).
 
 GO      ?= go
 BIN     ?= bin
-SOT     := $(BIN)/sot
-FILE    ?= examples/01-basics.sot
+DEFOPS  := $(BIN)/defops
+FILE    ?= examples/01-basics.dos
 ARGS    ?=
 COVER   ?= coverage.out
 
 # examples that run offline, and the one that needs the network
-EXAMPLES     := $(filter-out examples/05-curl-json.sot examples/11-http.sot,$(wildcard examples/*.sot))
-NET_EXAMPLES := examples/05-curl-json.sot examples/11-http.sot
+EXAMPLES     := $(filter-out examples/05-curl-json.dos examples/11-http.dos,$(wildcard examples/*.dos))
+NET_EXAMPLES := examples/05-curl-json.dos examples/11-http.dos
 
 .DEFAULT_GOAL := help
 .PHONY: help build install run edit check-file ops examples examples-net test \
@@ -19,46 +19,46 @@ NET_EXAMPLES := examples/05-curl-json.sot examples/11-http.sot
 
 ## help: list the targets
 help:
-	@echo "usage: make <target> [FILE=examples/x.sot] [ARGS='-def name=value']"
+	@echo "usage: make <target> [FILE=examples/x.dos] [ARGS='-def name=value']"
 	@echo
 	@awk 'sub(/^## /, "") { i = index($$0, ": "); printf "  %-13s %s\n", substr($$0, 1, i - 1), substr($$0, i + 2) }' $(MAKEFILE_LIST)
 
-## build: build the sot binary into bin/
+## build: build the defops binary into bin/
 build:
-	$(GO) build -o $(SOT) ./cmd/sot
+	$(GO) build -o $(DEFOPS) ./cmd/defops
 
-## install: install sot into GOBIN (or GOPATH/bin)
+## install: install defops into GOBIN (or GOPATH/bin)
 install:
-	$(GO) install ./cmd/sot
+	$(GO) install ./cmd/defops
 
-## run: run FILE with ARGS, e.g. make run FILE=examples/02-shell.sot ARGS='-def text="a b"'
+## run: run FILE with ARGS, e.g. make run FILE=examples/02-shell.dos ARGS='-def text="a b"'
 run:
-	$(GO) run ./cmd/sot run $(FILE) $(ARGS)
+	$(GO) run ./cmd/defops run $(FILE) $(ARGS)
 
-## edit: edit a chain in the full-screen editor; make edit FILE=x.sot opens a file
+## edit: edit a chain in the full-screen editor; make edit FILE=x.dos opens a file
 edit: build
-	$(SOT) edit $(if $(filter command line,$(origin FILE)),$(FILE))
+	$(DEFOPS) edit $(if $(filter command line,$(origin FILE)),$(FILE))
 
 ## check-file: validate FILE without running it
 check-file:
-	$(GO) run ./cmd/sot check $(FILE)
+	$(GO) run ./cmd/defops check $(FILE)
 
 ## ops: list the builtin operations
 ops:
-	@$(GO) run ./cmd/sot ops
+	@$(GO) run ./cmd/defops ops
 
 ## examples: run every offline example
 examples: build
 	@for f in $(EXAMPLES); do \
 		echo "== $$f"; \
-		$(SOT) run $$f || exit 1; \
+		$(DEFOPS) run $$f || exit 1; \
 	done
 
 ## examples-net: run the examples that need network access
 examples-net: build
 	@for f in $(NET_EXAMPLES); do \
 		echo "== $$f"; \
-		$(SOT) run $$f || exit 1; \
+		$(DEFOPS) run $$f || exit 1; \
 	done
 
 ## test: run the tests
