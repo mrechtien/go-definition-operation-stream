@@ -56,7 +56,7 @@ this shape:
  enrich               sidechain, with exec, http, ... below   add a named value next to it
          │
          ▼
- side effects         peek, with exec, http, ... below it     act on the world; the item
+ side effects         write; peek, with exec, http below it   act on the world; the item
          │                                                     passes on unchanged
          ▼
  filter               filter, distinct, skip, limit           drop the items not wanted

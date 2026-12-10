@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/mrechtien/fluent-shell-commands/eval"
 	"github.com/mrechtien/fluent-shell-commands/op"
 	"github.com/mrechtien/fluent-shell-commands/stream"
@@ -23,6 +25,7 @@ func intermediates() []op.Def {
 		{Name: "fromjson", Kind: op.Intermediate, Input: op.Raw, Many: severalGiven, Usage: "[json]", Doc: "parse each value as JSON; given JSON, emit it parsed instead, one item per value (no source needed)", Build: buildParse("JSON", parseJSON)},
 		{Name: "fromyaml", Kind: op.Intermediate, Input: op.Raw, Many: op.Always, Usage: "[yaml]", Doc: "parse each value as YAML, one item per document; given YAML, emit its documents instead (no source needed)", Build: buildParse("YAML", parseYAML)},
 		{Name: "tojson", Kind: op.Intermediate, Arity: op.NoValues, Doc: "encode each value as a JSON string", Build: buildToJSON},
+		{Name: "toyaml", Kind: op.Intermediate, Arity: op.NoValues, Doc: "encode each value as a YAML document, keys in order", Build: buildToYAML},
 		{Name: "select", Kind: op.Intermediate, Input: op.Raw, Many: op.Always, Usage: "<selector>", Doc: `select parts of structured values, one item each: . the item, .a.b a path, .(a|b) several keys, .* every value or element, .l[] .l[i] .l[i:j] list elements, .m{} .m{(k|j)} map entries as {key, value}; "quoted" names`, Build: buildSelect},
 		{Name: "lines", Kind: op.Intermediate, Arity: op.NoValues, Many: op.Always, Doc: "split each value into one item per line", Build: buildLines},
 		{Name: "split", Kind: op.Intermediate, Arity: op.OneValue, Many: op.Always, Input: V, Usage: "[separator]", Doc: "split each value at the separator (default: whitespace)", Build: buildSplit},
@@ -85,6 +88,24 @@ func buildToJSON(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	return stream.Map(func(_ context.Context, it stream.Item) (stream.Item, error) {
 		b, err := json.Marshal(it.Value)
 		return it.With(string(b)), err
+	}), nil
+}
+
+func buildToYAML(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	if err := noArg(arg); err != nil {
+		return nil, err
+	}
+	return stream.Map(func(_ context.Context, it stream.Item) (stream.Item, error) {
+		var b strings.Builder
+		enc := yaml.NewEncoder(&b)
+		enc.SetIndent(2)
+		if err := enc.Encode(it.Value); err != nil {
+			return it, err
+		}
+		if err := enc.Close(); err != nil {
+			return it, err
+		}
+		return it.With(strings.TrimSuffix(b.String(), "\n")), nil
 	}), nil
 }
 

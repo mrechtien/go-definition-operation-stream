@@ -136,15 +136,43 @@ the text as written. Constants are stricter, see
 **Reading files.** `read` takes params (see [Params](#params)):
 
 ```
-read: path = "data.txt"                     # the whole file as one string
-read: path = "data.txt"; lines = true       # one item per line (\n or \r\n)
-read: path = "data.txt"; separator = ","    # one item per part; a final "," adds no empty part
-read: path = "{{def.dir}}/data.txt"         # the path may be computed
+# the whole file as one string
+read: path = "data.txt"
+# one item per line (\n or \r\n)
+read: path = "data.txt"; lines = true
+# one item per part; a final "," adds no empty part
+read: path = "data.txt"; separator = ","
+# the path may be computed
+read: path = "{{def.dir}}/data.txt"
+# path defaults to it: the path comes from each item
 values: "a.txt"; "b.txt"
-read: lines = true                          # path defaults to it: the path comes from each item
+read: lines = true
 ```
 
 Split this way, a file is read part by part, so `limit` stops reading early.
+
+**Writing files.** `write` is `read`'s counterpart, with the same params.
+It writes each item's value as text (lists and maps as JSON; `toyaml`
+before it for YAML), and the item passes on unchanged:
+
+```
+# each item is a file of its own: the path is worked out per item
+write: path = "{{it.name}}.json"
+# one line per item, each ending with \n
+write: path = "names.txt"; lines = true
+# one part per item, separated by ", ", none at the end
+write: path = "names.csv"; separator = ", "
+```
+
+- **A run starts a file afresh:** with `lines` or `separator`, the first
+  item a run writes to a path replaces the file, the others are added after
+  it. That holds across steps and inside `peek` too, so `read` with the same
+  params reads the items back. Without them, each item replaces the file.
+- **The path** is relative to the document's folder, like `read`'s; its
+  folder must exist. `path` has no default: the item is what is written.
+- **Effects:** `write` acts on the world, so previews ask before running it.
+- To write something other than the item and go on with the item, put
+  `write` in a `peek` with a `map` before it.
 
 An operation that takes one expression or raw text takes it after the colon;
 a long one goes into a block opened there (`filter: '''`). `set` takes several
@@ -609,7 +637,7 @@ Commands and relative paths resolve against the `.sot` file's directory.
 | Kind | Operations |
 |---|---|
 | Initiating | `range`, `values`, `read`, `exec`, `http` |
-| Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten`, `merge`, `concat` |
+| Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `toyaml`, `lines`, `split`, `flatten`, `merge`, `concat`, `write` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
 | Flow | `peek`, `sidechain`, `pause`, `repeatIf`, `parallel`, `gather` |
