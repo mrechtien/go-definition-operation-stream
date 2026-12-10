@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -118,5 +119,89 @@ func TestStdin(t *testing.T) {
 	defer tty.Close()
 	if piped(tty) == nil {
 		t.Error("/dev/null is no terminal: it is read like a pipe")
+	}
+}
+
+// defopsLog runs defops and returns its stdout and stderr.
+func defopsLog(t *testing.T, args ...string) (string, string, error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	err := run(args, strings.NewReader(""), &out, &errOut)
+	return strings.TrimSpace(out.String()), errOut.String(), err
+}
+
+// TestLog checks the log levels: warnings by default, the phases with -v
+// or DEFOPS_LOG=info, every item with -debug; stdout is the data only.
+func TestLog(t *testing.T) {
+	file := "../../examples/03-subchains.dos"
+	data := "sum of squares: 1\nsum of squares: 5\nsum of squares: 14\nsum of squares: 30"
+	t.Setenv(logEnv, "")
+
+	out, log, err := defopsLog(t, "run", file)
+	if err != nil || out != data || log != "" {
+		t.Errorf("default: %q, %q, %v", out, log, err)
+	}
+	out, log, err = defopsLog(t, "run", file, "-v")
+	if err != nil || out != data || !strings.HasPrefix(log, "info  load file="+file+"\n") ||
+		!strings.Contains(log, "info  run n=1\n") || !strings.Contains(log, "info  finish items=4 runs=1") || strings.Contains(log, "debug") {
+		t.Errorf("-v: %q, %q, %v", out, log, err)
+	}
+	out, log, err = defopsLog(t, "run", "-debug", file)
+	if err != nil || out != data || !strings.Contains(log, " debug item line=") || !strings.Contains(log, " info  finish ") {
+		t.Errorf("-debug: %q, %q, %v", out, log, err)
+	}
+	t.Setenv(logEnv, "info")
+	if _, log, err = defopsLog(t, "check", file); err != nil || !strings.Contains(log, "info  compiled ") || strings.Contains(log, "debug") {
+		t.Errorf("%s=info: %q, %v", logEnv, log, err)
+	}
+	t.Setenv(logEnv, "loud")
+	if _, _, err = defopsLog(t, "run", file); err == nil || !strings.Contains(err.Error(), "warn, info or debug") {
+		t.Errorf("%s=loud: %v", logEnv, err)
+	}
+	t.Setenv(logEnv, "")
+
+	// a failing run logs where it failed, and still ends with one error
+	path := filepath.Join(t.TempDir(), "fail.dos")
+	if err := os.WriteFile(path, []byte("values: 1\nassert: predicate = it > 1; message = \"too small\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, log, err = defopsLog(t, "run", path, "-v")
+	if err == nil || err.Error() != "line 2: assert: too small" || !strings.Contains(log, `info  fail phase=run items=0 runs=1 `) {
+		t.Errorf("failing: %q, %v", log, err)
+	}
+	if _, log, _ = defopsLog(t, "run", path); log != "" {
+		t.Errorf("a failing run logs nothing by default: %q", log)
+	}
+}
+
+// TestLogNotes checks that run warns of notes on stderr, and check writes
+// them to stdout, as before.
+func TestLogNotes(t *testing.T) {
+	t.Setenv(logEnv, "")
+	path := filepath.Join(t.TempDir(), "note.dos")
+	if err := os.WriteFile(path, []byte("values: \"a b\"\nsidechain: w\n    split\nmap: w\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, log, err := defopsLog(t, "run", path)
+	if err != nil || out != "a\nb" || !strings.HasPrefix(log, "warn  note file="+path+" line=2 text=\"sidechain w may give") {
+		t.Errorf("run: %q, %q, %v", out, log, err)
+	}
+	out, log, err = defopsLog(t, "check", path)
+	if err != nil || !strings.HasPrefix(out, "note: "+path+": line 2: sidechain w") || log != "" {
+		t.Errorf("check: %q, %q, %v", out, log, err)
+	}
+}
+
+func TestLogValue(t *testing.T) {
+	for in, want := range map[string]string{
+		"":          `""`,
+		"plain":     "plain",
+		`["a","b"]`: `["a","b"]`,
+		"a b":       `"a b"`,
+		"a\nb":      `"a\nb"`,
+	} {
+		if got := logValue(in); got != want {
+			t.Errorf("logValue(%q) = %s, want %s", in, got, want)
+		}
 	}
 }

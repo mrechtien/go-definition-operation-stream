@@ -968,6 +968,43 @@ document on top and a live preview of its output below it. Every change is
 checked as `defops check` would check the file, and commands with effects
 run in previews only when allowed. [editor.md](editor.md) describes it.
 
+## Logging
+
+`run`, `cli` and `check` log to stderr; stdout carries only the data. Each
+line is a level, a message and its details as `name=value`:
+
+| Level | Turned on by | Logs |
+|---|---|---|
+| warn | always | notes on steps that may not be meant, e.g. a sidechain that may give several values per item |
+| info | `-v`, or `DEFOPS_LOG=info` | each phase: `load`, `parse`, `parsed`, `include`, `compile`, `compiled`, `constants`, `run` (one per repeat), `repeat`, and at the end `finish` or `fail`; a constant that takes its `${NAME:default}` (`default`, with why: the variable is not set or empty) or a `-def` value (`override`) |
+| debug | `-debug`, or `DEFOPS_LOG=debug` | also the declarations and steps as parsed, each constant's value, and every item each step emits, with the names bound to it and the ctx names that step changed; lines start with the time since defops started |
+
+```
+$ defops run examples/13-stdin.dos -v < examples/data/scores.csv
+info  load file=examples/13-stdin.dos
+info  parse lines=28
+info  parsed constants=1 ops=0 steps=10 includes=0
+info  compile constants=1 ops=0 steps=10
+info  compiled took=469µs notes=0
+info  constants count=1
+info  run n=1
+ada: 91 (passed)
+...
+3 passed, 1 failed
+info  finish items=1 runs=1 took=666µs
+```
+
+With `-debug`, a step that changes ctx shows it on the item it emits:
+
+```
+  1.389ms debug item line=6 op=set value=2 ctx=n=2
+  1.398ms debug item line=7 op=sidechain value=2 names=sq=4
+```
+
+A run that fails logs `fail` with its phase (`parse`, `compile` or `run`)
+at info level, and ends with the one-line error as before, at every level.
+`edit` does not log: its editor shows the same notes and errors.
+
 ## Architecture
 
 Dependencies point one way, from the CLI down to the core:
@@ -1033,6 +1070,9 @@ reg.MustRegister(op.Def{
 })
 prog, err := engine.New(reg, op.Env{}).LoadFile("chain.dos")
 ```
+
+`op.Env.Log` takes a `*slog.Logger` for the records of
+[Logging](#logging); without one, nothing is logged.
 
 Set `Effects: true` on an operation that changes or reaches outside the
 process (runs commands, writes files, calls the network): previews then ask

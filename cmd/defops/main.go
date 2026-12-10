@@ -1,9 +1,9 @@
 // Command defops runs DefOpS (definition operation streams): chains of operations, shell
 // commands among them, described in .dos files.
 //
-//	defops run   <file> [-def name=value ...]
-//	defops cli   <file> [-def name=value ...]
-//	defops check <file>
+//	defops run   <file> [-def name=value ...] [-v | -debug]
+//	defops cli   <file> [-def name=value ...] [-v | -debug]
+//	defops check <file> [-v | -debug]
 //	defops edit  [file]
 //	defops ops [-md]
 package main
@@ -37,6 +37,10 @@ const usage = `usage:
   defops ops [-md]                            list the builtin operations;
                                            -md as the Markdown of docs/operations.md
   defops help                                 show this
+
+run, cli and check log warnings to stderr; -v adds the phases of loading
+and running, -debug the details of each step and every item it emits.
+DEFOPS_LOG=info or DEFOPS_LOG=debug does the same without a flag.
 `
 
 func main() {
@@ -61,19 +65,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		defer t.close()
 		return runCmd(args[1:], stdin, stdout, stderr, t)
 	case "check":
-		if len(args) != 2 {
-			return errors.New(usage)
-		}
-		env := op.Env{Stdout: stdout, Stderr: stderr, Prompts: op.PromptPreview}
-		p, err := newEngine(args[1], env).LoadFile(args[1])
-		if err != nil {
-			return err
-		}
-		for _, n := range p.Notes {
-			fmt.Fprintf(stdout, "note: %s: %s\n", args[1], n)
-		}
-		fmt.Fprintln(stdout, "ok")
-		return nil
+		return checkCmd(args[1:], stdout, stderr)
 	case "edit":
 		return editCmd(args[1:], stdin, stdout, stderr)
 	case "ops":
@@ -125,18 +117,39 @@ func piped(stdin io.Reader) io.Reader {
 	return stdin
 }
 
-// runCmd runs a file. With a terminal, its prompts ask there (defops cli);
-// without one, they take their defaults (defops run).
-func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *terminal) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+// checkCmd loads a file without running it: its notes go to stdout, with
+// ok if it can run.
+func checkCmd(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	vars := varFlags{}
-	fs.Var(vars, "def", "override a constant from def:, name=value (repeatable)")
-	// accept flags before and after the file
+	logger := logFlags(fs, stderr)
+	path, err := oneFile(fs, args)
+	if err != nil {
+		return err
+	}
+	log, err := logger()
+	if err != nil {
+		return err
+	}
+	env := op.Env{Stdout: stdout, Stderr: stderr, Prompts: op.PromptPreview, Log: log}
+	p, err := newEngine(path, env).LoadFile(path)
+	if err != nil {
+		return err
+	}
+	for _, n := range p.Notes {
+		fmt.Fprintf(stdout, "note: %s: %s\n", path, n)
+	}
+	fmt.Fprintln(stdout, "ok")
+	return nil
+}
+
+// oneFile parses args with fs, flags before and after the file, and
+// returns the file.
+func oneFile(fs *flag.FlagSet, args []string) (string, error) {
 	var positional []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
-			return err
+			return "", err
 		}
 		if fs.NArg() == 0 {
 			break
@@ -145,16 +158,36 @@ func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *termina
 		args = fs.Args()[1:]
 	}
 	if len(positional) != 1 {
-		return errors.New("expected exactly one file\n" + usage)
+		return "", errors.New("expected exactly one file\n" + usage)
 	}
-	env := op.Env{Stdin: piped(stdin), Stdout: stdout, Stderr: stderr}
-	if t != nil {
-		env.Prompts, env.Ask = op.PromptAsk, t.ask
-	}
-	p, err := newEngine(positional[0], env).LoadFile(positional[0])
+	return positional[0], nil
+}
+
+// runCmd runs a file. With a terminal, its prompts ask there (defops cli);
+// without one, they take their defaults (defops run).
+func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *terminal) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	vars := varFlags{}
+	fs.Var(vars, "def", "override a constant from def:, name=value (repeatable)")
+	logger := logFlags(fs, stderr)
+	path, err := oneFile(fs, args)
 	if err != nil {
 		return err
 	}
+	log, err := logger()
+	if err != nil {
+		return err
+	}
+	env := op.Env{Stdin: piped(stdin), Stdout: stdout, Stderr: stderr, Log: log}
+	if t != nil {
+		env.Prompts, env.Ask = op.PromptAsk, t.ask
+	}
+	p, err := newEngine(path, env).LoadFile(path)
+	if err != nil {
+		return err
+	}
+	logNotes(log, path, p.Notes)
 	overrides := map[string]any{}
 	for name, text := range vars {
 		if overrides[name], err = p.Override(name, text); err != nil {

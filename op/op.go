@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -330,6 +331,10 @@ type Env struct {
 	Stdout io.Writer
 	// Stderr receives diagnostics and the stderr of commands.
 	Stderr io.Writer
+	// Log receives what the engine tells about loading and running a
+	// document: its phases at info level, details and the items each step
+	// emits at debug level. nil logs nothing.
+	Log *slog.Logger
 	// Dir is the working directory for commands and relative file paths.
 	Dir string
 	// Shell runs commands, e.g. []string{"sh", "-c"}.

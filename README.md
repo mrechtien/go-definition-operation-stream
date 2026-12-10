@@ -44,6 +44,10 @@ bin/defops edit                       # write a chain with completion and live p
 | `defops ops` | list the builtin operations and what they take |
 | `defops help` | show the usage |
 
+`run`, `cli` and `check` take `-v` to log each phase of loading and running
+to stderr, and `-debug` to also log every item each step emits
+([Logging](docs/language.md#logging)).
+
 
 ## A stream at a glance
 

@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
@@ -75,6 +76,9 @@ func New(reg *op.Registry, env op.Env) *Engine {
 	if env.LookupEnv == nil {
 		env.LookupEnv = os.LookupEnv
 	}
+	if env.Log == nil {
+		env.Log = discard
+	}
 	return &Engine{reg: reg, env: env}
 }
 
@@ -83,6 +87,7 @@ type Program struct {
 	consts    []constant
 	lookupEnv func(string) (string, bool)
 	chain     stream.Stage
+	log       *slog.Logger
 	// Notes point out what may not be meant, such as a sidechain that may
 	// give several values per item; nothing that keeps it from running.
 	Notes []Note
@@ -107,6 +112,7 @@ type constant struct {
 
 // LoadFile parses and compiles the document at path.
 func (e *Engine) LoadFile(path string) (*Program, error) {
+	e.env.Log.Info("load", "file", path)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -120,19 +126,50 @@ func (e *Engine) LoadFile(path string) (*Program, error) {
 
 // Load parses and compiles a document.
 func (e *Engine) Load(src string) (*Program, error) {
+	log := e.env.Log
+	log.Info("parse", "lines", strings.Count(src, "\n")+1)
 	doc, err := spec.Parse(src)
 	if err != nil {
+		log.Info("fail", "phase", "parse", "error", err.Error())
 		return nil, err
 	}
+	log.Info("parsed", "constants", len(doc.Consts), "ops", len(doc.Operations), "steps", countSteps(doc.Steps), "includes", len(doc.Includes))
 	return e.Compile(doc)
 }
 
 // Compile turns a parsed document into a Program. Every step is built here,
 // so unknown commands and invalid arguments fail before anything runs.
-func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
-	doc, err := spec.Resolve(doc, e.env.Dir, os.ReadFile)
+func (e *Engine) Compile(doc *spec.Document) (_ *Program, err error) {
+	log := e.env.Log
+	began := time.Now()
+	defer func() {
+		if err != nil {
+			log.Info("fail", "phase", "compile", "error", err.Error())
+		}
+	}()
+	doc, err = spec.Resolve(doc, e.env.Dir, func(path string) ([]byte, error) {
+		log.Info("include", "file", path)
+		return os.ReadFile(path)
+	})
 	if err != nil {
 		return nil, err
+	}
+	log.Info("compile", "constants", len(doc.Consts), "ops", len(doc.Operations), "steps", countSteps(doc.Steps))
+	if debugging(log) {
+		for _, d := range doc.Operations {
+			log.Debug("op", append(where(d.File, d.Line), "name", d.Name, "params", strings.Join(d.Params, " "), "steps", countSteps(d.Steps))...)
+			logTree(log, d.Steps, 1)
+		}
+		for _, k := range doc.Consts {
+			attrs := append(where(k.File, k.Line), "name", k.Name)
+			if k.Chain != nil {
+				attrs = append(attrs, "op", k.Chain.Op, "text", k.Chain.Inline)
+			} else {
+				attrs = append(attrs, "text", k.Value)
+			}
+			log.Debug("def", attrs...)
+		}
+		logTree(log, doc.Steps, 0)
 	}
 	c := &compiler{
 		reg:      e.reg,
@@ -172,6 +209,9 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 		if err != nil {
 			return nil, fmt.Errorf("def %s: %w", k.Name, err)
 		}
+		if debugging(log) {
+			st = traced(log, st, *k.Chain)
+		}
 		consts[i].stage = located(st, *k.Chain)
 	}
 	chain, err := c.steps(doc.Steps)
@@ -186,7 +226,8 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	if err := checkDefs(e.reg, doc); err != nil {
 		return nil, err
 	}
-	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, chain: chain, Notes: c.notes}, nil
+	log.Info("compiled", "took", time.Since(began).Round(time.Microsecond), "notes", len(c.notes))
+	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, chain: chain, log: log, Notes: c.notes}, nil
 }
 
 // Stream returns the output of the document's chain. overrides replace
@@ -208,32 +249,59 @@ func (p *Program) Stream(overrides map[string]any) (stream.Stream, error) {
 // back.
 func (p *Program) Runs(overrides map[string]any, fresh func(run int, defs map[string]any) *eval.Context) stream.Stream {
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
-		ctx = op.WithRun(ctx) // the constants, the chain and its repeats share it
-		defs, err := p.Defs(ctx, overrides)
+		log := p.logger()
+		began := time.Now()
+		items, runs := 0, 0
+		err := func() error {
+			ctx = op.WithRun(ctx) // the constants, the chain and its repeats share it
+			log.Info("constants", "count", len(p.consts))
+			defs, err := p.Defs(ctx, overrides)
+			if err != nil {
+				return err
+			}
+			count := func(it stream.Item) bool {
+				items++
+				return yield(it)
+			}
+			repeats := map[string]int{}
+			for run := 0; ; run++ {
+				runs++
+				log.Info("run", "n", run+1)
+				err := p.Run(defs, fresh(run, defs))(ctx, count)
+				var r *op.RepeatError
+				if !errors.As(err, &r) {
+					return err
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				repeats[r.At]++
+				n := repeats[r.At]
+				if r.Max > 0 && n > r.Max {
+					return fmt.Errorf("%s: repeatIf: still true after %s", r.At, plural(r.Max, "repeat"))
+				}
+				if r.Timeout > 0 && time.Since(began) >= r.Timeout {
+					return fmt.Errorf("%s: repeatIf: still true after %v (%s)", r.At, r.Timeout, plural(n-1, "repeat"))
+				}
+				log.Info("repeat", "at", r.At, "repeats", n)
+			}
+		}()
+		took := time.Since(began).Round(time.Microsecond)
 		if err != nil {
+			log.Info("fail", "phase", "run", "items", items, "runs", runs, "took", took, "error", err.Error())
 			return err
 		}
-		began := time.Now()
-		repeats := map[string]int{}
-		for run := 0; ; run++ {
-			err := p.Run(defs, fresh(run, defs))(ctx, yield)
-			var r *op.RepeatError
-			if !errors.As(err, &r) {
-				return err
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			repeats[r.At]++
-			n := repeats[r.At]
-			if r.Max > 0 && n > r.Max {
-				return fmt.Errorf("%s: repeatIf: still true after %s", r.At, plural(r.Max, "repeat"))
-			}
-			if r.Timeout > 0 && time.Since(began) >= r.Timeout {
-				return fmt.Errorf("%s: repeatIf: still true after %v (%s)", r.At, r.Timeout, plural(n-1, "repeat"))
-			}
-		}
+		log.Info("finish", "items", items, "runs", runs, "took", took)
+		return nil
 	}
+}
+
+// logger is the program's log, or one that writes nothing.
+func (p *Program) logger() *slog.Logger {
+	if p.log == nil {
+		return discard
+	}
+	return p.log
 }
 
 func plural(n int, what string) string {
@@ -264,14 +332,18 @@ func (p *Program) Defs(ctx context.Context, overrides map[string]any) (map[strin
 	if err := p.checkOverrides(overrides); err != nil {
 		return nil, err
 	}
+	log := p.logger()
 	defs := map[string]any{}
 	for _, k := range p.consts {
 		v, overridden := overrides[k.Name]
-		if !overridden {
+		if overridden {
+			log.Info("override", append(where(k.File, k.Line), "name", k.Name, "value", short(v))...)
+		} else {
 			var err error
 			if v, err = p.constValue(ctx, k, defs); err != nil {
 				return nil, err
 			}
+			log.Debug("def", append(where(k.File, k.Line), "name", k.Name, "value", short(v))...)
 		}
 		defs[k.Name] = v
 	}
@@ -379,6 +451,11 @@ func (p *Program) constValue(ctx context.Context, c constant, above map[string]a
 			}
 			return val, nil
 		case ref.HasDefault:
+			why := "not set"
+			if ok {
+				why = "empty"
+			}
+			p.logger().Info("default", append(where(c.File, c.Line), "name", c.Name, "env", ref.Name, "is", why, "value", short(like))...)
 			return like, nil
 		}
 		return nil, fmt.Errorf(`%s: def: %s: environment variable %s is not set; ${%s:<default>} gives a value for that case`, spec.At(c.File, c.Line), c.Name, ref.Name, ref.Name)
@@ -511,6 +588,9 @@ func (c *compiler) level(steps []spec.Step, perItem bool) (stream.Stage, error) 
 			return nil, err
 		}
 		info := c.last
+		if debugging(c.env.Log) {
+			st = traced(c.env.Log, st, s)
+		}
 		stages = append(stages, located(st, s))
 		switch {
 		case info.aggregate:
