@@ -14,18 +14,21 @@ import (
 func parallelOps() []op.Def {
 	return []op.Def{
 		{
-			Name: "parallel", Kind: op.Intermediate, Input: op.Named, Nested: true, Until: "gather", Usage: `[lanes = <n>]; [receivers = "single" | "all"]`,
-			Doc: "run the steps after it, up to gather, in lanes at once, each item in one of them; with steps indented below it, each is a branch followed by the steps up to gather, and every branch gets every item (all) or each item goes to one of them (single)",
+			Name: "parallel", Kind: op.Intermediate, Input: op.Named, Nested: true, Usage: "lanes = <n>",
+			Doc: "run the steps indented below it in lanes at once, each item in one lane, the first free one; what the lanes emit goes on as one stream, in no particular order",
 			Params: []op.Param{
-				{Name: "lanes", Type: op.Number, Doc: "how many lanes run at once, a literal; with branches, their number (or 1: one branch after the other)"},
-				{Name: "receivers", Type: op.Text, Choices: []string{string(all), string(single)}, Doc: "with branches, which get an item: all (the default) or a single one, a literal; without branches, each item goes to one lane"},
+				{Name: "lanes", Type: op.Number, Required: true, Doc: "how many lanes run at once, a literal"},
 			},
 			Build: buildParallel,
 		},
 		{
-			Name: "gather", Kind: op.Intermediate, Arity: op.NoValues,
-			Doc:   "end the block of the parallel above: what its lanes emit goes on as one stream, in no particular order",
-			Build: func(arg op.Arg, _ op.Env) (stream.Stage, error) { return stream.Identity(), noArg(arg) },
+			Name: "fanout", Kind: op.Intermediate, Input: op.Named, Nested: true, Usage: `[receivers = "all" | "single"]; [sequential = true]`,
+			Doc: "run each step indented below it, with the steps below that one, as a branch: every branch gets every item (all) or each item goes to one branch (single); what the branches emit goes on as one stream",
+			Params: []op.Param{
+				{Name: "receivers", Type: op.Text, Choices: []string{string(all), string(single)}, Default: `"all"`, Doc: "which branches get an item: all, or a single one, the first free; a literal"},
+				{Name: "sequential", Type: op.Bool, Default: "false", Doc: "run the branches one after the other, not at once: the items are held until the input ends; a literal"},
+			},
+			Build: buildFanout,
 		},
 	}
 }
@@ -39,56 +42,52 @@ const (
 )
 
 func buildParallel(arg op.Arg, _ op.Env) (stream.Stage, error) {
-	n, mode := 0, receivers("")
-	if v, ok, err := fixedParam(arg, "lanes"); err != nil {
+	v, _, err := fixedParam(arg, "lanes")
+	if err != nil {
 		return nil, err
-	} else if ok {
-		k, whole := v.(int)
-		if !whole || k <= 0 {
-			return nil, fmt.Errorf("param lanes: expected a whole number > 0, got %v", v)
-		}
-		n = k
 	}
-	if v, ok, err := fixedParam(arg, "receivers"); err != nil {
+	n, whole := v.(int)
+	if !whole || n <= 0 {
+		return nil, fmt.Errorf("param lanes: expected a whole number > 0, got %v", v)
+	}
+	body, err := arg.Block()
+	if errors.Is(err, op.ErrNoSteps) {
+		return nil, op.Pending(errors.New("expects the steps that run in lanes indented below it"))
+	}
+	if err != nil {
 		return nil, err
-	} else if ok {
-		mode = receivers(v.(string))
+	}
+	if n == 1 {
+		return oneLane(body), nil
+	}
+	lanes := make([]stream.Stage, n)
+	for i := range lanes {
+		lanes[i] = body
+	}
+	return lanesOf(lanes, true), nil
+}
+
+func buildFanout(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	mode, _, err := fixedParam(arg, "receivers")
+	if err != nil {
+		return nil, err
+	}
+	sequential, _, err := fixedParam(arg, "sequential")
+	if err != nil {
+		return nil, err
 	}
 	branches, err := arg.Branches()
 	if err != nil {
 		return nil, err
 	}
-	rest, err := arg.Rest()
-	if err != nil {
-		return nil, err
-	}
 	if len(branches) == 0 {
-		if mode == all {
-			return nil, op.Pending(errors.New(`receivers = "all" gives every item to every branch, but there are no branches indented below it`))
-		}
-		if n == 0 {
-			return nil, op.Pending(errors.New("expects the number of lanes (parallel: lanes = 4), or branches indented below it"))
-		}
-		if n == 1 {
-			return oneLane(rest), nil
-		}
-		lanes := make([]stream.Stage, n)
-		for i := range lanes {
-			lanes[i] = rest
-		}
-		return lanesOf(lanes, true), nil
+		return nil, op.Pending(errors.New("expects branches indented below it, one step each"))
 	}
-	if n != 0 && n != 1 && n != len(branches) {
-		return nil, op.Pending(fmt.Errorf("has %d branches indented below it, so it runs %d lanes: leave out lanes, or give lanes = 1 to run the branches one after the other", len(branches), len(branches)))
+	spread := receivers(mode.(string)) == single
+	if sequential.(bool) {
+		return oneByOne(branches, spread), nil
 	}
-	lanes := make([]stream.Stage, len(branches))
-	for i, b := range branches {
-		lanes[i] = stream.Pipe(b, rest)
-	}
-	if n == 1 {
-		return oneByOne(lanes, mode == single), nil
-	}
-	return lanesOf(lanes, mode == single), nil
+	return lanesOf(branches, spread), nil
 }
 
 // handoff is an item given to a lane, with the ctx of the chain as it was

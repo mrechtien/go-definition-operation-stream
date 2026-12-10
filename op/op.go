@@ -123,7 +123,7 @@ type Def struct {
 	// editors complete like a shell does.
 	Shell bool
 	// Nested is set for operations that take the steps indented below them
-	// as their own body (see Arg.Compile and Arg.Branches). For all others,
+	// as their own body (see Arg.Compile, Arg.Block and Arg.Branches). For all others,
 	// indented steps form a sub-chain run per item the operation emits.
 	Nested bool
 	// Binds is set for sidechain: its one value is a name. The steps
@@ -137,12 +137,6 @@ type Def struct {
 	// sidechain whose steps include one is noted: it may turn one item into
 	// several.
 	Many func(arg Arg) bool
-	// Until is set for operations that open a block: they take the steps
-	// after them at the same level, up to the step named Until (or the end
-	// of that level), as part of their work (see Arg.Rest). Blocks nest: an
-	// Until step closes the nearest block before it. Outside of a block,
-	// the Until step is an error.
-	Until string
 	// Params are the params of an operation with Input Named, in the order
 	// they are shown.
 	Params []Param
@@ -312,10 +306,11 @@ type Arg interface {
 	// steps indented below that one, as a chain of its own; none if there
 	// are none. Only called by Nested operations.
 	Branches() ([]stream.Stage, error)
-	// Rest builds the steps of the block an operation with Until opens:
-	// the steps after it, up to the closing step. Only called by those
-	// operations.
-	Rest() (stream.Stage, error)
+	// Block builds the steps indented below the operation as one chain
+	// that runs on the stream it is given, not once per item, and goes on
+	// with the level it is in, such as the steps of parallel's lanes.
+	// ErrNoSteps if there are none. Only called by Nested operations.
+	Block() (stream.Stage, error)
 	// Pos describes where the step is written, for error messages.
 	Pos() string
 	// Scope returns the names an expression of the step may read by

@@ -49,7 +49,7 @@ responsibilities apart: data, code and shell lines never mix.
 | Values | `values`, `range`, `join`, `split`, `limit`, `skip`, `last`, `pause` | a list of literal values, split at `;`. Values are never expressions. |
 | Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
 | Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
-| Named | `http`, `read`, `parallel`, `repeatIf`, calls of declared operations (`ops.<name>`) | params, `name = <value>`, split at `;` or one per `- ` line. See [Params](#params). |
+| Named | `http`, `read`, `parallel`, `fanout`, `repeatIf`, calls of declared operations (`ops.<name>`) | params, `name = <value>`, split at `;` or one per `- ` line. See [Params](#params). |
 
 `defops ops` shows each operation's input. To compute something that an operation
 takes as a value, compute it with `map` first. For example, a range up to a
@@ -120,7 +120,7 @@ into a `'''` block.
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operations that take several values have `- ` lines: `values`, `read`, `set`,
 `fromJSON`, `fromYAML`, `select`, the operations that take
-params (`http`, `read`, `parallel`, `repeatIf`) and calls of declared
+params (`http`, `read`, `parallel`, `fanout`, `repeatIf`) and calls of declared
 operations with params. `def:` and `ops:` are sections, not operations: they stand alone on
 their line, with each declaration on its own line below them. An operation that takes one value (`map`, `filter`, `exec`, `limit`,
 ...) takes it after the colon, or as a block opened there (`exec: '''`); one
@@ -184,7 +184,7 @@ set: ctx.id = it.id
 ### Params
 
 An operation with more than one setting takes them by name: `http`, `read`,
-`parallel`, `repeatIf`, and every call of a declared operation. Each param is `name = <value>`, after the colon
+`parallel`, `fanout`, `repeatIf`, and every call of a declared operation. Each param is `name = <value>`, after the colon
 separated by `;`, or one per `- ` line; there are no positional values.
 
 ```
@@ -299,8 +299,8 @@ the edit, so the rename can be finished in the next ones, and shows the
 error after each change until it is fixed.
 
 The same holds for what lines still to be written may fix: a required param
-not given yet, or a `parallel` whose `lanes` or `receivers` do not fit the
-branches indented below it yet. The editor marks such lines with a red `✗`
+not given yet, or a `parallel` or `fanout` without the steps indented below
+it yet. The editor marks such lines with a red `✗`
 in the margin, and with the focus on one, tells what is wrong; the document
 does not run until they are fixed.
 
@@ -642,7 +642,7 @@ Commands and relative paths resolve against the `.dos` file's directory.
 | Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromJSON`, `fromYAML`, `toJSON`, `toYAML`, `lines`, `split`, `flatten`, `write` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
-| Flow | `peek`, `sidechain`, `pause`, `repeatIf`, `parallel`, `gather` |
+| Flow | `peek`, `sidechain`, `pause`, `repeatIf`, `parallel`, `fanout` |
 | Aggregate | `count`, `sum`, `min`, `max`, `collect`, `join`, `groupBy`, `reduce`, `discard` |
 
 **Side effects: peek.** `exec` and `http` replace the item with what they
@@ -827,84 +827,78 @@ repeatIf: predicate = it.state != "done"; max = 30; timeout = "1m"
   effects run again in each repeat instead of coming from the preview's
   cache.
 
-**Parallel lanes.** `parallel` runs the steps after it, up to `gather`, in
-lanes at the same time. `gather` ends the block: what the lanes emit goes on
-as one stream again, in no particular order. (It was called `merge` before;
-`merge` merges maps now, and a bare `merge` says so.) Without `gather`, the
-block lasts to the end of its chain (or sub-chain).
+**Parallel lanes.** `parallel: lanes = <n>` runs the steps indented below
+it in n lanes at the same time. Each item goes to one lane, the first that
+is free; what the lanes emit goes on as one stream, in no particular order.
 
 ```
 range: 1..8
-parallel: lanes = 4             # 4 lanes; each item goes to the next free one
-exec: sleep 1; echo $((it * it))
-gather
+# 4 lanes: the 8 commands take 2 seconds, not 8
+parallel: lanes = 4
+    exec: sleep 1; echo $((it * it))
 map: int(it)
 sum
 ```
 
-With steps indented below it, each of them is a branch. A branch is the
-indented step with what is indented below it; the steps after `parallel`, up
-to `gather`, run in each branch after it. Which branches get an item is the
-param `receivers`:
+**Branches: fanout.** `fanout` runs each step indented below it as a branch:
+the step, with what is indented below it. What the branches emit goes on as
+one stream. Which branches get an item is the param `receivers`:
 
 - `"all"` (the default): every branch gets every item.
 - `"single"`: each item goes to one branch, the first that is free.
 
-There are as many lanes as branches: `lanes` can be left out. `lanes = 1`
-runs the branches one after the other, which holds the items until the input
-ends: with `"all"` each branch gets all of them, with `"single"` the first
-branch the first item, the second the second, and so on. Any other number
-than the branch count is an error. Both are written as literals, since they
-shape the block when the document loads:
-`parallel: lanes = 1; receivers = "single"`.
+The branches run at the same time. `sequential = true` runs them one after
+the other instead, which holds the items until the input ends: with `"all"`
+each branch gets all of them, with `"single"` the first branch the first
+item, the second the second, and so on. Both params are written as
+literals, since they shape the step when the document loads.
 
 ```
 exec: curl -sf "$def_base/user/42"
 fromJSON
-parallel:
+fanout:
     map: it.name
     map: it.email
         map: lower(it)
-gather
 
-parallel: receivers = "single"  # two mirrors share the downloads
+# two mirrors share the downloads
+fanout: receivers = "single"
     exec: curl -sf "$def_mirror1/$it"
     exec: curl -sf "$def_mirror2/$it"
-gather
 ```
 
 With `"all"`, a branch's first step decides what goes on in it, so items can be
 routed: `filter` by a condition, `select` by the parts of a structured item.
 
 ```
-parallel: receivers = "all"
+fanout:
     filter: it.kind == "image"
         exec: convert-image "$it"
     filter: it.kind != "image"
         print
-gather
 
 fromJSON: {"users": [...], "orders": [...]}
-parallel: receivers = "all"
+fanout:
     select: .users[]
         map: "user " + it.name
     select: .orders[]
         map: "order " + str(it.id)
-gather
 ```
 
-- Everything in a lane runs per lane: an aggregate such as `count` gives one
-  result per lane, `sort` and `distinct` see only their lane's items. Put
-  them after `gather` to see all items: `parallel: lanes = 4`, `count`, `gather`,
-  `sum` counts everything.
+For both:
+
+- Everything in a lane or branch runs there: an aggregate such as `count`
+  gives one result per lane, `sort` and `distinct` see only their lane's
+  items. Put them after the block to see all items: `parallel: lanes = 4`
+  with `count` indented below it, then `sum`, counts everything.
 - Each item enters a lane with a copy of ctx as it was when the item came,
-  like a sub-chain. What `set` does in a lane stays in it; after `gather`, ctx
-  is the chain's.
-- The steps before `parallel` and after `gather` run as usual, one item at a
-  time. An error in a lane, a `limit` after `gather` or a cancelled run stops
-  all lanes. `repeatIf` in a lane repeats the whole document.
-- Blocks nest: `gather` ends the nearest `parallel` before it at the same
-  level. A `gather` without one is an error.
+  like a sub-chain. What `set` does in a lane stays in it; after the block,
+  ctx is the chain's.
+- The steps before and after the block run as usual, one item at a time. An
+  error in a lane, a `limit` after the block or a cancelled run stops all
+  lanes. `repeatIf` in a lane repeats the whole document.
+- Blocks nest: a lane or a branch may hold a `parallel` or `fanout` of its
+  own.
 - What lanes print can interleave between lines, not within one.
 
 Initiating operations run once per incoming item, so one in the middle of a
@@ -1177,7 +1171,10 @@ before running it.
 An operation with `Nested: true` takes the steps indented below it as its own
 body, through `arg.Compile()`, instead of the default sub-chain. The body
 runs once per item it receives, each time with a copy of the ctx. That
-is the hook for control-flow operations such as `parallel` or `switch`.
+is the hook for control-flow operations such as `switch`. `arg.Block()`
+builds the steps as one chain on the stream instead, the way `parallel`
+runs its lanes, and `arg.Branches()` one chain per indented step, as
+`fanout` does.
 
 ## Open points
 

@@ -59,33 +59,27 @@ func TestPreviewHTTP(t *testing.T) {
 }
 
 func TestDraftParallel(t *testing.T) {
-	// built line by line, parallel does not fit its branches until the last
-	s := newSession(t, "values: 1", `parallel: lanes = 3; receivers = "all"`)
-	if got := s.Invalid(); !strings.Contains(got[1], `parallel: receivers = "all" gives every item to every branch, but there are no branches`) {
+	// built line by line, fanout has no branches until the next line
+	s := newSession(t, "values: 1", `fanout: receivers = "all"`)
+	if got := s.Invalid(); !strings.Contains(got[1], "fanout: expects branches indented below it") {
 		t.Errorf("no branches yet: %v", got)
-	}
-	if _, err := s.Add("    map: it"); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.Invalid(); !strings.Contains(got[1], "has 1 branches indented below it, so it runs 1 lanes") {
-		t.Errorf("one branch: %v", got)
 	}
 	if _, err := s.Run(); err == nil {
 		t.Error("a draft does not run")
 	}
-	for _, l := range []string{"    map: it * 2", "    map: it * 3", "gather"} {
+	for _, l := range []string{"    map: it * 2", "    map: it * 3"} {
 		if _, err := s.Add(l); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if got := s.Invalid(); len(got) != 0 {
-		t.Errorf("three branches: %v", got)
+		t.Errorf("two branches: %v", got)
 	}
 	// an undeclared constant marks its line too
 	if _, err := s.Add("map: def.nope"); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Invalid(); got[6] != "def.nope is not declared" {
+	if got := s.Invalid(); got[4] != "def.nope is not declared" {
 		t.Errorf("undeclared: %v", got)
 	}
 }

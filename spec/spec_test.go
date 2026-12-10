@@ -204,7 +204,6 @@ func TestBlockSpans(t *testing.T) {
 	}
 }
 
-
 func TestConstValues(t *testing.T) {
 	doc, err := Parse("def:\n    n=123\n    f=1,234.5\n    neg=-0.5\n    s=\"a b\"\n    yes=true\n    no=false\n    l=[1, 2]\n    home=$HOME\n\n    now=exec: date +%Y\nvalues: 1")
 	if err != nil {

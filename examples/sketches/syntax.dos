@@ -24,12 +24,11 @@ values:
     - 13515
     - 333
 set: ctx.id = it
-# two at a time, up to gather
+# two at a time: the steps indented below run in the lanes
 parallel: lanes = 2
-http: url = "{{def.host}}/items/{{ctx.id}}"
-# a comment may go anywhere
-print
-gather
+    http: url = "{{def.host}}/items/{{ctx.id}}"
+    # a comment may go anywhere
+    print
 # back in one stream: the item as YAML text, parsed
 fromYAML
 
@@ -38,9 +37,8 @@ fromYAML
 values: "abc"; "cde"; "xyz"
 set: ctx.key = it
 exec: mongo --quiet --eval "db.colAbc.insertOne({xxx: '$ctx_key', id: '$ctx_id'})" >/dev/null && echo true || echo false
-parallel: receivers = "all"
+fanout:
     filter: it == "true"
         print: "insert of {{ctx.key}} for id {{ctx.id}} succeeded"
     filter: it != "true"
         print: "insert of {{ctx.key}} for id {{ctx.id}} failed!"
-gather

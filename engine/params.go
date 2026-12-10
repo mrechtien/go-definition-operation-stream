@@ -130,7 +130,7 @@ func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 		return nil, fmt.Errorf(`param %s: %q is not an operation: a string is written in "quotes"`, p.Name, line.Op)
 	}
 	line.File, line.Indent = s.File, s.Indent
-	st, _, err := c.step(line, nil)
+	st, _, err := c.step(line)
 	if err != nil {
 		var se *StepError
 		if errors.As(err, &se) {

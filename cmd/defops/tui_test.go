@@ -826,22 +826,20 @@ func TestTUIBrokenIncludeIsReported(t *testing.T) {
 func TestTUIKeepsAParallelDraft(t *testing.T) {
 	m := newTestTUI(t, "values: 1")
 	m.press("G", "a", "parallel: lanes = 2", "enter")
-	m.press("a", "    map: it", "enter")
 	if m.mode != focusMode {
 		t.Fatalf("the line is kept: mode %v, message %q", m.mode, m.msg)
 	}
-	wantLines(t, m, "values: 1", "parallel: lanes = 2", "    map: it")
+	wantLines(t, m, "values: 1", "parallel: lanes = 2")
 	if !strings.Contains(screen(m), "✗    2  parallel: lanes = 2") {
 		t.Errorf("the line is marked:\n%s", screen(m))
 	}
-	m.press("k")
-	if msg := m.messageLine(new(int), new(int), 0); !strings.Contains(msg, "line 2: parallel: has 1 branches indented below it") {
+	if msg := m.messageLine(new(int), new(int), 0); !strings.Contains(msg, "line 2: parallel: expects the steps that run in lanes indented below it") {
 		t.Errorf("the focused line tells why: %q", msg)
 	}
-	m.press("j", "a", "map: it * 2", "enter") // at the indentation of the line above
-	wantLines(t, m, "values: 1", "parallel: lanes = 2", "    map: it", "    map: it * 2")
+	m.press("a", "    map: it", "enter")
+	wantLines(t, m, "values: 1", "parallel: lanes = 2", "    map: it")
 	if strings.Contains(screen(m), "✗") || len(m.invalid) != 0 {
-		t.Errorf("fixed by the branches below: %v\n%s", m.invalid, screen(m))
+		t.Errorf("fixed by the steps below: %v\n%s", m.invalid, screen(m))
 	}
 }
 

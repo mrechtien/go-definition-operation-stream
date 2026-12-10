@@ -1,5 +1,6 @@
 #
-# parallel runs the steps after it, up to gather, in lanes at the same time.
+# parallel runs the steps indented below it in lanes at the same time;
+# fanout runs each step indented below it as a branch of its own.
 #
 #   defops run examples/09-parallel.dos
 #
@@ -7,15 +8,13 @@
 # commands below take about two rounds instead of eight.
 range: 1..8
 parallel: lanes = 4
-exec: sleep 0.2; echo $((it * it))
-gather
-# after gather, one stream again, in no particular order
+    exec: sleep 0.2; echo $((it * it))
+# after the lanes, one stream again, in no particular order
 map: int(it)
 sum
-# with steps indented below it, each is a branch; with receivers = "all"
+# each step indented below fanout is a branch; with receivers = "all"
 # (the default), every branch gets every item, with "single" one of them
-parallel: receivers = "all"
+fanout:
     map: "sum " + str(it)
     map: "half " + str(it / 2)
-gather
 sort

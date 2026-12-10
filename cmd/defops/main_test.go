@@ -54,7 +54,6 @@ func TestExamples(t *testing.T) {
 	}
 }
 
-
 func TestErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{},

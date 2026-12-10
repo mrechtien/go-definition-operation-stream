@@ -140,13 +140,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 		defs:     map[string]*spec.Operation{},
 		compiled: map[string]stream.Stage{},
 		building: map[string]bool{},
-		closing:  map[string]string{},
 		defMany:  map[string]*spec.Step{},
-	}
-	for _, d := range e.reg.Defs() {
-		if d.Until != "" {
-			c.closing[d.Until] = d.Name
-		}
 	}
 	for i := range doc.Operations {
 		d := &doc.Operations[i]
@@ -173,7 +167,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 		if _, builtin := c.reg.Lookup(k.Chain.Op); !builtin && !c.isDef(k.Chain.Op) {
 			return nil, fmt.Errorf(`%s: def: %s: %q is neither a value nor an operation: a string is written in "quotes"`, spec.At(k.File, k.Line), k.Name, k.Chain.Op)
 		}
-		st, _, err := c.step(*k.Chain, nil)
+		st, _, err := c.step(*k.Chain)
 		if err != nil {
 			return nil, fmt.Errorf("def %s: %w", k.Name, err)
 		}
@@ -396,8 +390,6 @@ type compiler struct {
 	defs     map[string]*spec.Operation
 	compiled map[string]stream.Stage
 	building map[string]bool
-	// closing maps the steps that close blocks to the ones that open them
-	closing map[string]string
 	// incomplete are the steps a draft may still fix, in the order found
 	incomplete []*StepError
 	// scope are the params of the declared operation whose body is being
@@ -455,22 +447,8 @@ func (c *compiler) level(steps []spec.Step, perItem bool) (stream.Stage, error) 
 	defer func() { c.names, c.base = names, base }()
 	var many *spec.Step
 	stages := make([]stream.Stage, 0, len(steps))
-	closes := map[int]bool{} // the steps that close a block
-	for i := 0; i < len(steps); i++ {
-		s := steps[i]
-		var rest []spec.Step
-		if until, ok := c.closing[s.Op]; ok && !closes[i] && !c.isDef(s.Op) {
-			return nil, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: fmt.Errorf("closes a block, but no %s opens one before it at this level", until)}
-		}
-		if def, ok := c.reg.Lookup(s.Op); ok && def.Until != "" && !c.isDef(s.Op) {
-			end := blockEnd(steps, i, def.Until)
-			rest = steps[i+1 : end]
-			if end < len(steps) {
-				closes[end] = true
-			}
-			i = end - 1 // the steps of the block are the opener's
-		}
-		st, nested, err := c.step(s, rest)
+	for _, s := range steps {
+		st, nested, err := c.step(s)
 		if err != nil {
 			return nil, err
 		}
@@ -501,31 +479,13 @@ func (c *compiler) level(steps []spec.Step, perItem bool) (stream.Stage, error) 
 	return stream.Pipe(stages...), nil
 }
 
-// blockEnd returns the index of the step that closes the block steps[i]
-// opens, or len(steps): blocks of the same kind nest.
-func blockEnd(steps []spec.Step, i int, until string) int {
-	depth := 0
-	for j := i + 1; j < len(steps); j++ {
-		switch steps[j].Op {
-		case steps[i].Op:
-			depth++
-		case until:
-			if depth == 0 {
-				return j
-			}
-			depth--
-		}
-	}
-	return len(steps)
-}
-
 // isDef reports whether the operation name calls a declared one: ops.<name>.
 func (c *compiler) isDef(name string) bool {
 	_, ok := spec.CalledDef(name)
 	return ok
 }
 
-func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested bool, err error) {
+func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 	if called, ok := spec.CalledDef(s.Op); ok {
 		d, declared := c.defs[called]
 		if !declared {
@@ -579,7 +539,7 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 			c.many = nil
 		}
 	}
-	a := &arg{step: s, elements: elements, rest: rest, c: c, scope: c.visible()}
+	a := &arg{step: s, elements: elements, c: c, scope: c.visible()}
 	if def.Input == op.Named {
 		missing := len(c.incomplete)
 		if a.params, err = c.bind(elements, def.Params, s.Op, s); err != nil {
@@ -608,8 +568,8 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	switch {
 	case def.Many != nil && def.Many(a):
 		info.many = &s
-	case def.Until != "":
-		info.many = c.many // the steps of its block
+	case a.many != nil:
+		info.many = a.many // the steps of its block or branches
 	}
 	c.last = info
 	return st, def.Nested, nil
@@ -752,9 +712,11 @@ type arg struct {
 	step     spec.Step
 	elements []string
 	params   map[string]op.Value
-	rest     []spec.Step
 	c        *compiler
 	scope    []string
+	// many is the first step of the block or branches built that may emit
+	// several items per item, or nil
+	many *spec.Step
 }
 
 func (a *arg) Branches() ([]stream.Stage, error) {
@@ -764,12 +726,25 @@ func (a *arg) Branches() ([]stream.Stage, error) {
 		if err != nil {
 			return nil, err
 		}
+		if a.many == nil {
+			a.many = a.c.many
+		}
 		out = append(out, b)
 	}
 	return out, nil
 }
 
-func (a *arg) Rest() (stream.Stage, error) { return a.c.level(a.rest, false) }
+func (a *arg) Block() (stream.Stage, error) {
+	if len(a.step.Children) == 0 {
+		return nil, op.ErrNoSteps
+	}
+	b, err := a.c.level(a.step.Children, false)
+	if err != nil {
+		return nil, err
+	}
+	a.many = a.c.many
+	return b, nil
+}
 
 func (a *arg) Params() map[string]op.Value { return a.params }
 

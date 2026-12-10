@@ -482,7 +482,7 @@ func TestPreviewRepeats(t *testing.T) {
 }
 
 func TestPreviewParallel(t *testing.T) {
-	s := newSession(t, "range: 1..40", "parallel: lanes = 4", "print", "map: it * 2", "gather", "sum")
+	s := newSession(t, "range: 1..40", "parallel: lanes = 4", "    print", "    map: it * 2", "sum")
 	pv, err := s.Preview(context.Background())
 	if err != nil || len(pv.Items) != 1 || eval.Text(pv.Items[0].Value) != "1640" || strings.Count(pv.Printed, "\n") != 40 {
 		t.Fatalf("got %+v, %v", pv, err)
