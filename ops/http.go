@@ -79,7 +79,7 @@ func buildHTTP(arg op.Arg, env op.Env) (stream.Stage, error) {
 			if err != nil {
 				return err
 			}
-			yield(stream.Of(v))
+			yield(it.With(v))
 			return nil
 		}
 	}), nil

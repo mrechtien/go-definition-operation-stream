@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"slices"
+
+	"github.com/mrechtien/fluent-shell-commands/stream"
 )
 
 // Context holds the named values of one chain level. Every step of a chain
@@ -121,4 +123,48 @@ func CtxOf(ctx context.Context) *Context {
 		return c
 	}
 	return &Context{}
+}
+
+type sideKey struct{}
+
+// Side describes the sidechain a chain level runs in: what flows there is
+// read as Name, and it stays It, the item the sidechain runs for.
+type Side struct {
+	Name string
+	It   any
+}
+
+// WithSide returns a context for the body of a sidechain. A zero Side
+// leaves the sidechains outside, as the body of a declared operation does.
+func WithSide(ctx context.Context, s Side) context.Context {
+	return context.WithValue(ctx, sideKey{}, s)
+}
+
+// SideOf returns the sidechain running in ctx; a zero Side outside of one.
+func SideOf(ctx context.Context) Side {
+	s, _ := ctx.Value(sideKey{}).(Side)
+	return s
+}
+
+// ItOf returns what it is for item in ctx: the item's value, or in a
+// sidechain the item it runs for.
+func ItOf(ctx context.Context, item stream.Item) any {
+	if s := SideOf(ctx); s.Name != "" {
+		return s.It
+	}
+	return item.Value
+}
+
+// NamesOf returns the names an item is read with besides it, by name: its
+// own names, the value flowing in a sidechain, and the params of a
+// declared operation.
+func NamesOf(ctx context.Context, item stream.Item) map[string]any {
+	m := item.Names.Map()
+	if s := SideOf(ctx); s.Name != "" {
+		m[s.Name] = item.Value
+	}
+	for k, v := range ParamsOf(ctx) {
+		m[k] = v
+	}
+	return m
 }

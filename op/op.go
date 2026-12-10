@@ -125,6 +125,17 @@ type Def struct {
 	// as their own body (see Arg.Compile and Arg.Branches). For all others,
 	// indented steps form a sub-chain run per item the operation emits.
 	Nested bool
+	// Binds is set for sidechain: its one value is a name. The steps
+	// indented below it read what flows through them by that name, while it
+	// stays the item they run for; each item they emit comes out as the
+	// item sidechain received, with the name bound to what they emitted.
+	// The steps after it read the name. Binds implies Nested.
+	Binds bool
+	// Many, if set, reports whether a use of the operation may emit several
+	// items for one it receives, such as lines or flatten (op.Always). A
+	// sidechain whose steps include one is noted: it may turn one item into
+	// several.
+	Many func(arg Arg) bool
 	// Until is set for operations that open a block: they take the steps
 	// after them at the same level, up to the step named Until (or the end
 	// of that level), as part of their work (see Arg.Rest). Blocks nest: an
@@ -146,6 +157,14 @@ type Def struct {
 	// so errors are reported before anything executes.
 	Build func(arg Arg, env Env) (stream.Stage, error)
 }
+
+// ErrNoSteps is what Arg.Compile returns when no steps are indented below
+// the operation.
+var ErrNoSteps = errors.New("expects steps indented below it")
+
+// Always is Def.Many for operations that may always emit several items
+// for one.
+func Always(Arg) bool { return true }
 
 // ValueLinesError says why d takes no values on `- ` lines, or is nil if
 // it does.
@@ -298,9 +317,9 @@ type Arg interface {
 	Rest() (stream.Stage, error)
 	// Pos describes where the step is written, for error messages.
 	Pos() string
-	// Scope returns the params an expression of the step may read by name:
-	// those of the declared operation whose body it is in; none in the
-	// chain.
+	// Scope returns the names an expression of the step may read by
+	// themselves: the params of the declared operation whose body it is in,
+	// and the names of the sidechains around it and before it.
 	Scope() []string
 }
 

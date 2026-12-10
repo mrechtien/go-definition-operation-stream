@@ -207,6 +207,27 @@ func (s *Session) Problems() error {
 	return nil
 }
 
+// Notes returns what the document's steps may not mean, by line index
+// from 0, such as a sidechain that may give several values per item; none
+// while the document does not compile.
+func (s *Session) Notes() map[int]string {
+	out := map[int]string{}
+	doc, pending, err := spec.ParseDraft(s.Text())
+	if err != nil || pending.Block > 0 {
+		return out
+	}
+	p, err := engine.New(s.reg, s.env).Compile(doc)
+	if err != nil {
+		return out
+	}
+	for _, n := range p.Notes {
+		if n.File == "" {
+			out[n.Line-1] = n.Text
+		}
+	}
+	return out
+}
+
 // Invalid returns the lines of the document that Problems reports, by
 // index from 0, with what is wrong: a step a draft may still fix, or a
 // constant or operation it uses but does not declare.
@@ -441,9 +462,11 @@ func (s *Session) allowed(policy Policy, stepKey string) bool {
 	return s.approved[stepKey]
 }
 
-// inputKey identifies what a step sees of an item: its value, its ctx and
-// the constants.
+// inputKey identifies what a step sees of an item: its value, it, its names
+// and the params, its ctx and the constants.
 func inputKey(ctx context.Context, it stream.Item) string {
-	b, _ := json.Marshal([]any{it.Value, eval.CtxOf(ctx).Map(), eval.DefsOf(ctx)})
+	// everything a step can read: in a sidechain, it is another value than
+	// what flows; names and params are read by themselves
+	b, _ := json.Marshal([]any{it.Value, eval.ItOf(ctx, it), eval.NamesOf(ctx, it), eval.CtxOf(ctx).Map(), eval.DefsOf(ctx)})
 	return string(b)
 }

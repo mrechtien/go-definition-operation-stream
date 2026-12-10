@@ -246,7 +246,8 @@ func Buffer(f func(context.Context, []Item) ([]Item, error)) Stage {
 }
 
 // Aggregate is the shape of every terminal operation: it folds the input into
-// a state S and emits at most one result item. step may report more=false to
+// a state S and emits at most one result item. The result has the names of
+// the level's frame (see WithFrame), not those of the items it folds. step may report more=false to
 // stop consuming the input early (short-circuit); finish decides whether and
 // what to emit.
 func Aggregate[S any](
@@ -269,6 +270,7 @@ func Aggregate[S any](
 			if err != nil || !emit {
 				return err
 			}
+			result.Names = FrameOf(ctx) // it stands for many items
 			yield(result)
 			return nil
 		}

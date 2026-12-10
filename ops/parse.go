@@ -44,7 +44,7 @@ func buildParse(format string, parse parser) func(op.Arg, op.Env) (stream.Stage,
 					}
 				}
 				for _, v := range vs {
-					if !yield(stream.Of(v)) {
+					if !yield(it.With(v)) {
 						return nil
 					}
 				}

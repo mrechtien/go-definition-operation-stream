@@ -442,6 +442,9 @@ func (t *tui) previewLines() []string {
 	for i, it := range t.pv.Items {
 		text := strings.ReplaceAll(eval.Text(it.Value), "\n", " ⏎ ")
 		line := "  = " + text
+		if names := namesText(it); names != "" {
+			line += dimmed("    with " + names)
+		}
 		if i < len(t.pv.Ctx) && len(t.pv.Ctx[i]) > 0 {
 			c := t.pv.Ctx[i]
 			var parts []string
@@ -524,6 +527,11 @@ func (t *tui) messageLine(cursorY, cursorX *int, y int) string {
 			for i := u.From; i < u.To; i++ {
 				if why, bad := t.invalid[i]; bad {
 					return sgrRed + fmt.Sprintf("line %d: %s", i+1, why) + sgrReset
+				}
+			}
+			for i := u.From; i < u.To; i++ {
+				if note, ok := t.notes[i]; ok {
+					return sgrYellow + fmt.Sprintf("line %d: %s", i+1, note) + sgrReset
 				}
 			}
 		}

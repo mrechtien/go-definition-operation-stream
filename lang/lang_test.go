@@ -826,3 +826,44 @@ func TestUnitsOfLists(t *testing.T) {
 		t.Errorf("units %v, want %v", got, want)
 	}
 }
+
+func TestCompleteSidechainNames(t *testing.T) {
+	s := newSession(t,
+		"values: 1",
+		"sidechain: size",
+		"    map: 2",
+		"sidechain: parts",
+	)
+	// inside the last sidechain: its own name and the one before
+	if got := candidates(complete(s, "    map: s")); !reflect.DeepEqual(got, []string{"size"}) {
+		t.Errorf("inside: %v", got)
+	}
+	if c := complete(s, "    map: "); !strings.Contains(c.Hint, "sidechain names: parts, size") {
+		t.Errorf("the hint names them: %q", c.Hint)
+	}
+	if got := candidates(complete(s, "exec: echo $p")); !reflect.DeepEqual(got, []string{"parts"}) {
+		t.Errorf("a shell line: %v", got)
+	}
+	// a terminal step ends them
+	s = newSession(t, "values: 1", "sidechain: size", "    map: 2", "count")
+	if got := candidates(complete(s, "map: s")); len(got) != 0 {
+		t.Errorf("after count: %v", got)
+	}
+}
+
+func TestSidechainNotes(t *testing.T) {
+	s := newSession(t, "values: \"a b\"", "sidechain: w", "    split", "map: w")
+	if got := s.Notes(); len(got) != 1 || !strings.Contains(got[1], "sidechain w may give several values per item") {
+		t.Errorf("notes %v", got)
+	}
+}
+
+func TestPreviewCachesPerItemAndNames(t *testing.T) {
+	// the same value flows for both items, but the command reads it
+	s := newSession(t, "values: 1; 2", "sidechain: s", "    map: 0", `    exec: printf '%s' "$it"`, "map: s")
+	s.Effects = lang.Allow
+	pv, err := s.Preview(context.Background())
+	if err != nil || len(pv.Items) != 2 || eval.Text(pv.Items[0].Value) != "1" || eval.Text(pv.Items[1].Value) != "2" {
+		t.Fatalf("got %+v, %v", pv.Items, err)
+	}
+}

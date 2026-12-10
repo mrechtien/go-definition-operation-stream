@@ -59,12 +59,12 @@ map: '''
 filter: !(it.branch in def.branches) && !(it.branch in def.protected)
 filter: now() - it.created > duration(def.maxAge)
 
-# 3. add the disk size and show the candidate
-# OPEN: exec replaces the item, so the item waits in ctx to be merged back
-set: ctx.c = it
-exec: docker inspect --size --format '{{.SizeRootFs}}' "$it_name"
-merge: ctx.c; {size: int(trim(it))}
-print: "{{it.name}}: branch {{it.branch}}, {{int((now() - it.created).Hours() / 24)}} days old, {{it.size / 1000000}} MB"
+# 3. add the disk size and show the candidate: the sidechain keeps the
+# item as it is and binds the size next to it
+sidechain: size
+    exec: docker inspect --size --format '{{.SizeRootFs}}' "$it_name"
+    map: int(trim(size))
+print: "{{it.name}}: branch {{it.branch}}, {{int((now() - it.created).Hours() / 24)}} days old, {{size / 1000000}} MB"
 
 # 4. ask the operator: y or n, a = yes to the rest, q = no to the rest
 prompt: ask = "remove {{it.name}} ({{int((now() - it.created).Hours() / 24)}} days old)?"; into = "remove"

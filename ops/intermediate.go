@@ -20,13 +20,13 @@ func intermediates() []op.Def {
 		// mapping
 		{Name: "map", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Usage: "<expr>", Doc: "replace each value with the result of the expression", Build: buildMap},
 		{Name: "set", Kind: op.Intermediate, Input: E, Usage: "ctx.<name> = | += <expr>", Doc: "put a value into the chain's ctx, one per line: = binds, += appends or adds, ctx.<name>[<key>] = sets inside a list or map. it is read-only", Build: buildSet},
-		{Name: "fromjson", Kind: op.Intermediate, Input: op.Raw, Usage: "[json]", Doc: "parse each value as JSON; given JSON, emit it parsed instead, one item per value (no source needed)", Build: buildParse("JSON", parseJSON)},
-		{Name: "fromyaml", Kind: op.Intermediate, Input: op.Raw, Usage: "[yaml]", Doc: "parse each value as YAML, one item per document; given YAML, emit its documents instead (no source needed)", Build: buildParse("YAML", parseYAML)},
+		{Name: "fromjson", Kind: op.Intermediate, Input: op.Raw, Many: severalGiven, Usage: "[json]", Doc: "parse each value as JSON; given JSON, emit it parsed instead, one item per value (no source needed)", Build: buildParse("JSON", parseJSON)},
+		{Name: "fromyaml", Kind: op.Intermediate, Input: op.Raw, Many: op.Always, Usage: "[yaml]", Doc: "parse each value as YAML, one item per document; given YAML, emit its documents instead (no source needed)", Build: buildParse("YAML", parseYAML)},
 		{Name: "tojson", Kind: op.Intermediate, Arity: op.NoValues, Doc: "encode each value as a JSON string", Build: buildToJSON},
-		{Name: "select", Kind: op.Intermediate, Input: op.Raw, Usage: "<selector>", Doc: `select parts of structured values, one item each: . the item, .a.b a path, .(a|b) several keys, .* every value or element, .l[] .l[i] .l[i:j] list elements, .m{} .m{(k|j)} map entries as {key, value}; "quoted" names`, Build: buildSelect},
-		{Name: "lines", Kind: op.Intermediate, Arity: op.NoValues, Doc: "split each value into one item per line", Build: buildLines},
-		{Name: "split", Kind: op.Intermediate, Arity: op.OneValue, Input: V, Usage: "[separator]", Doc: "split each value at the separator (default: whitespace)", Build: buildSplit},
-		{Name: "flatten", Kind: op.Intermediate, Arity: op.NoValues, Doc: "emit the elements of a list, or {key, value} entries of a map", Build: buildFlatten},
+		{Name: "select", Kind: op.Intermediate, Input: op.Raw, Many: op.Always, Usage: "<selector>", Doc: `select parts of structured values, one item each: . the item, .a.b a path, .(a|b) several keys, .* every value or element, .l[] .l[i] .l[i:j] list elements, .m{} .m{(k|j)} map entries as {key, value}; "quoted" names`, Build: buildSelect},
+		{Name: "lines", Kind: op.Intermediate, Arity: op.NoValues, Many: op.Always, Doc: "split each value into one item per line", Build: buildLines},
+		{Name: "split", Kind: op.Intermediate, Arity: op.OneValue, Many: op.Always, Input: V, Usage: "[separator]", Doc: "split each value at the separator (default: whitespace)", Build: buildSplit},
+		{Name: "flatten", Kind: op.Intermediate, Arity: op.NoValues, Many: op.Always, Doc: "emit the elements of a list, or {key, value} entries of a map", Build: buildFlatten},
 		{Name: "print", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Usage: `[<expr> | "<format>", <expr>, ...]`, Doc: "print a value as text (lists and maps as JSON), or a line formatted like fmt.Sprintf; default: the item. The item passes on unchanged", Build: buildPrint},
 		// filtering
 		{Name: "filter", Kind: op.Intermediate, Arity: op.OneValue, Input: E, Usage: "<expr>", Doc: "keep items for which the expression is true", Build: buildFilter},
@@ -41,6 +41,10 @@ func intermediates() []op.Def {
 	}
 }
 
+// severalGiven is Def.Many for operations that emit the values given
+// to them, one item each.
+func severalGiven(arg op.Arg) bool { return len(arg.Elements()) > 1 }
+
 func buildMap(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	e, err := argExpr(arg)
 	if err != nil {
@@ -48,7 +52,7 @@ func buildMap(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
 		v, err := e.Eval(ctx, it)
-		return stream.Of(v), err
+		return it.With(v), err
 	}), nil
 }
 
@@ -80,7 +84,7 @@ func buildToJSON(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	return stream.Map(func(_ context.Context, it stream.Item) (stream.Item, error) {
 		b, err := json.Marshal(it.Value)
-		return stream.Of(string(b)), err
+		return it.With(string(b)), err
 	}), nil
 }
 
@@ -113,7 +117,7 @@ func splitter(split func(string) []string) stream.Stage {
 		parts := split(eval.Text(it.Value))
 		items := make([]stream.Item, len(parts))
 		for i, p := range parts {
-			items[i] = stream.Of(p)
+			items[i] = it.With(p)
 		}
 		return stream.Items(items...)
 	})
@@ -130,13 +134,13 @@ func buildFlatten(arg op.Arg, _ op.Env) (stream.Stage, error) {
 			switch rv.Kind() {
 			case reflect.Slice, reflect.Array:
 				for i := 0; i < rv.Len(); i++ {
-					items = append(items, stream.Of(rv.Index(i).Interface()))
+					items = append(items, it.With(rv.Index(i).Interface()))
 				}
 			case reflect.Map:
 				keys := rv.MapKeys()
 				sort.Slice(keys, func(i, j int) bool { return eval.Text(keys[i].Interface()) < eval.Text(keys[j].Interface()) })
 				for _, k := range keys {
-					items = append(items, stream.Of(map[string]any{"key": k.Interface(), "value": rv.MapIndex(k).Interface()}))
+					items = append(items, it.With(map[string]any{"key": k.Interface(), "value": rv.MapIndex(k).Interface()}))
 				}
 			default:
 				return fmt.Errorf("cannot flatten %T, expected a list or map", it.Value)

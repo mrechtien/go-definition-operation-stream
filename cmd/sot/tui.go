@@ -45,9 +45,11 @@ type tui struct {
 	saved string // the text as last loaded or saved
 	// invalid are the lines Problems reports, by index, with what is wrong
 	invalid map[int]string
-	w, h    int
-	mode    mode
-	focus   int // the first line of the focused unit
+	// notes are the lines Notes points out, by index, with what it says
+	notes map[int]string
+	w, h  int
+	mode  mode
+	focus int // the first line of the focused unit
 	// view is the section shown: the chain (F2), ops: (F3) or def: (F4)
 	view lang.Section
 	// onHead: the focus is on the def: or ops: row the view shows when
@@ -221,6 +223,7 @@ func (t *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (t *tui) problems() {
 	err := t.s.Problems()
 	t.invalid = lang.InvalidLines(err)
+	t.notes = t.s.Notes()
 	if err != nil {
 		t.fail(err)
 	}

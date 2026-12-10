@@ -62,7 +62,7 @@ func buildCombine(kind string, combine func(parts []any) (any, error)) func(op.A
 				}
 			}
 			v, err := combine(parts)
-			return stream.Of(v), err
+			return it.With(v), err
 		}), nil
 	}
 }

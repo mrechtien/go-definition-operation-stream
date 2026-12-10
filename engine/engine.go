@@ -12,6 +12,11 @@
 //     values it sets stay inside.
 //   - A declared operation (def) runs with a ctx of only the params its
 //     caller passes, never the caller's ctx.
+//   - A sidechain binds a name to what its steps emit for an item. The
+//     name travels with the item (stream.Names) to the steps after it on
+//     its level and below, never out of the level, nor into a declared
+//     operation. A terminal step ends the names of its level: its result
+//     stands for many items.
 package engine
 
 import (
@@ -77,7 +82,20 @@ type Program struct {
 	consts    []constant
 	lookupEnv func(string) (string, bool)
 	chain     stream.Stage
+	// Notes point out what may not be meant, such as a sidechain that may
+	// give several values per item; nothing that keeps it from running.
+	Notes []Note
 }
+
+// Note points out something about a step that may not be meant.
+type Note struct {
+	// File is the included file of the step, or "" for the document.
+	File string
+	Line int
+	Text string
+}
+
+func (n Note) String() string { return spec.At(n.File, n.Line) + ": " + n.Text }
 
 // constant is a constant of the document, with the compiled operation line
 // that computes it, if it is computed.
@@ -123,6 +141,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 		compiled: map[string]stream.Stage{},
 		building: map[string]bool{},
 		closing:  map[string]string{},
+		defMany:  map[string]*spec.Step{},
 	}
 	for _, d := range e.reg.Defs() {
 		if d.Until != "" {
@@ -172,7 +191,7 @@ func (e *Engine) Compile(doc *spec.Document) (*Program, error) {
 	if err := checkDefs(e.reg, doc); err != nil {
 		return nil, err
 	}
-	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, chain: chain}, nil
+	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, chain: chain, Notes: c.notes}, nil
 }
 
 // Stream returns the output of the document's chain. overrides replace
@@ -374,11 +393,57 @@ type compiler struct {
 	// scope are the params of the declared operation whose body is being
 	// compiled, which its expressions read by name
 	scope []string
+	// names are those sidechains bound, visible to the step being compiled;
+	// those from base on are bound on its level. flow is the name of what
+	// flows in the sidechain being compiled, or "".
+	names []string
+	base  int
+	flow  string
+	// last describes the step compiled last, for the level it is on
+	last stepInfo
+	// many is the first step of the level compiled last that may emit
+	// several items per item, or nil; defMany is that of each declared
+	// operation's body
+	many    *spec.Step
+	defMany map[string]*spec.Step
+	notes   []Note
 }
 
-// steps compiles a chain. A step's indented children run as a sub-chain per
+// stepInfo is what a step means for the level it is on.
+type stepInfo struct {
+	// terminal steps end the names bound on the level
+	terminal bool
+	// binds is the name a sidechain binds, or ""
+	binds string
+	// many is set if the step may emit several items per item: the step
+	// that does
+	many *spec.Step
+}
+
+// visible returns the names an expression may read by themselves.
+func (c *compiler) visible() []string {
+	v := append(slices.Clone(c.scope), c.names...)
+	if c.flow != "" {
+		v = append(v, c.flow)
+	}
+	return v
+}
+
+// steps compiles a chain that runs per item: a sub-chain, a body.
+func (c *compiler) steps(steps []spec.Step) (stream.Stage, error) { return c.level(steps, true) }
+
+// level compiles a chain. A step's indented children run as a sub-chain per
 // item the step emits, unless the step is Nested and takes them as its body.
-func (c *compiler) steps(steps []spec.Step) (stream.Stage, error) {
+// A chain that runs per item starts a level of its own; one that does not,
+// such as the steps of a block, goes on with the level it is in. Names bound
+// in it are not visible after it.
+func (c *compiler) level(steps []spec.Step, perItem bool) (stream.Stage, error) {
+	names, base := c.names, c.base
+	if perItem {
+		c.base = len(c.names)
+	}
+	defer func() { c.names, c.base = names, base }()
+	var many *spec.Step
 	stages := make([]stream.Stage, 0, len(steps))
 	closes := map[int]bool{} // the steps that close a block
 	for i := 0; i < len(steps); i++ {
@@ -399,15 +464,30 @@ func (c *compiler) steps(steps []spec.Step) (stream.Stage, error) {
 		if err != nil {
 			return nil, err
 		}
+		info := c.last
 		stages = append(stages, located(st, s))
+		switch {
+		case info.terminal:
+			many = nil
+			c.names = slices.Clone(c.names[:c.base])
+		case many == nil:
+			many = info.many
+		}
+		if info.binds != "" {
+			c.names = append(slices.Clone(c.names), info.binds)
+		}
 		if len(s.Children) > 0 && !nested {
 			sub, err := c.steps(s.Children)
 			if err != nil {
 				return nil, err
 			}
+			if many == nil {
+				many = c.many
+			}
 			stages = append(stages, child(sub))
 		}
 	}
+	c.many = many
 	return stream.Pipe(stages...), nil
 }
 
@@ -443,6 +523,7 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 			return stream.Fail(fmt.Errorf("op %s is not declared", called)), false, nil
 		}
 		st, err := c.call(d, s)
+		c.last = stepInfo{many: c.defMany[called]}
 		return st, false, err
 	}
 	def, ok := c.reg.Lookup(s.Op)
@@ -462,7 +543,33 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	if err != nil {
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
-	a := &arg{step: s, elements: elements, rest: rest, c: c, scope: c.scope}
+	if def.Binds {
+		name, err := c.bindName(elements)
+		if err != nil {
+			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
+		}
+		if name != "" { // without a name, Build says what is missing
+			// the body reads the item flowing in it by name: an outer
+			// sidechain's flow is a name of the item there
+			names, flow := c.names, c.flow
+			if c.flow != "" {
+				c.names = append(slices.Clone(c.names), c.flow)
+			}
+			c.flow = name
+			defer func() {
+				c.names, c.flow = names, flow
+				info := stepInfo{binds: name}
+				if body := c.many; body != nil {
+					info.many = &s
+					c.notes = append(c.notes, Note{File: s.File, Line: s.Line, Text: fmt.Sprintf(
+						"sidechain %s may give several values per item, and the item goes on once for each: %s (line %d) may emit several items", name, body.Op, body.Line)})
+				}
+				c.last = info
+			}()
+			c.many = nil
+		}
+	}
+	a := &arg{step: s, elements: elements, rest: rest, c: c, scope: c.visible()}
 	if def.Input == op.Named {
 		missing := len(c.incomplete)
 		if a.params, err = c.bind(elements, def.Params, s.Op, s); err != nil {
@@ -487,7 +594,35 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	if c.hook != nil {
 		st = c.hook(def, s, def.Effects && def.ReadOnly != nil && def.ReadOnly(a), st)
 	}
+	info := stepInfo{terminal: def.Kind == op.Terminal}
+	switch {
+	case def.Many != nil && def.Many(a):
+		info.many = &s
+	case def.Until != "":
+		info.many = c.many // the steps of its block
+	}
+	c.last = info
 	return st, def.Nested, nil
+}
+
+// bindName checks the name a sidechain binds, its first element: one a
+// param could have, not known here yet, and not an environment variable,
+// which shell lines read the same way. Without elements, it is "".
+func (c *compiler) bindName(elements []string) (string, error) {
+	if len(elements) == 0 {
+		return "", nil
+	}
+	name := strings.TrimSpace(elements[0])
+	if err := eval.CheckParam(name); err != nil {
+		return "", err
+	}
+	if slices.Contains(c.visible(), name) {
+		return "", fmt.Errorf("%s is known here already: choose another name", name)
+	}
+	if _, set := c.env.LookupEnv(name); set {
+		return "", fmt.Errorf("%s is an environment variable, which shell lines read as $%s too: choose another name", name, name)
+	}
+	return name, nil
 }
 
 // def compiles the body of a def once, detecting cycles.
@@ -500,24 +635,27 @@ func (c *compiler) def(name string) (stream.Stage, error) {
 	}
 	c.building[name] = true
 	defer delete(c.building, name)
-	outer := c.scope
-	c.scope = c.defs[name].Params
+	// a body sees its params, nothing of its caller's
+	scope, names, base, flow := c.scope, c.names, c.base, c.flow
+	c.scope, c.names, c.base, c.flow = c.defs[name].Params, nil, 0, ""
 	st, err := c.steps(c.defs[name].Steps)
-	c.scope = outer
+	c.scope, c.names, c.base, c.flow = scope, names, base, flow
 	if err != nil {
 		return nil, fmt.Errorf("op %s: %w", name, err)
 	}
 	c.compiled[name] = st
+	c.defMany[name] = c.many
 	return st, nil
 }
 
 // child runs body once per item, each time with a copy of the ctx it is
-// running in: what body sets stays inside.
+// running in: what body sets stays inside. The item's names are the frame
+// of the level body is.
 func child(body stream.Stage) stream.Stage {
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		run := body(stream.Items(it))
 		return func(ctx context.Context, yield func(stream.Item) bool) error {
-			return run(eval.WithCtx(ctx, eval.CtxOf(ctx).Copy()), yield)
+			return run(stream.WithFrame(eval.WithCtx(ctx, eval.CtxOf(ctx).Copy()), it.Names), yield)
 		}
 	})
 }
@@ -552,7 +690,10 @@ func (c *compiler) call(d *spec.Operation, s spec.Step) (stream.Stage, error) {
 				}
 				values[name] = v
 			}
+			// what flows is it there, and the names the item has stay
+			// with it, unseen, for the steps after the call
 			inner := eval.WithParams(eval.WithCtx(ctx, eval.NewContext(nil)), values)
+			inner = stream.WithFrame(eval.WithSide(inner, eval.Side{}), it.Names)
 			return body(stream.Items(it))(inner, yield)
 		}
 	}), nil
@@ -609,7 +750,7 @@ type arg struct {
 func (a *arg) Branches() ([]stream.Stage, error) {
 	var out []stream.Stage
 	for _, s := range a.step.Children {
-		b, err := a.c.steps([]spec.Step{s})
+		b, err := a.c.level([]spec.Step{s}, false)
 		if err != nil {
 			return nil, err
 		}
@@ -618,7 +759,7 @@ func (a *arg) Branches() ([]stream.Stage, error) {
 	return out, nil
 }
 
-func (a *arg) Rest() (stream.Stage, error) { return a.c.steps(a.rest) }
+func (a *arg) Rest() (stream.Stage, error) { return a.c.level(a.rest, false) }
 
 func (a *arg) Params() map[string]op.Value { return a.params }
 
@@ -628,7 +769,7 @@ func (a *arg) Scope() []string    { return slices.Clone(a.scope) }
 
 func (a *arg) Compile() (stream.Stage, error) {
 	if len(a.step.Children) == 0 {
-		return nil, errors.New("expects steps indented below it")
+		return nil, op.ErrNoSteps
 	}
 	body, err := a.c.steps(a.step.Children)
 	if err != nil {

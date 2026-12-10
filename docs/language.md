@@ -279,7 +279,8 @@ does not run until they are fixed.
 ## it and ctx
 
 Every step sees three names, and in the body of a declared operation also
-its params (see [Declared operations](#declared-operations-ops)):
+its params (see [Declared operations](#declared-operations-ops)), and after
+a sidechain the name it binds (see [Sidechains](#sidechains)):
 
 - `it`: the current item's value. It is read-only: `map` is how an item
   changes, and `set: it = ...` is an error.
@@ -422,10 +423,73 @@ Commands indented below a step form its sub-chain:
   the sub-chain, and each run starts again from the outer `ctx`.
 - **Results continue:** what the sub-chain emits flows on to the next step of
   the outer chain, which goes on with its own `ctx`.
+- **Names go in, not out:** the sub-chain sees the names sidechains bound
+  before it (see [Sidechains](#sidechains)); those it binds itself stay
+  inside.
 
 So `ctx` is passed down a chain level by reference and into an indented chain
 as a copy. Each run of a document (`sot run`, each preview) starts with a
 fresh, empty `ctx`.
+
+## Sidechains
+
+`peek` runs steps for their effects and drops what they emit. `sidechain`
+runs steps for their result and keeps it under a name, next to `it`:
+
+```
+values: {"name": "web"}; {"name": "db"}
+sidechain: size
+    exec: docker inspect --size --format '{{.SizeRootFs}}' "$it_name"
+    map: int(trim(size))
+print: "{{it.name}}: {{size / 1000000}} MB"
+```
+
+- **An event is `it` plus names.** `it` is the default name of what flows.
+  A sidechain adds a name to each event that passes it; the steps after it
+  read the name by itself, like a param (`size`, `$size` in a shell line).
+  `it` is unchanged.
+- **Inside, what flows has the sidechain's name.** The steps indented below
+  it start with the item's value and read what flows as `size`; `it` stays
+  the item they run for, at every step. So `exec` above gets the item on
+  stdin and reads `$it_name`, and `map` turns its output into a number.
+  They get a copy of `ctx`, as a sub-chain does.
+- **Per item, 1 or n events come out**:
+
+  | The steps inside emit, per item | After the sidechain |
+  |---|---|
+  | one value | one event: `it` and `size` |
+  | several values | one event per value, all with the same `it` |
+  | nothing (`filter` dropped it) | one event, with `size` nil: write `size ?? 0` where a number is needed |
+
+  A sidechain runs for one item at a time, so it never combines items: an
+  aggregation inside (`count`, `sum`, `collect`, `first`, ...) gives one
+  value per item. `sot check` and the editor note a sidechain whose steps
+  may emit several values per item (`lines`, `split`, `flatten`, `select`,
+  `values: a; b`, ...), since each turns into an event of its own. End it
+  with `collect` for one list, or `first` for one value, if that is what
+  is meant. To run steps without any events coming out, use `peek`.
+- **Where a name is seen:** by the steps after the sidechain on its level,
+  and in the chains indented below them, other sidechains included (inside
+  a nested sidechain, the outer one's name is the value that went in). Not
+  before it, not after the level ends (a name bound in a sub-chain stays
+  there), and not in the body of a declared operation, which sees `it` and
+  its params; the events it emits keep their names for the steps after the
+  call.
+- **Aggregations end the names of their level.** A terminal operation
+  (`count`, `sum`, `collect`, ...) folds many events into one, which has
+  no single `size`: after it, the names bound on its level are gone, and
+  reading one is an error when the document loads. Names from outside the
+  level stay: inside a sidechain, they are the same for all its events.
+  Per-item operations keep the names: `map`, `filter`, `sort`, `limit`,
+  `distinct` (which compares `it` only), `lines` (each line gets them),
+  and so on.
+- **The name** is one a param could have: not `it`, `ctx`, `def`, an
+  expression function or word (`len`, `in`, ...), and it may not start
+  with `it_`, `ctx_` or `def_`. It may not be known at that point already
+  (a param, another sidechain's name), nor an environment variable, which
+  a shell line would read as `$name` too.
+- The editor's preview shows an event's names after its value:
+  `= {"name":"web"}    with size=24000000`.
 
 ## Declared operations (ops)
 
@@ -520,12 +584,14 @@ one `- path` per line indented below it.
   | `ctx.name` | `$ctx_name` |
   | `def.name` | `$def_name` |
   | `factor` (a param, in a declared operation) | `$factor` |
+  | `size`, `size.k` (a sidechain's name) | `$size`, `$size_k` |
 
   `exec: curl -sf "$def_api/users/$ctx_id" | jq .name`. The shell does the
   quoting, so a value can't change the command line. Lists and maps come as
   JSON. Of a map item, each field whose name a shell can read (letters,
   digits, `_`) is there; one level only: `$it_name`, not `$it_a_b` for
-  `it.a.b`.
+  `it.a.b`. The same goes for a sidechain's name. In a sidechain, `$it` is
+  the item it runs for and stdin is what flows there.
 - **Output:** stdout becomes the item's new value, with a single trailing
   newline removed. Use `lines`, `split`, `fromjson` or `fromyaml` to
   reshape it.
@@ -544,7 +610,7 @@ Commands and relative paths resolve against the `.sot` file's directory.
 | Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten`, `merge`, `concat` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
-| Flow | `peek`, `pause`, `repeatIf`, `parallel`, `gather` |
+| Flow | `peek`, `sidechain`, `pause`, `repeatIf`, `parallel`, `gather` |
 | Terminal | `count`, `sum`, `min`, `max`, `collect`, `join`, `groupBy`, `reduce`, `discard` |
 
 **Side effects: peek.** `exec` and `http` replace the item with what they
@@ -567,6 +633,8 @@ map: it * 10
   anywhere else.
 - `peek` takes no values and needs steps indented below it; the editor keeps
   it as a draft until they are there.
+- To keep what the steps return, under a name next to `it`, use
+  `sidechain` (see [Sidechains](#sidechains)).
 
 **Asking: prompt.** `prompt` asks a question per item and puts the answer
 into `ctx`, as `ctx.answer` unless `into` names another. The item passes on
@@ -852,8 +920,9 @@ with the `{{ }}` of a template bold orange, numbers and `true`/`false`/`nil`
 tan, keys of maps, fields (`it.name`) and the names of a selector pale
 green, functions pale cyan, comments gray italic, punctuation gray,
 sections (`def:`, `ops:`, `inc:`) bold light purple and operators written as
-words (`in`, `and`, `not`, ...) light purple. In a shell line, `$it`, `$it_<field>`,
-`$ctx_<name>`, `$def_<name>` and params take the colors of what they
+words (`in`, `and`, `not`, ...) light purple. Sidechain names are colored like `it`, as what
+they are: references to an event's values. In a shell line, `$it`, `$it_<field>`,
+`$ctx_<name>`, `$def_<name>`, params and sidechain names take the colors of what they
 hold. The focused lines are on a dark blue band, lines with a problem have
 a red `✗` in the margin. The colors are 256-color codes, in one table
 (`cmd/sot/theme.go`).
@@ -1089,5 +1158,11 @@ is the hook for control-flow operations such as `parallel` or `switch`.
 
 These are not decided yet:
 
+- `prompt` puts its answer into `ctx` (`into`). Since `ctx` is shared by
+  its level, a step that buffers or reorders items between the prompt and
+  where the answer is read would see another item's answer; binding it to
+  the event, like a sidechain's name, would not. To be revisited.
+- Options for `sidechain`, such as how its values come out (`emit`: one,
+  all, a list) or a `default` for none.
 - Inline comments: only whole-line `#` comments today, because `#` is common in
   shell lines.

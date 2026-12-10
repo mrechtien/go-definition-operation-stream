@@ -53,6 +53,9 @@ this shape:
  change / select      map, select, set, flatten, fromjson     transform or pick data, per item
          │
          ▼
+ enrich               sidechain, with exec, http, ... below   add a named value next to it
+         │
+         ▼
  side effects         peek, with exec, http, ... below it     act on the world; the item
          │                                                     passes on unchanged
          ▼
@@ -166,11 +169,12 @@ anything runs.
 
 ## How data flows
 
-Four kinds of data are in play while a chain runs:
+Five kinds of data are in play while a chain runs:
 
 | | Is | Lives | Is seen by | Changes by |
 |---|---|---|---|---|
 | `it` | the current item | from one step to the next | the step working on it | `map`, which hands a new item on |
+| a sidechain's name | a value bound to the item, next to `it` | with the item, from the sidechain to the end of its level | the steps after the sidechain, and the chains below them | nothing; the next aggregation ends it |
 | `ctx.<name>` | named values of a chain level | one `ctx` per chain level and run | every step of that level | `set` |
 | `def.<name>` | a constant | worked out once, when a run starts | every step, in every file | nothing; `-def` overrides it for a run |
 | a param | a setting of a declared operation | one call, for one item | the operation's body only | nothing: it is read-only |
@@ -193,6 +197,18 @@ Four kinds of data are in play while a chain runs:
 - **Aside, with peek:** the lines indented below `peek` run per item like a
   sub-chain, but what they emit is dropped: the item itself passes on
   unchanged, so `exec` or `http` there only act.
+- **Aside, with sidechain:** `sidechain: size` runs the lines indented
+  below it per item too, and keeps what they emit under the name `size`,
+  next to `it`. Inside, what flows is `size`, and `it` stays the item. If
+  they emit several values for an item, the item goes on once for each.
+
+```
+values: {"name": "web", "dir": "/srv/web"}
+sidechain: size
+    exec: du -sk "$it_dir" | cut -f1
+    map: int(size)
+map: "{{it.name}}: {{size}} KB"
+```
 
 ```
 set: ctx.total = 0
@@ -224,6 +240,7 @@ A shell line (`exec`) reads the same names as environment variables, with
 | a ctx value | `ctx.name` | `$ctx_name` |
 | a constant | `def.name` | `$def_name` |
 | a param, in a declared operation | `name` | `$name` |
+| a sidechain's name | `size` | `$size` |
 
 ```
 exec: curl -sf "$def_api/users/$it" | jq .name

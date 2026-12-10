@@ -59,6 +59,9 @@ func TestHighlight(t *testing.T) {
 		"}",
 		"sum",
 		"exec: echo $it_name ${it_x}",
+		"sidechain: size",
+		"    exec: echo $size $size_k $it",
+		"map: [size, it.size]",
 	}
 	want := []string{
 		"[comment # lists]",
@@ -88,6 +91,9 @@ func TestHighlight(t *testing.T) {
 		"[p }]",
 		"[op sum]",
 		"[op exec][p :] echo [it $it_][key name] [it ${it_][key x}]",
+		"[op sidechain][p :] [it size]",
+		"    [op exec][p :] echo [it $size] [it $size_][key k] [it $it]",
+		"[op map][p :] [p [][it size][p ,] [it it][p .][key size][p ]]",
 	}
 	got := lang.Highlight(ops.Registry(), lines)
 	for i, l := range lines {

@@ -24,6 +24,11 @@ func flow() []op.Def {
 			Build: buildPeek,
 		},
 		{
+			Name: "sidechain", Kind: op.Intermediate, Arity: op.OneValue, Input: op.Raw, Nested: true, Binds: true, Usage: "<name>",
+			Doc:   "run the steps indented below it per item, reading what flows there as <name> (it stays the item); the item goes on with <name> bound to what they emit: once per value they emit, once with nil if none",
+			Build: buildSidechain,
+		},
+		{
 			Name: "pause", Kind: op.Intermediate, Arity: op.OneValue, Input: op.Values, Usage: "<ms> | <min>..<max>",
 			Doc:   "wait before passing each item on: so many milliseconds, or a random number of them from min to max",
 			Build: buildPause,
@@ -49,18 +54,58 @@ func buildPeek(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if args := arg.Elements(); len(args) > 0 {
 		return nil, fmt.Errorf("takes no values: the steps it runs go on the lines indented below it")
 	}
-	if steps, err := arg.Branches(); err != nil {
-		return nil, err
-	} else if len(steps) == 0 {
+	body, err := arg.Compile()
+	if errors.Is(err, op.ErrNoSteps) {
 		// lines indented below it may still come, in an editor
 		return nil, op.Pending(errors.New("expects steps indented below it, run per item for their effects"))
 	}
-	body, err := arg.Compile()
 	if err != nil {
 		return nil, err
 	}
 	return stream.Peek(func(ctx context.Context, it stream.Item) error {
 		return body(stream.Items(it))(ctx, func(stream.Item) bool { return true })
+	}), nil
+}
+
+// buildSidechain runs the body per item, with a copy of ctx. In the body,
+// the item's value flows under the sidechain's name, and it stays the
+// item; an outer sidechain's flow becomes a name of the item there. Each
+// item the body emits comes out as the item received, with the name bound
+// to that item's value; if the body emits none, the item comes out once,
+// with the name bound to nil. The engine checks the name before Build.
+func buildSidechain(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	el := arg.Elements()
+	if len(el) == 0 {
+		return nil, op.Pending(errors.New("expects a name for what the steps indented below it emit: sidechain: size"))
+	}
+	name := strings.TrimSpace(el[0])
+	body, err := arg.Compile()
+	if errors.Is(err, op.ErrNoSteps) {
+		// lines indented below it may still come, in an editor
+		return nil, op.Pending(fmt.Errorf("expects steps indented below it, whose output it binds to %s", name))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return stream.FlatMap(func(_ context.Context, item stream.Item) stream.Stream {
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			side, frame := eval.SideOf(ctx), item.Names
+			itValue := item.Value
+			if side.Name != "" {
+				frame, itValue = frame.Bind(side.Name, item.Value), side.It
+			}
+			inner := eval.WithSide(ctx, eval.Side{Name: name, It: itValue})
+			emitted, more := false, true
+			err := body(stream.Items(stream.Item{Value: item.Value, Names: frame}))(inner, func(out stream.Item) bool {
+				emitted = true
+				more = yield(stream.Item{Value: item.Value, Names: item.Names.Bind(name, out.Value)})
+				return more
+			})
+			if err == nil && !emitted && ctx.Err() == nil {
+				yield(stream.Item{Value: item.Value, Names: item.Names.Bind(name, nil)})
+			}
+			return err
+		}
 	}), nil
 }
 

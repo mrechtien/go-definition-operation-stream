@@ -844,3 +844,16 @@ func TestTUIKeepsAParallelDraft(t *testing.T) {
 		t.Errorf("fixed by the branches below: %v\n%s", m.invalid, screen(m))
 	}
 }
+
+func TestTUINotesSidechains(t *testing.T) {
+	m := newTestTUI(t, "values: \"a b\"", "sidechain: w", "    split", "map: w")
+	m.focus = 0
+	m.press("down")
+	if m.focus != 1 || !strings.Contains(m.messageLine(new(int), new(int), 0), "line 2: sidechain w may give several values per item") {
+		t.Errorf("focus %d, message %q", m.focus, m.messageLine(new(int), new(int), 0))
+	}
+	m.press("down")
+	if strings.Contains(m.messageLine(new(int), new(int), 0), "several values") {
+		t.Errorf("only on the sidechain: %q", m.messageLine(new(int), new(int), 0))
+	}
+}

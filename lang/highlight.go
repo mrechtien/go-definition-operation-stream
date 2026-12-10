@@ -101,6 +101,9 @@ type highlighter struct {
 	// params are those of the operation declared last under ops:, which
 	// its body reads by name
 	params map[string]bool
+	// bound are the names sidechains bind, read like it, since the start of
+	// the chain or body
+	bound map[string]bool
 }
 
 func (h *highlighter) add(from, to int, t Token) {
@@ -139,7 +142,7 @@ func (h *highlighter) line(l string) {
 		h.section, h.params = "", nil
 		name, rest, ok := strings.Cut(trimmed, ":")
 		if ok && strings.TrimSpace(rest) == "" && (name == spec.KeywordConsts || name == spec.KeywordOperation || name == spec.KeywordIncludes) {
-			h.section, h.declIndent = name, -1
+			h.section, h.declIndent, h.bound = name, -1, nil
 			h.add(0, len(name)+1, Keyword)
 			return
 		}
@@ -183,7 +186,7 @@ func (h *highlighter) constant(text string, at int) {
 func (h *highlighter) declaration(text string, at int) {
 	name, rest, hasColon := strings.Cut(text, ":")
 	h.add(at, at+len(strings.TrimRight(name, " ")), Operation)
-	h.params = nil
+	h.params, h.bound = nil, nil
 	if !hasColon {
 		return
 	}
@@ -251,6 +254,17 @@ func (h *highlighter) arg(opName, text string, at int, inline bool) {
 	d, ok := h.reg.Lookup(opName)
 	if !ok {
 		h.expression(text, at)
+		return
+	}
+	if d.Binds {
+		// the name, read like it after it
+		name := strings.TrimSpace(text)
+		lead := len(text) - len(strings.TrimLeft(text, " "))
+		h.add(at+lead, at+lead+len(name), It)
+		if h.bound == nil {
+			h.bound = map[string]bool{}
+		}
+		h.bound[name] = true
 		return
 	}
 	switch d.Input {
@@ -365,11 +379,11 @@ func (h *highlighter) shell(text string, at int) {
 			name := strings.Trim(text[i+1:j], "{}")
 			tok := ShellVar
 			switch {
-			case name == eval.It:
+			case name == eval.It || h.bound[name]:
 				tok = It
-			case strings.HasPrefix(name, eval.ShellIt) && len(name) > len(eval.ShellIt):
-				// $it_ like it, the field like a field
-				head := strings.Index(text[i:j], eval.ShellIt) + len(eval.ShellIt)
+			case h.fieldOf(name) != "":
+				// $it_ and $<name>_ like it, the field like a field
+				head := strings.Index(text[i:j], h.fieldOf(name)) + len(h.fieldOf(name))
 				h.add(at+i, at+i+head, It)
 				tok, i = Key, i+head
 			case strings.HasPrefix(name, eval.ShellDefs):
@@ -469,6 +483,16 @@ func lastByte(l string) byte {
 	return 0
 }
 
+// fieldOf returns the prefix of a shell variable that names a field of
+// the item or of a sidechain's value: it_ or <name>_; "" if it has none.
+func (h *highlighter) fieldOf(name string) string {
+	head, field, ok := strings.Cut(name, "_")
+	if !ok || field == "" || (head != eval.It && !h.bound[head]) {
+		return ""
+	}
+	return head + "_"
+}
+
 // wordOps are the operators of expressions written as words.
 var wordOps = map[string]bool{
 	"in": true, "and": true, "or": true, "not": true, "matches": true,
@@ -556,6 +580,8 @@ func (h *highlighter) word(text string, i, j, at int) int {
 		h.add(at+i, at+j, Function)
 	case h.params[w]:
 		h.add(at+i, at+j, Param)
+	case h.bound[w]:
+		h.add(at+i, at+j, It)
 	}
 	return j
 }

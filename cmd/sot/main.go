@@ -67,8 +67,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return errors.New(usage)
 		}
 		env := op.Env{Stdout: stdout, Stderr: stderr, Prompts: op.PromptPreview}
-		if _, err := newEngine(args[1], env).LoadFile(args[1]); err != nil {
+		p, err := newEngine(args[1], env).LoadFile(args[1])
+		if err != nil {
 			return err
+		}
+		for _, n := range p.Notes {
+			fmt.Fprintf(stdout, "note: %s: %s\n", args[1], n)
 		}
 		fmt.Fprintln(stdout, "ok")
 		return nil

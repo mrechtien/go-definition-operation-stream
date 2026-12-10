@@ -18,11 +18,11 @@ import (
 
 // Expr is a compiled expression, see https://expr-lang.org for the language.
 type Expr struct {
-	src    string
-	prog   *vm.Program
-	reqs   []string // ctx entries the expression requires
-	defs   []string // the constants it requires
-	params []string // the params it reads
+	src   string
+	prog  *vm.Program
+	reqs  []string // ctx entries the expression requires
+	defs  []string // the constants it requires
+	names []string // the names it reads by themselves: params, sidechain names
 }
 
 // functions available in every expression, on top of expr's builtins.
@@ -119,8 +119,9 @@ func CompileFormat(args string, params ...string) (*Expr, error) {
 }
 
 // Compile parses and compiles src. Besides functions and names declared
-// with let, it may only refer to `it`, `ctx`, `def` and params: the params
-// of the declared operation whose body it is in, read by their bare names.
+// with let, it may only refer to `it`, `ctx`, `def` and the names given,
+// read by themselves: the params of the declared operation whose body it is
+// in, and the names sidechains bind.
 // A "double-quoted" string may hold {{ expression }} parts, replaced by
 // their values in text form.
 func Compile(src string, params ...string) (*Expr, error) {
@@ -149,11 +150,11 @@ func Compile(src string, params ...string) (*Expr, error) {
 			return nil, fmt.Errorf("%q: unknown name %q: constants are read as %s.<name> now", src, name, Defs)
 		}
 		if len(params) > 0 {
-			return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name>, def.<name> or a param (%s)", src, name, strings.Join(params, ", "))
+			return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name>, def.<name> or a name known here (%s)", src, name, strings.Join(params, ", "))
 		}
 		return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name> or def.<name>", src, name)
 	}
-	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs, params: read}, nil
+	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs, names: read}, nil
 }
 
 // MustCompile is Compile for expressions known to be valid.
@@ -170,9 +171,8 @@ func (e *Expr) String() string { return e.src }
 
 // Env returns every name visible to an expression evaluated for it.
 func Env(ctx context.Context, it stream.Item) map[string]any {
-	env := map[string]any{}
-	maps.Copy(env, ParamsOf(ctx))
-	env[It], env[Ctx], env[Defs] = it.Value, CtxOf(ctx).Map(), DefsOf(ctx)
+	env := NamesOf(ctx, it)
+	env[It], env[Ctx], env[Defs] = ItOf(ctx, it), CtxOf(ctx).Map(), DefsOf(ctx)
 	return env
 }
 
@@ -218,20 +218,20 @@ func (e *Expr) EvalOn(ctx context.Context, it stream.Item, x any) (any, error) {
 	return e.run(ctx, it, CtxOf(ctx).Map(), map[string]any{subject: x})
 }
 
-// run evaluates the expression; given holds values of params that are not
-// in ctx's params, such as a predicate's subject.
+// run evaluates the expression; given holds values of names that the item
+// and ctx do not have, such as a predicate's subject.
 func (e *Expr) run(ctx context.Context, it stream.Item, c, given map[string]any) (any, error) {
 	defs := DefsOf(ctx)
-	env := map[string]any{It: it.Value, Ctx: c, Defs: defs}
-	if len(e.params) > 0 {
-		params := ParamsOf(ctx)
-		for _, name := range e.params {
+	env := map[string]any{It: ItOf(ctx, it), Ctx: c, Defs: defs}
+	if len(e.names) > 0 {
+		names := NamesOf(ctx, it)
+		for _, name := range e.names {
 			v, ok := given[name]
 			if !ok {
-				v, ok = params[name]
+				v, ok = names[name]
 			}
 			if !ok {
-				return nil, fmt.Errorf("%q: param %s has no value here", e.src, name)
+				return nil, fmt.Errorf("%q: %s has no value here", e.src, name)
 			}
 			env[name] = v
 		}

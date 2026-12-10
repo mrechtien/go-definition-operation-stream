@@ -242,3 +242,11 @@ func TestReplEditKeepsThePoint(t *testing.T) {
 		t.Errorf("after cancel: editing %v, point %d", r.editing, r.s.Point())
 	}
 }
+
+func TestReplShowsNames(t *testing.T) {
+	r := newTestRepl(t)
+	out := drive(t, r, "values: 1; 2", "sidechain: d", "    map: it * 10")
+	if !strings.Contains(out, "  = 1    with d=10\n  = 2    with d=20\n") {
+		t.Errorf("the preview shows what a sidechain bound:\n%s", out)
+	}
+}

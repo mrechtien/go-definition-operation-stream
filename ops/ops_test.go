@@ -339,7 +339,7 @@ func TestDefErrors(t *testing.T) {
 func TestCustomCommand(t *testing.T) {
 	reg := ops.Registry()
 	reg.MustRegister(op.Def{
-		Name: "repeat", Kind: op.Intermediate, Usage: "<word>", Doc: "emit each item once per letter of the word",
+		Name: "repeat", Kind: op.Intermediate, Usage: "<word>", Many: op.Always, Doc: "emit each item once per letter of the word",
 		Build: func(arg op.Arg, _ op.Env) (stream.Stage, error) {
 			n := len(arg.Elements()[0])
 			return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
