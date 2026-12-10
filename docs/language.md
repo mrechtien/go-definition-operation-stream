@@ -801,6 +801,27 @@ fromJSON: {"users": [{"name": "ann", "age": 31}, {"name": "bob", "age": 27}]}
 select: .users[-1].name
 ```
 
+**Asserting.** `assert` checks each item: when its `predicate` is true, the
+item passes on unchanged; when it is false, the run stops with the
+`message`, which names the step's line:
+
+```
+http: url = def.api + "/health"; response = "full"
+assert: predicate = it.status == 200; message = "health check: status {{it.status}}"
+```
+
+```
+defops: line 2: assert: health check: status 503
+```
+
+- Both params are required. The predicate is an expression that must give
+  `true` or `false`; the message is worked out per item, so it can tell
+  which item failed.
+- The run stops as any error stops it: commands are cancelled, lanes end,
+  and `defops run` exits with 1. Items that passed before went on already;
+  put `assert` before the steps that must not see a run that fails.
+- An assertion counts in sub-chains, lanes and declared operations alike.
+
 **Pausing and repeating.** `pause` waits before passing each item on:
 `pause: 1000` for one second, `pause: 50..100` for a random 50 to 100
 milliseconds (both inclusive).

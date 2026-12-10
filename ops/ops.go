@@ -25,6 +25,7 @@ func Builtins() []op.Def {
 	defs = append(defs, intermediates()...)
 	defs = append(defs, httpOps()...)
 	defs = append(defs, flow()...)
+	defs = append(defs, asserts()...)
 	defs = append(defs, prompts()...)
 	defs = append(defs, writes()...)
 	defs = append(defs, parallelOps()...)

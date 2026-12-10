@@ -67,6 +67,19 @@ Takes values: literals or constants (def.\<name>), split at ;.
 
 ## Intermediate
 
+### assert
+
+`assert: predicate = <expr>; message = "<text>"`
+
+Check each item: if the predicate is true, the item passes on unchanged; if not, the run stops with the message.
+
+Takes params, name = \<value>.
+
+| Param | Is |
+|---|---|
+| `predicate` | true or false · required · an expression that must be true for the item: it.status == 200 |
+| `message` | a string · required · what the run stops with, per item: "status {{it.status}} for {{it.url}}" |
+
 ### distinct
 
 `distinct: [key expr]`
