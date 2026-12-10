@@ -27,6 +27,11 @@ func TestSidechain(t *testing.T) {
 		{"ctx stays inside", "set: ctx.n = 0\nvalues: 1\nsidechain: d\n    set: ctx.n = 9\n    map: ctx.n\nmap: [ctx.n, d]", "[0,9]"},
 		{"stops early", "values: 1\nsidechain: d\n    values: 1; 2; 3\nlimit: 2\nmap: d", "1|2"},
 		{"at the end of a level", "values: 1\nsidechain: d\n    map: 2", "1"},
+		{"in a param", "values: 1\nsidechain: d\n    map: 2\nassert: predicate = d == 2; message = \"d is {{d}}\"\nmap: d", "2"},
+		{"in a declared operation's param", "ops:\n    f: m\n        map: m\nvalues: 1\nsidechain: d\n    map: 2\nops.f: m = d * 10", "20"},
+		{"in a param's default, worked out by the caller", "ops:\n    f: m = d + 1\n        map: m\nvalues: 1\nsidechain: d\n    map: 2\nops.f", "3"},
+		{"in an operation line in a param", "ops:\n    f: m\n        map: m\nvalues: 1\nsidechain: d\n    map: 2\nops.f: m = map: d + it", "3"},
+		{"in a param inside the sidechain", "values: 1\nsidechain: d\n    map: 2\n    assert: predicate = d == 2; message = \"d\"\nmap: d", "2"},
 	}
 	for _, c := range cases {
 		got, err := run(t, ops.Registry(), c.src, nil)
@@ -36,30 +41,32 @@ func TestSidechain(t *testing.T) {
 	}
 
 	errs := map[string]string{
-		"no name":                 "values: 1\nsidechain\n    map: 1",
-		"no body":                 "values: 1\nsidechain: d\nmap: d",
-		"reserved":                "values: 1\nsidechain: len\n    map: 1",
-		"it":                      "values: 1\nsidechain: it\n    map: 1",
-		"twice":                   "values: 1\nsidechain: d\n    map: 1\nsidechain: d\n    map: 2",
-		"a param's":               "ops:\n    f: d\n        sidechain: d\n            map: 1\nvalues: 1\nops.f: d = 1",
-		"an environment var":      "values: 1\nsidechain: HOME\n    map: 1",
-		"not before it":           "values: 1\nmap: d\nsidechain: d\n    map: 1",
-		"not out of its level":    "values: 1\nmap: it\n    sidechain: d\n        map: 2\nmap: d",
-		"ended by an aggregation": "values: 1; 2\nsidechain: d\n    map: d\ncount\nmap: d",
-		"not in a declared body":  "ops:\n    f\n        map: d\nvalues: 1\nsidechain: d\n    map: 2\nops.f",
+		"no name":                             "values: 1\nsidechain\n    map: 1",
+		"no body":                             "values: 1\nsidechain: d\nmap: d",
+		"reserved":                            "values: 1\nsidechain: len\n    map: 1",
+		"it":                                  "values: 1\nsidechain: it\n    map: 1",
+		"twice":                               "values: 1\nsidechain: d\n    map: 1\nsidechain: d\n    map: 2",
+		"a param's":                           "ops:\n    f: d\n        sidechain: d\n            map: 1\nvalues: 1\nops.f: d = 1",
+		"an environment var":                  "values: 1\nsidechain: HOME\n    map: 1",
+		"not before it":                       "values: 1\nmap: d\nsidechain: d\n    map: 1",
+		"not out of its level":                "values: 1\nmap: it\n    sidechain: d\n        map: 2\nmap: d",
+		"ended by an aggregation":             "values: 1; 2\nsidechain: d\n    map: d\ncount\nmap: d",
+		"not in a declared body":              "ops:\n    f\n        map: d\nvalues: 1\nsidechain: d\n    map: 2\nops.f",
+		"not in a param after an aggregation": "values: 1\nsidechain: d\n    map: 2\ncount\nassert: predicate = d > 0; message = \"m\"",
 	}
 	want := map[string]string{
-		"no name":                 "expects a name",
-		"no body":                 "expects steps indented below it",
-		"reserved":                `"len" is reserved`,
-		"it":                      `"it" is reserved`,
-		"twice":                   "d is known here already",
-		"a param's":               "d is known here already",
-		"an environment var":      "HOME is an environment variable",
-		"not before it":           `unknown name "d"`,
-		"not out of its level":    `unknown name "d"`,
-		"ended by an aggregation": `unknown name "d"`,
-		"not in a declared body":  `unknown name "d"`,
+		"no name":                             "expects a name",
+		"no body":                             "expects steps indented below it",
+		"reserved":                            `"len" is reserved`,
+		"it":                                  `"it" is reserved`,
+		"twice":                               "d is known here already",
+		"a param's":                           "d is known here already",
+		"an environment var":                  "HOME is an environment variable",
+		"not before it":                       `unknown name "d"`,
+		"not out of its level":                `unknown name "d"`,
+		"ended by an aggregation":             `unknown name "d"`,
+		"not in a declared body":              `unknown name "d"`,
+		"not in a param after an aggregation": `unknown name "d"`,
 	}
 	for name, src := range errs {
 		_, err := run(t, ops.Registry(), src, nil)

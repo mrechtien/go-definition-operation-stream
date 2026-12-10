@@ -104,13 +104,13 @@ func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 		if isOp {
 			return nil, fmt.Errorf("param %s: expected %s, such as # > 0, not an operation line", p.Name, p.Type)
 		}
-		if v.pred, err = eval.CompilePredicate(text, c.scope...); err != nil {
+		if v.pred, err = eval.CompilePredicate(text, c.visible()...); err != nil {
 			return nil, fmt.Errorf("param %s: %w", p.Name, err)
 		}
 		return v, nil
 	}
 	if !isOp {
-		if v.expr, err = eval.Compile(text, c.scope...); err != nil {
+		if v.expr, err = eval.Compile(text, c.visible()...); err != nil {
 			return nil, fmt.Errorf("param %s: %w", p.Name, err)
 		}
 		if lit, ok := v.expr.Literal(); ok {

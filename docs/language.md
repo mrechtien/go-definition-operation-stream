@@ -239,6 +239,7 @@ A value is one of:
   error. A
   command there has effects like any other: previews ask first.
 - **an expression,** evaluated per item, which sees `it`, `ctx` and `def`,
+  the names sidechains bound before the step (see [Sidechains](#sidechains)),
   and in the body of a declared operation its params.
 
 A `;` starts a new param only when `name =` follows it, so an operation line
@@ -515,8 +516,9 @@ print: "{{it.name}}: {{size / 1000000}} MB"
 
 - **An event is `it` plus names.** `it` is the default name of what flows.
   A sidechain adds a name to each event that passes it; the steps after it
-  read the name by itself, like a param (`size`, `$size` in a shell line).
-  `it` is unchanged.
+  read the name by itself, like a param (`size`, `$size` in a shell line),
+  in their expressions and in the params they take: `assert: predicate =
+  size > 0`, `ops.report: bytes = size`. `it` is unchanged.
 - **Inside, what flows has the sidechain's name.** The steps indented below
   it start with the item's value and read what flows as `size`; `it` stays
   the item they run for, at every step. So `exec` above gets the item on
