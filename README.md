@@ -260,7 +260,8 @@ exec: curl -sf "$def_api/users/$it" | jq .name
 - [docs/editor.md](docs/editor.md): the full-screen editor, `defops edit`.
 - [examples/](examples/): runnable files, from the basics to shell commands,
   declared operations, collections, JSON and YAML, repetition, parallel
-  lanes, includes and HTTP. `make examples` runs the ones that work offline.
+  lanes, includes, HTTP and data piped in on stdin. `make examples` runs the
+  ones that work offline.
 - [examples/sketches/](examples/sketches/): earlier ideas, rewritten in
   today's syntax. They are checked but not run, since their hosts are made
   up.

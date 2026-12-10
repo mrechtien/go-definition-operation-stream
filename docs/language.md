@@ -164,6 +164,19 @@ read: lines = true
 
 Split this way, a file is read part by part, so `limit` stops reading early.
 
+**Reading what is piped in.** On Linux and macOS, `/dev/stdin` is a path
+like any other, so a chain can work on what is piped into `defops run`:
+
+```
+def:
+    input="/dev/stdin"
+read: path = def.input; lines = true
+```
+
+`cat data.csv | defops run chain.dos` reads it line by line, and
+`-def input=data.csv` reads a file instead, on any system. See
+`examples/13-stdin.dos`.
+
 **Writing files.** `write` is `read`'s counterpart, with the same params.
 It writes each item's value as text (lists and maps as JSON; `toYAML`
 before it for YAML), and the item passes on unchanged:

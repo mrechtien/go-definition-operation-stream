@@ -17,9 +17,12 @@ COVER   ?= coverage.out
 BUILD_ENV   := CGO_ENABLED=0
 BUILD_FLAGS ?= -trimpath
 
-# examples that run offline, and the one that needs the network
-EXAMPLES     := $(filter-out examples/05-curl-json.dos examples/11-http.dos,$(wildcard examples/*.dos))
-NET_EXAMPLES := examples/05-curl-json.dos examples/11-http.dos
+# examples that run offline, the ones that need the network, and the one
+# that reads what is piped in, with the data it gets
+NET_EXAMPLES   := examples/05-curl-json.dos examples/11-http.dos
+STDIN_EXAMPLE  := examples/13-stdin.dos
+STDIN_DATA     := examples/data/scores.csv
+EXAMPLES       := $(filter-out $(NET_EXAMPLES) $(STDIN_EXAMPLE),$(wildcard examples/*.dos))
 
 .DEFAULT_GOAL := help
 .PHONY: help build install run edit check-file ops docs examples examples-net test \
@@ -59,8 +62,10 @@ ops:
 examples: build
 	@for f in $(EXAMPLES); do \
 		echo "== $$f"; \
-		$(DEFOPS) run $$f || exit 1; \
+		$(DEFOPS) run $$f < /dev/null || exit 1; \
 	done
+	@echo "== $(STDIN_EXAMPLE) < $(STDIN_DATA)"
+	@$(DEFOPS) run $(STDIN_EXAMPLE) < $(STDIN_DATA)
 
 ## examples-net: run the examples that need network access
 examples-net: build

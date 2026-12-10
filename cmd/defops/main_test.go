@@ -46,6 +46,7 @@ func TestExamples(t *testing.T) {
 		{[]string{"run", "../../examples/09-parallel.dos"}, "half 102\nsum 204"},
 		{[]string{"run", "../../examples/12-overview.dos"}, "<hello, ada!>, <hello, linus!>"},
 		{[]string{"run", "../../examples/12-overview.dos", "-def", "greeting=hi"}, "<hi, ada!>, <hi, linus!>"},
+		{[]string{"run", "../../examples/13-stdin.dos", "-def", "input=data/scores.csv"}, "ada: 91 (passed)\nlinus: 47 (failed)\ngrace: 78 (passed)\nken: 50 (passed)\n3 passed, 1 failed"},
 	}
 	for _, c := range cases {
 		got, err := defops(t, c.args...)
