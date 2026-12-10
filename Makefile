@@ -14,7 +14,7 @@ EXAMPLES     := $(filter-out examples/05-curl-json.dos examples/11-http.dos,$(wi
 NET_EXAMPLES := examples/05-curl-json.dos examples/11-http.dos
 
 .DEFAULT_GOAL := help
-.PHONY: help build install run edit check-file ops examples examples-net test \
+.PHONY: help build install run edit check-file ops docs examples examples-net test \
 	test-race cover cover-html vet fmt fmt-check tidy verify clean
 
 ## help: list the targets
@@ -77,6 +77,10 @@ cover:
 ## cover-html: open the coverage report in a browser
 cover-html: cover
 	$(GO) tool cover -html=$(COVER)
+
+## docs: write docs/operations.md from the operations' definitions
+docs:
+	$(GO) run ./cmd/defops ops -md > docs/operations.md
 
 ## vet: run go vet
 vet:

@@ -5,7 +5,7 @@
 //	defops cli   <file> [-def name=value ...]
 //	defops check <file>
 //	defops edit  [file]
-//	defops ops
+//	defops ops [-md]
 package main
 
 import (
@@ -34,7 +34,8 @@ const usage = `usage:
   defops check <file>                         validate a file without running it
   defops edit  [file]                         edit a chain in a full-screen editor,
                                            with completion and live previews
-  defops ops                                  list the builtin operations
+  defops ops [-md]                            list the builtin operations;
+                                           -md as the Markdown of docs/operations.md
   defops help                                 show this
 `
 
@@ -76,7 +77,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "edit":
 		return editCmd(args[1:], os.Stdin, stdout, stderr)
 	case "ops":
-		listOps(ops.Registry(), stdout)
+		switch {
+		case len(args) == 1:
+			listOps(ops.Registry(), stdout)
+		case len(args) == 2 && args[1] == "-md":
+			markdownOps(ops.Registry(), stdout)
+		default:
+			return errors.New(usage)
+		}
 		return nil
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
@@ -198,4 +206,84 @@ func listOps(reg *op.Registry, w io.Writer) {
 		}
 	}
 	tw.Flush()
+}
+
+// opsDocHeader opens docs/operations.md.
+const opsDocHeader = `# DefOpS operations
+
+The builtin operations, as ` + "`defops ops`" + ` lists them. This file is generated
+from their definitions by ` + "`make docs`" + ` (` + "`defops ops -md`" + `): change the
+definitions, not this file. [language.md](language.md) tells how they work
+together.
+`
+
+// markdownOps writes the operations as Markdown: a section per kind, and
+// one per operation with what it takes, what it does and its params.
+func markdownOps(reg *op.Registry, w io.Writer) {
+	fmt.Fprint(w, opsDocHeader)
+	kind := op.Kind(-1)
+	for _, d := range reg.Defs() {
+		if d.Kind != kind {
+			kind = d.Kind
+			name := kind.String()
+			fmt.Fprintf(w, "\n## %s\n", strings.ToUpper(name[:1])+name[1:])
+		}
+		fmt.Fprintf(w, "\n### %s\n\n", d.Name)
+		usage := d.Name
+		if d.Usage != "" {
+			usage += ": " + d.Usage
+		}
+		fmt.Fprintf(w, "`%s`\n\n%s.\n", usage, mdText(upperFirst(d.Doc)))
+		var facts []string
+		if d.Usage != "" {
+			facts = append(facts, "takes "+inputDoc(d.Input))
+		}
+		if d.Nested {
+			facts = append(facts, "takes the steps indented below it")
+		}
+		if d.Stateful {
+			facts = append(facts, "stateful: it needs more than the current item")
+		}
+		if d.ShortCircuit {
+			facts = append(facts, "short-circuit: it may stop the steps before it early")
+		}
+		if d.Effects {
+			facts = append(facts, "has effects: previews ask before running it")
+		}
+		if len(facts) > 0 {
+			fmt.Fprintf(w, "\n%s.\n", mdText(upperFirst(strings.Join(facts, "; "))))
+		}
+		if len(d.Params) > 0 {
+			fmt.Fprint(w, "\n| Param | Is |\n|---|---|\n")
+			for _, p := range d.Params {
+				fmt.Fprintf(w, "| `%s` | %s |\n", p.Name, strings.ReplaceAll(mdText(p.Describe()), "|", "\\|"))
+			}
+		}
+	}
+}
+
+// inputDoc tells how an operation with Input in reads its text.
+func inputDoc(in op.Input) string {
+	switch in {
+	case op.Values:
+		return "values: literals or constants (def.<name>), split at ;"
+	case op.Raw:
+		return "raw text, taken as written"
+	case op.Expression:
+		return "an expression, evaluated per item"
+	case op.Named:
+		return "params, name = <value>"
+	}
+	return in.String()
+}
+
+// mdText escapes what Markdown would take for markup in plain text: a <
+// would open an HTML tag.
+func mdText(s string) string { return strings.ReplaceAll(s, "<", "\\<") }
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

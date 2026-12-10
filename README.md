@@ -253,8 +253,11 @@ exec: curl -sf "$def_api/users/$it" | jq .name
 ## Learn more
 
 - [docs/language.md](docs/language.md): the whole language: values,
-  params, templates, `ctx` and sub-chains, all operations, HTTP, structured
-  data and selectors, parallel lanes, the editor and the architecture.
+  params, templates, `ctx` and sub-chains, HTTP, structured data and
+  selectors, parallel lanes and branches, and the architecture.
+- [docs/operations.md](docs/operations.md): every operation, what it takes
+  and its params, generated from their definitions (`make docs`).
+- [docs/editor.md](docs/editor.md): the full-screen editor, `defops edit`.
 - [examples/](examples/): runnable files, from the basics to shell commands,
   declared operations, collections, JSON and YAML, repetition, parallel
   lanes, includes and HTTP. `make examples` runs the ones that work offline.

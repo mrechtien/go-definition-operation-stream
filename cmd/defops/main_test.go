@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,21 @@ func TestErrors(t *testing.T) {
 		if _, err := defops(t, args...); err == nil {
 			t.Errorf("defops %v: expected an error", args)
 		}
+	}
+}
+
+// TestOperationsDoc keeps docs/operations.md in step with the operations'
+// definitions: make docs writes it.
+func TestOperationsDoc(t *testing.T) {
+	want, err := defops(t, "ops", "-md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../../docs/operations.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != want {
+		t.Error("docs/operations.md is out of date: run make docs")
 	}
 }
