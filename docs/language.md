@@ -79,8 +79,7 @@ Values come in three forms:
 3. **Block:** a value spanning several lines, between `'''` lines. It can be
    an operation's only value, or one of the `- ` values. The content's common
    indentation is removed; `#` and `-` lines inside are content, and so are
-   double quotes, so JSON can be written as it is. (Blocks used to be written
-   between `"""` lines; that form is refused with a hint now.)
+   double quotes, so JSON can be written as it is.
 
    ```
    exec: '''
@@ -280,8 +279,7 @@ ops:
   quotes are optional. Steps read a constant as `def.<name>` (in a shell line,
   `$def_<name>`), everywhere: in the chain, in sub-chains and in declared
   operations.
-  Constants are read-only, and they are not in `ctx`. (`defs:` and
-  `defs.<name>` are the old spelling; they are refused with a hint.)
+  Constants are read-only, and they are not in `ctx`.
 - `ops` declares reusable operations. `ops:` stands alone, once per document;
   each operation is declared on a line indented below it, `name: param1;
   param2` (or `name` without params), with its body indented below that.

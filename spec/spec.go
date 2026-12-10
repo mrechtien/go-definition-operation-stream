@@ -66,17 +66,6 @@ func CalledDef(op string) (string, bool) {
 	return name, ok && ValidWord(name)
 }
 
-// oldKeywordConsts is how def: was written before; it is refused with a
-// hint.
-const oldKeywordConsts = "defs"
-
-func oldKeyword(name string, num int) error {
-	if name == oldKeywordConsts {
-		return fmt.Errorf("line %d: defs: is written def: now (and a constant, defs.<name>, def.<name>)", num)
-	}
-	return nil
-}
-
 // OpensBlock reports whether a constant's value, name=value, is an
 // operation line that opens a multi-line value (three single quotes).
 func OpensBlock(value string) bool {
@@ -99,14 +88,6 @@ func ValidOperation(s string) bool {
 }
 
 const blockQuote = `'''`
-
-// oldBlockQuote is how blocks were written before; it is refused with a
-// hint, so it is not taken as a value.
-const oldBlockQuote = `"""`
-
-func oldBlock(num int) error {
-	return fmt.Errorf(`line %d: a block is written between %s lines (%s is no longer used)`, num, blockQuote, oldBlockQuote)
-}
 
 // Document is a parsed file.
 type Document struct {
@@ -524,9 +505,6 @@ func ParseDraft(src string) (*Document, Pending, error) {
 				return nil, Pending{}, fmt.Errorf("line %d: def: one name=value per line, indented below it, without -", num)
 			}
 			value := strings.TrimSpace(text[1:])
-			if value == oldBlockQuote {
-				return nil, Pending{}, oldBlock(num)
-			}
 			if value == blockQuote {
 				open = &block{owner: last, start: num, konst: -1}
 			} else if value != "" {
@@ -638,9 +616,6 @@ func dedent(lines []string) string {
 func parseOperation(text string, num int) (s Step, opensBlock bool, err error) {
 	name, rest, hasValues := strings.Cut(text, ":")
 	name = strings.TrimSpace(name)
-	if err := oldKeyword(name, num); err != nil {
-		return Step{}, false, err
-	}
 	if !ValidOperation(name) {
 		if !hasValues {
 			return Step{}, false, fmt.Errorf("line %d: expected `operation: values`, got %q", num, text)
@@ -648,9 +623,6 @@ func parseOperation(text string, num int) (s Step, opensBlock bool, err error) {
 		return Step{}, false, fmt.Errorf("line %d: invalid operation name %q", num, name)
 	}
 	s = Step{Op: name, Line: num}
-	if strings.TrimSpace(rest) == oldBlockQuote {
-		return Step{}, false, oldBlock(num)
-	}
 	if strings.TrimSpace(rest) == blockQuote {
 		s.Block = true
 		return s, true, nil

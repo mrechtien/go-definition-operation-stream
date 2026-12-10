@@ -117,9 +117,6 @@ values:
 	if err != nil || !reflect.DeepEqual(doc.Steps[0].Values, []string{"{\"a\": \"\"}\n\"\"\""}) {
 		t.Fatalf("got %v, %v", doc, err)
 	}
-	if _, err := Parse("exec: \"\"\"\n"); err == nil || !strings.Contains(err.Error(), "no longer used") {
-		t.Errorf("the old form says what changed: %v", err)
-	}
 }
 
 func TestDeclarations(t *testing.T) {
@@ -207,12 +204,6 @@ func TestBlockSpans(t *testing.T) {
 	}
 }
 
-func TestOldKeyword(t *testing.T) {
-	src := "defs:\n    n=1\nvalues: 1"
-	if _, err := Parse(src); err == nil || !strings.Contains(err.Error(), "line 1: defs: is written def: now") {
-		t.Errorf("%q: %v", src, err)
-	}
-}
 
 func TestConstValues(t *testing.T) {
 	doc, err := Parse("def:\n    n=123\n    f=1,234.5\n    neg=-0.5\n    s=\"a b\"\n    yes=true\n    no=false\n    l=[1, 2]\n    home=$HOME\n\n    now=exec: date +%Y\nvalues: 1")
