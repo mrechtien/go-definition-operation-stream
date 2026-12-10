@@ -14,5 +14,5 @@ print: "found %d", it
 map: it * it
 # short-circuit: take 4 items, then stop the range
 limit: 4
-# terminal: 9 + 36 + 81 + 144 = 270
+# aggregate: 9 + 36 + 81 + 144 = 270
 sum

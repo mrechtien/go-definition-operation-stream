@@ -30,8 +30,9 @@ const (
 	// Intermediate transforms the stream item by item (or, if Stateful, after
 	// seeing several items) and passes items on.
 	Intermediate
-	// Terminal consumes the stream and emits at most one result item.
-	Terminal
+	// Aggregate consumes the stream and emits at most one result item,
+	// which the steps after it work on.
+	Aggregate
 )
 
 func (k Kind) String() string {
@@ -40,8 +41,8 @@ func (k Kind) String() string {
 		return "initiating"
 	case Intermediate:
 		return "intermediate"
-	case Terminal:
-		return "terminal"
+	case Aggregate:
+		return "aggregate"
 	}
 	return fmt.Sprintf("kind(%d)", int(k))
 }

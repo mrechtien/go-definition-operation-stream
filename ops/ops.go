@@ -3,7 +3,7 @@
 //
 //   - sources gather or generate data (range, values, read, exec)
 //   - intermediate operations filter, map and reshape items
-//   - terminal operations aggregate the stream into one result
+//   - aggregate operations fold the stream into one result
 //
 // Operations marked short-circuit stop the upstream as soon as their outcome
 // is known.
@@ -30,7 +30,7 @@ func Builtins() []op.Def {
 	defs = append(defs, prompts()...)
 	defs = append(defs, writes()...)
 	defs = append(defs, parallelOps()...)
-	defs = append(defs, terminals()...)
+	defs = append(defs, aggregates()...)
 	return defs
 }
 

@@ -15,7 +15,7 @@
 //   - A sidechain binds a name to what its steps emit for an item. The
 //     name travels with the item (stream.Names) to the steps after it on
 //     its level and below, never out of the level, nor into a declared
-//     operation. A terminal step ends the names of its level: its result
+//     operation. An aggregate step ends the names of its level: its result
 //     stands for many items.
 package engine
 
@@ -421,8 +421,8 @@ type compiler struct {
 
 // stepInfo is what a step means for the level it is on.
 type stepInfo struct {
-	// terminal steps end the names bound on the level
-	terminal bool
+	// aggregate steps end the names bound on the level
+	aggregate bool
 	// binds is the name a sidechain binds, or ""
 	binds string
 	// many is set if the step may emit several items per item: the step
@@ -477,7 +477,7 @@ func (c *compiler) level(steps []spec.Step, perItem bool) (stream.Stage, error) 
 		info := c.last
 		stages = append(stages, located(st, s))
 		switch {
-		case info.terminal:
+		case info.aggregate:
 			many = nil
 			c.names = slices.Clone(c.names[:c.base])
 		case many == nil:
@@ -604,7 +604,7 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	if c.hook != nil {
 		st = c.hook(def, s, def.Effects && def.ReadOnly != nil && def.ReadOnly(a), st)
 	}
-	info := stepInfo{terminal: def.Kind == op.Terminal}
+	info := stepInfo{aggregate: def.Kind == op.Aggregate}
 	switch {
 	case def.Many != nil && def.Many(a):
 		info.many = &s

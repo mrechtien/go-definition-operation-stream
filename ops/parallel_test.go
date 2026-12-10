@@ -16,7 +16,7 @@ import (
 func TestParallel(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"lanes", "range: 1..100\nparallel: lanes = 4\nmap: it * 2\ngather\nsum", "10100"},
-		{"a terminal runs per lane", "range: 1..100\nparallel: lanes = 4\ncount\ngather\nsum", "100"},
+		{"an aggregate runs per lane", "range: 1..100\nparallel: lanes = 4\ncount\ngather\nsum", "100"},
 		{"one result per lane", "range: 1..100\nparallel: lanes = 4\ncount\ngather\ncount", "4"},
 		{"without gather, up to the end", "range: 1..10\nparallel: lanes = 3\nmap: it * 10\ngather\nsort", "10|20|30|40|50|60|70|80|90|100"},
 		{"implicit gather", "range: 1..5\nparallel: lanes = 3\nmap: -it", ""},

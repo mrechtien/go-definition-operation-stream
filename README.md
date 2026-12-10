@@ -66,7 +66,7 @@ this shape:
  filter               filter, distinct, skip, limit           drop the items not wanted
          │
          ▼
- terminal             sum, count, collect, join, groupBy      one result at the end
+ aggregate            sum, count, collect, join, groupBy      one result at the end
 ```
 
 The middle stages are all intermediate steps: they can repeat and come in

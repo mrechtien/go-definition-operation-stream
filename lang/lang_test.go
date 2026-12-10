@@ -844,7 +844,7 @@ func TestCompleteSidechainNames(t *testing.T) {
 	if got := candidates(complete(s, "exec: echo $p")); !reflect.DeepEqual(got, []string{"parts"}) {
 		t.Errorf("a shell line: %v", got)
 	}
-	// a terminal step ends them
+	// an aggregate step ends them
 	s = newSession(t, "values: 1", "sidechain: size", "    map: 2", "count")
 	if got := candidates(complete(s, "map: s")); len(got) != 0 {
 		t.Errorf("after count: %v", got)

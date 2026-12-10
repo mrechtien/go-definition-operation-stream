@@ -11,27 +11,27 @@ import (
 	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
-// Terminal operations consume the stream and emit at most one item. Results
+// Aggregate operations consume the stream and emit at most one item. Results
 // computed from many items (count, sum, ...) carry no item vars; results that
 // are one of the items (first, min, max) keep that item's vars. Steps may
-// follow a terminal operation and work on its result.
-func terminals() []op.Def {
+// follow an aggregate operation and work on its result.
+func aggregates() []op.Def {
 	E, V := op.Expression, op.Values
 	return []op.Def{
-		{Name: "count", Kind: op.Terminal, Arity: op.NoValues, Doc: "the number of items", Build: buildCount},
-		{Name: "sum", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "[expr]", Doc: "the sum of the values (or of the expression)", Build: buildSum},
-		{Name: "min", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "[key expr]", Doc: "the item with the smallest value (or key)", Build: buildMinMax(-1)},
-		{Name: "max", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "[key expr]", Doc: "the item with the largest value (or key)", Build: buildMinMax(1)},
-		{Name: "collect", Kind: op.Terminal, Arity: op.NoValues, Doc: "all values as one list", Build: buildCollect},
-		{Name: "join", Kind: op.Terminal, Arity: op.OneValue, Input: V, Usage: "[separator]", Doc: `all values as text, joined by the separator (default ", ")`, Build: buildJoin},
-		{Name: "groupBy", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "<key expr>", Doc: "a map from key to the list of values with that key", Build: buildGroupBy},
-		{Name: "reduce", Kind: op.Terminal, Arity: op.OneValue, Input: E, Usage: "<expr>", Doc: "fold the values, starting with the first; the expression sees the result so far as ctx.acc", Build: buildReduce},
-		{Name: "discard", Kind: op.Terminal, Arity: op.NoValues, Doc: "consume all items and emit nothing", Build: buildDiscard},
+		{Name: "count", Kind: op.Aggregate, Arity: op.NoValues, Doc: "the number of items", Build: buildCount},
+		{Name: "sum", Kind: op.Aggregate, Arity: op.OneValue, Input: E, Usage: "[expr]", Doc: "the sum of the values (or of the expression)", Build: buildSum},
+		{Name: "min", Kind: op.Aggregate, Arity: op.OneValue, Input: E, Usage: "[key expr]", Doc: "the item with the smallest value (or key)", Build: buildMinMax(-1)},
+		{Name: "max", Kind: op.Aggregate, Arity: op.OneValue, Input: E, Usage: "[key expr]", Doc: "the item with the largest value (or key)", Build: buildMinMax(1)},
+		{Name: "collect", Kind: op.Aggregate, Arity: op.NoValues, Doc: "all values as one list", Build: buildCollect},
+		{Name: "join", Kind: op.Aggregate, Arity: op.OneValue, Input: V, Usage: "[separator]", Doc: `all values as text, joined by the separator (default ", ")`, Build: buildJoin},
+		{Name: "groupBy", Kind: op.Aggregate, Arity: op.OneValue, Input: E, Usage: "<key expr>", Doc: "a map from key to the list of values with that key", Build: buildGroupBy},
+		{Name: "reduce", Kind: op.Aggregate, Arity: op.OneValue, Input: E, Usage: "<expr>", Doc: "fold the values, starting with the first; the expression sees the result so far as ctx.acc", Build: buildReduce},
+		{Name: "discard", Kind: op.Aggregate, Arity: op.NoValues, Doc: "consume all items and emit nothing", Build: buildDiscard},
 		// short-circuiting
-		{Name: "first", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "[expr]", Doc: "the first item (for which the expression is true)", Build: buildFirst},
-		{Name: "anyMatch", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for some item", Build: buildMatch(true, true)},
-		{Name: "allMatch", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for every item", Build: buildMatch(false, false)},
-		{Name: "noneMatch", Kind: op.Terminal, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for no item", Build: buildMatch(true, false)},
+		{Name: "first", Kind: op.Aggregate, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "[expr]", Doc: "the first item (for which the expression is true)", Build: buildFirst},
+		{Name: "anyMatch", Kind: op.Aggregate, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for some item", Build: buildMatch(true, true)},
+		{Name: "allMatch", Kind: op.Aggregate, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for every item", Build: buildMatch(false, false)},
+		{Name: "noneMatch", Kind: op.Aggregate, Arity: op.OneValue, Input: E, ShortCircuit: true, Usage: "<expr>", Doc: "true if the expression holds for no item", Build: buildMatch(true, false)},
 	}
 }
 

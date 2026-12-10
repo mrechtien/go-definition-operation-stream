@@ -38,7 +38,7 @@ type Candidate struct {
 }
 
 // Groups of candidates. Operations are grouped by their kind (initiating,
-// intermediate, terminal).
+// intermediate, aggregate).
 const (
 	GroupDefs     = "def"
 	GroupOps      = "ops"
@@ -507,7 +507,7 @@ func (c completer) paramNames(replace, prefix string) []Candidate {
 
 // sideNames returns the names sidechains bind that a new line at the
 // completer's indentation can read: those before it in its chain and the
-// chains around it, and inside a sidechain its own. A terminal step ends
+// chains around it, and inside a sidechain its own. An aggregate step ends
 // the names of its level; a declared operation's body sees none.
 func (c completer) sideNames() []ctxName {
 	var outer []ctxName
@@ -521,7 +521,7 @@ func (c completer) sideNames() []ctxName {
 			d, ok := c.s.reg.Lookup(st.Op)
 			switch {
 			case !ok:
-			case d.Kind == op.Terminal:
+			case d.Kind == op.Aggregate:
 				level = nil
 			case d.Binds && eval.CheckParam(st.Inline) == nil:
 				level = append(level, ctxName{st.Inline, fmt.Sprintf("sidechain, line %d", st.Line)})

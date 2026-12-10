@@ -2,8 +2,8 @@
 
 DefOpS (definition operation streams) runs chains of operations written in
 `.dos` files, with the `defops` command. Items flow through the chain as in a Java stream: initiating operations
-produce them, intermediate operations filter and map them, and terminal operations
-aggregate them. Shell commands are operations like any other, so existing tools (`curl`,
+produce them, intermediate operations filter and map them, and aggregate
+operations fold them into one result. Shell commands are operations like any other, so existing tools (`curl`,
 `jq`, database clients) plug straight into a chain.
 
 ```sh
@@ -502,7 +502,7 @@ print: "{{it.name}}: {{size / 1000000}} MB"
   there), and not in the body of a declared operation, which sees `it` and
   its params; the events it emits keep their names for the steps after the
   call.
-- **Aggregations end the names of their level.** A terminal operation
+- **Aggregations end the names of their level.** An aggregate operation
   (`count`, `sum`, `collect`, ...) folds many events into one, which has
   no single `size`: after it, the names bound on its level are gone, and
   reading one is an error when the document loads. Names from outside the
@@ -638,7 +638,7 @@ Commands and relative paths resolve against the `.dos` file's directory.
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
 | Flow | `peek`, `sidechain`, `pause`, `repeatIf`, `parallel`, `gather` |
-| Terminal | `count`, `sum`, `min`, `max`, `collect`, `join`, `groupBy`, `reduce`, `discard` |
+| Aggregate | `count`, `sum`, `min`, `max`, `collect`, `join`, `groupBy`, `reduce`, `discard` |
 
 **Side effects: peek.** `exec` and `http` replace the item with what they
 return. To run them, or any other steps, only for what they do, indent them
@@ -895,7 +895,7 @@ parallel: receivers = "all"
 gather
 ```
 
-- Everything in a lane runs per lane: a terminal such as `count` gives one
+- Everything in a lane runs per lane: an aggregate such as `count` gives one
   result per lane, `sort` and `distinct` see only their lane's items. Put
   them after `gather` to see all items: `parallel: lanes = 4`, `count`, `gather`,
   `sum` counts everything.
@@ -911,7 +911,7 @@ gather
 
 Initiating operations run once per incoming item, so one in the middle of a
 chain acts like a flat-map: `values: a; b` emits both values for each item.
-Terminal operations emit one result item, and steps after them work on that
+Aggregate operations emit one result item, and steps after them work on that
 result (`count`, then `map: it * 2`). `ctx` holds what `set` put there for
 all the items before, so a result can be combined with it:
 `count`, then `map: [it, ctx.seen]`.

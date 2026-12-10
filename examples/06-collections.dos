@@ -22,7 +22,7 @@ split
 set: ctx.counts[it] = (ctx.counts[it] ?? 0) + 1
     - ctx.shout += upper(it)
 
-# after a terminal, ctx still holds what all items put there
+# after an aggregate, ctx still holds what all items put there
 count
 print: "%d words, %d different", it, len(ctx.counts)
 map: join(ctx.shout, " ")

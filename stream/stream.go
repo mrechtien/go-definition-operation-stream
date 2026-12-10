@@ -9,7 +9,7 @@ import "context"
 type Stream func(ctx context.Context, yield func(Item) bool) error
 
 // Stage turns one stream into another. Every operation - source,
-// intermediate or terminal - is a Stage, which makes them freely composable.
+// intermediate or aggregate - is a Stage, which makes them freely composable.
 type Stage func(in Stream) Stream
 
 // Empty is a stream without items.
@@ -245,7 +245,7 @@ func Buffer(f func(context.Context, []Item) ([]Item, error)) Stage {
 	}
 }
 
-// Aggregate is the shape of every terminal operation: it folds the input into
+// Aggregate is the shape of every aggregate operation: it folds the input into
 // a state S and emits at most one result item. The result has the names of
 // the level's frame (see WithFrame), not those of the items it folds. step may report more=false to
 // stop consuming the input early (short-circuit); finish decides whether and
