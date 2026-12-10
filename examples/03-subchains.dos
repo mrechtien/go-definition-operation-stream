@@ -1,18 +1,34 @@
 #
-# Indentation starts a sub-chain: it runs once for every item of the step
-# above it, on a copy of that item's ctx. What it puts into ctx stays inside;
-# its results continue down the outer chain.
+# Sub-chains: indenting steps below a step makes them its sub-chain.
+# There is no keyword: the indentation is the sub-chain.
 #
 #   defops run examples/03-subchains.dos
 #
+# The sub-chain runs once for every item of the step above it, each time on
+# a fresh copy of the outer ctx. What it puts into ctx stays inside; its
+# results continue down the outer chain.
+#
+# Prints:
+#   sum of squares: 1     (1)
+#   sum of squares: 5     (1 + 4)
+#   sum of squares: 14    (1 + 4 + 9)
+#   sum of squares: 30    (1 + 4 + 9 + 16)
+#
+# Without the indentation, the same steps form one chain: sum adds up the
+# squares of all four ranges together, and the document prints one line,
+# "sum of squares: 50".
+#
 
 range: 1..4
-    set: ctx.base = it
-    # values are never expressions: to compute a range, build it with map
-    map: 1..ctx.base
+    # ---- sub-chain: runs 4 times, once for n = 1, 2, 3, 4 ----
+    # each run has its own copy of ctx
+    set: ctx.n = it
+    # 1..n (values are never expressions: compute a range with map)
+    map: 1..ctx.n
     flatten
     map: it * it
-    # sum runs per sub-chain: 1, 1+4, 1+4+9, ...
+    # sum ends this run only, not the whole document
     sum
-# back in the outer chain: ctx.base is not visible here
+    # ---- end of sub-chain ----
+# back in the outer chain: the four sums arrive here; ctx.n is not visible
 map: "sum of squares: " + str(it)
