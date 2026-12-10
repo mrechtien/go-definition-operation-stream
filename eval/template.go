@@ -14,8 +14,10 @@ import (
 //
 //	"Bearer {{def.token}}"  →  ("Bearer " + str(def.token))
 //
-// Inside such a string, \{ is a literal {, so \{{ is written as {{.
-// Single-quoted and `raw` strings are left as written.
+// Inside such a string, \{ is a literal {, so \{{ is written as {{. A
+// string in a {{ }} part may be written "as is" or \"escaped\", as the
+// string around it asks for. Single-quoted and `raw` strings are left as
+// written.
 func expandTemplates(src string) (string, error) {
 	var out strings.Builder
 	for i := 0; i < len(src); {
@@ -90,7 +92,8 @@ func template(src string, i int) (string, int, error) {
 			if end < 0 {
 				return "", 0, fmt.Errorf("{{ without }} in %s", src[i:])
 			}
-			inner := strings.TrimSpace(src[j+2 : end])
+			// a \" in the part is a " of its own expression
+			inner := strings.TrimSpace(strings.ReplaceAll(src[j+2:end], `\"`, `"`))
 			if inner == "" {
 				return "", 0, fmt.Errorf("empty {{ }} in %s", src[i:])
 			}
@@ -110,11 +113,20 @@ func template(src string, i int) (string, int, error) {
 }
 
 // templateEnd returns the index of the }} that closes the expression
-// starting at src[i], or -1: braces of maps nest, strings are skipped.
+// starting at src[i], or -1: braces of maps nest, strings are skipped,
+// also \"escaped\" ones.
 func templateEnd(src string, i int) int {
 	depth := 0
 	for j := i; j < len(src); j++ {
 		switch src[j] {
+		case '\\':
+			if strings.HasPrefix(src[j:], `\"`) {
+				k := strings.Index(src[j+2:], `\"`)
+				if k < 0 {
+					return -1
+				}
+				j += 2 + k + 1
+			}
 		case '"', '\'', '`':
 			j = skipQuoted(src, j) - 1
 		case '{':

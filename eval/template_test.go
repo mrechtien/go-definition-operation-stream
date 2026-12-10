@@ -23,6 +23,9 @@ func TestTemplates(t *testing.T) {
 		`'{{not}} a template'`:                     "{{not}} a template",
 		`"outer {{ "inner {{ctx.n}}" }}"`:          "outer inner 2",
 		`"no template" + " {{ctx.n}}"`:             "no template 2",
+		`"tags: {{join(it.tags, \",\")}}"`:         "tags: a,b",
+		`"tags: {{join(it.tags, ",")}}"`:           "tags: a,b",
+		`"{{ \"x{\" + str(ctx.n) }}"`:              "x{2",
 	}
 	for src, want := range cases {
 		got, err := MustCompile(src).Eval(ctx, it)
