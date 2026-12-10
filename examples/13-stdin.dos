@@ -1,28 +1,24 @@
 #
-# Data piped into defops: the chain reads it from stdin.
+# Data piped into defops: stdin reads it, one item per line.
 #
 #   defops run examples/13-stdin.dos < examples/data/scores.csv
 #   printf 'name,score\nbob,63\n' | defops run examples/13-stdin.dos
-#   defops run examples/13-stdin.dos -def input=data/scores.csv
 #
-# read takes a path, and /dev/stdin is what is piped in (Linux and macOS).
-# The path is a constant, so -def input=<file> reads a file instead, on any
-# system; a relative path is relative to this file's folder. Without a pipe
-# or a file, defops waits for lines typed on the terminal, up to Ctrl-D.
+# Only defops run and defops cli have stdin; editor previews read nothing,
+# and a run whose input is the terminal says that nothing is piped in. To
+# work on a file instead, write read: path = "data/scores.csv"; lines = true.
 #
 
 def:
-    input="/dev/stdin"
     passing=50
 
-# one item per line, up to the end of the input
-read: path = def.input; lines = true
+stdin: lines = true
 # the first line names the columns; blank lines carry nothing
 skip: 1
 filter: trim(it) != ""
 # each line must be name,score: a line that is not stops the run
 map: split(it, ",")
-assert: predicate = len(it) == 2 && trim(it[1]) matches "^[0-9]+$"; message = "not name,score: {{join(it, ',')}}"
+assert: predicate = len(it) == 2 && trim(it[1]) matches "^[0-9]+$"; message = "not name,score: {{join(it, ",")}}"
 map: {name: trim(it[0]), score: int(trim(it[1]))}
 map: merge(it, {result: it.score >= def.passing ? "passed" : "failed"})
 print: "{{it.name}}: {{it.score}} ({{it.result}})"

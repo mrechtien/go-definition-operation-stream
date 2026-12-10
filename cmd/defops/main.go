@@ -40,26 +40,26 @@ const usage = `usage:
 `
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "defops:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, stdout, stderr io.Writer) error {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("missing command\n" + usage)
 	}
 	switch args[0] {
 	case "run":
-		return runCmd(args[1:], stdout, stderr, nil)
+		return runCmd(args[1:], stdin, stdout, stderr, nil)
 	case "cli":
 		t, err := openTerminal()
 		if err != nil {
 			return err
 		}
 		defer t.close()
-		return runCmd(args[1:], stdout, stderr, t)
+		return runCmd(args[1:], stdin, stdout, stderr, t)
 	case "check":
 		if len(args) != 2 {
 			return errors.New(usage)
@@ -75,7 +75,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, "ok")
 		return nil
 	case "edit":
-		return editCmd(args[1:], os.Stdin, stdout, stderr)
+		return editCmd(args[1:], stdin, stdout, stderr)
 	case "ops":
 		switch {
 		case len(args) == 1:
@@ -116,9 +116,18 @@ func (v varFlags) Set(s string) error {
 	return nil
 }
 
+// piped returns what is piped in, or nil if stdin is a terminal: the stdin
+// operation then says that nothing is, instead of waiting for typing.
+func piped(stdin io.Reader) io.Reader {
+	if f, ok := stdin.(*os.File); ok && isTerminal(f) {
+		return nil
+	}
+	return stdin
+}
+
 // runCmd runs a file. With a terminal, its prompts ask there (defops cli);
 // without one, they take their defaults (defops run).
-func runCmd(args []string, stdout, stderr io.Writer, t *terminal) error {
+func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *terminal) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	vars := varFlags{}
@@ -138,7 +147,7 @@ func runCmd(args []string, stdout, stderr io.Writer, t *terminal) error {
 	if len(positional) != 1 {
 		return errors.New("expected exactly one file\n" + usage)
 	}
-	env := op.Env{Stdout: stdout, Stderr: stderr}
+	env := op.Env{Stdin: piped(stdin), Stdout: stdout, Stderr: stderr}
 	if t != nil {
 		env.Prompts, env.Ask = op.PromptAsk, t.ask
 	}

@@ -322,6 +322,10 @@ type Arg interface {
 
 // Env is what the runtime offers operations. It holds no per-run data.
 type Env struct {
+	// Stdin is what is piped into a run, which the stdin operation reads;
+	// nil where nothing is, such as in editor previews, or when the input
+	// is a terminal.
+	Stdin io.Reader
 	// Stdout receives what print writes.
 	Stdout io.Writer
 	// Stderr receives diagnostics and the stderr of commands.

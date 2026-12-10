@@ -867,3 +867,13 @@ func TestPreviewCachesPerItemAndNames(t *testing.T) {
 		t.Fatalf("got %+v, %v", pv.Items, err)
 	}
 }
+
+func TestPreviewReadsNoStdin(t *testing.T) {
+	s := lang.NewSession(ops.Registry(), op.Env{Stdin: strings.NewReader("a\n"), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Dir: t.TempDir()})
+	if _, err := s.Add("stdin: lines = true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Preview(context.Background()); err == nil || !strings.Contains(err.Error(), "nothing is piped in here") {
+		t.Errorf("a preview reads no stdin: %v", err)
+	}
+}

@@ -22,6 +22,7 @@ import (
 func Builtins() []op.Def {
 	var defs []op.Def
 	defs = append(defs, sources()...)
+	defs = append(defs, stdins()...)
 	defs = append(defs, intermediates()...)
 	defs = append(defs, httpOps()...)
 	defs = append(defs, flow()...)

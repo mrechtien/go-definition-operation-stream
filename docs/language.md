@@ -164,18 +164,26 @@ read: lines = true
 
 Split this way, a file is read part by part, so `limit` stops reading early.
 
-**Reading what is piped in.** On Linux and macOS, `/dev/stdin` is a path
-like any other, so a chain can work on what is piped into `defops run`:
+**Reading what is piped in.** `stdin` emits what is piped into `defops run`
+(or `defops cli`), with the params of `read` but its path:
 
 ```
-def:
-    input="/dev/stdin"
-read: path = def.input; lines = true
+# cat data.csv | defops run chain.dos
+stdin: lines = true
+skip: 1
+map: split(it, ",")
 ```
 
-`cat data.csv | defops run chain.dos` reads it line by line, and
-`-def input=data.csv` reads a file instead, on any system. See
-`examples/13-stdin.dos`.
+- **Once per run:** what is piped in can be read once. A `stdin` that runs
+  again in the same run, such as for a second item or in a repeat, is an
+  error; read it at the start of the chain. Like `read` with `lines`, it
+  reads part by part, so `limit` stops reading early.
+- **Nothing piped in** is an error that says so, rather than a wait: a run
+  whose input is the terminal, `defops check`, and editor previews, which
+  never read stdin. Empty input (`< /dev/null`) is no error: it gives an
+  empty string, or no lines.
+- It works the same on every system; to read a file instead, use `read`.
+  See `examples/13-stdin.dos`.
 
 **Writing files.** `write` is `read`'s counterpart, with the same params.
 It writes each item's value as text (lists and maps as JSON; `toYAML`

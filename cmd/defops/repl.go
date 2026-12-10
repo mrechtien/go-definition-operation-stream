@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
+
 	"github.com/mrechtien/go-defops/eval"
 	"github.com/mrechtien/go-defops/lang"
 	"github.com/mrechtien/go-defops/op"
@@ -470,7 +472,4 @@ func palette(before string) bool {
 	return word == "" || spec.ValidWord(word)
 }
 
-func isTerminal(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
+func isTerminal(f *os.File) bool { return term.IsTerminal(f.Fd()) }

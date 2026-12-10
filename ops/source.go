@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,37 +159,43 @@ func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
 			if env.Dir != "" && !filepath.IsAbs(p) {
 				p = filepath.Join(env.Dir, p)
 			}
-			if split == nil {
-				data, err := os.ReadFile(p)
-				if err != nil {
-					return err
-				}
-				yield(it.With(string(data)))
-				return nil
-			}
-			// read part by part, so a short-circuit downstream stops reading
 			f, err := os.Open(p)
 			if err != nil {
 				return err
 			}
 			defer f.Close()
-			sc := bufio.NewScanner(f)
-			sc.Buffer(make([]byte, 64<<10), maxReadPart)
-			sc.Split(split)
-			for sc.Scan() {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if !yield(it.With(sc.Text())) {
-					return nil
-				}
-			}
-			if err := sc.Err(); err != nil {
+			if err := emitParts(ctx, it, f, split, yield); err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
 			return nil
 		}
 	}), nil
+}
+
+// emitParts emits what r holds, as items with it's names: all of it as one
+// string if split is nil, otherwise one item per part, read part by part,
+// so a short-circuit downstream stops reading.
+func emitParts(ctx context.Context, it stream.Item, r io.Reader, split bufio.SplitFunc, yield func(stream.Item) bool) error {
+	if split == nil {
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return err
+		}
+		yield(it.With(string(data)))
+		return nil
+	}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), maxReadPart)
+	sc.Split(split)
+	for sc.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !yield(it.With(sc.Text())) {
+			return nil
+		}
+	}
+	return sc.Err()
 }
 
 // maxReadPart is the largest line or part read accepts.

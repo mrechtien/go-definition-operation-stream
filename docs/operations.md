@@ -57,6 +57,19 @@ Takes params, name = \<value>.
 | `lines` | true or false · default false · one item per line (\n or \r\n) |
 | `separator` | a string · one item per part separated by it; a final separator adds no empty part |
 
+### stdin
+
+`stdin: [lines = true | separator = "<text>"]`
+
+Emit what is piped into defops run or cli, as one string, one item per line, or one item per separated part; a run reads it once.
+
+Takes params, name = \<value>.
+
+| Param | Is |
+|---|---|
+| `lines` | true or false · default false · one item per line (\n or \r\n) |
+| `separator` | a string · one item per part separated by it; a final separator adds no empty part |
+
 ### values
 
 `values: <v1>; <v2>; ...`

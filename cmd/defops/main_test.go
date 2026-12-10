@@ -9,8 +9,14 @@ import (
 
 func defops(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	return defopsIn(t, "", args...)
+}
+
+// defopsIn runs defops with stdin piped in.
+func defopsIn(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	err := run(args, &out, &errOut)
+	err := run(args, strings.NewReader(stdin), &out, &errOut)
 	return strings.TrimSpace(out.String()), err
 }
 
@@ -46,7 +52,6 @@ func TestExamples(t *testing.T) {
 		{[]string{"run", "../../examples/09-parallel.dos"}, "half 102\nsum 204"},
 		{[]string{"run", "../../examples/12-overview.dos"}, "<hello, ada!>, <hello, linus!>"},
 		{[]string{"run", "../../examples/12-overview.dos", "-def", "greeting=hi"}, "<hi, ada!>, <hi, linus!>"},
-		{[]string{"run", "../../examples/13-stdin.dos", "-def", "input=data/scores.csv"}, "ada: 91 (passed)\nlinus: 47 (failed)\ngrace: 78 (passed)\nken: 50 (passed)\n3 passed, 1 failed"},
 	}
 	for _, c := range cases {
 		got, err := defops(t, c.args...)
@@ -86,5 +91,32 @@ func TestOperationsDoc(t *testing.T) {
 	}
 	if strings.TrimSpace(string(got)) != want {
 		t.Error("docs/operations.md is out of date: run make docs")
+	}
+}
+
+// TestStdin pipes data into defops run.
+func TestStdin(t *testing.T) {
+	data, err := os.ReadFile("../../examples/data/scores.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := defopsIn(t, string(data), "run", "../../examples/13-stdin.dos")
+	if want := "ada: 91 (passed)\nlinus: 47 (failed)\ngrace: 78 (passed)\nken: 50 (passed)\n3 passed, 1 failed"; err != nil || got != want {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+	_, err = defopsIn(t, "name,score\nbob;63\n", "run", "../../examples/13-stdin.dos")
+	if err == nil || !strings.Contains(err.Error(), "assert: not name,score: bob;63") {
+		t.Errorf("a bad line: %v", err)
+	}
+	if got, err := defops(t, "check", "../../examples/13-stdin.dos"); err != nil || got != "ok" {
+		t.Errorf("check reads nothing: %q, %v", got, err)
+	}
+	tty, err := os.Open("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tty.Close()
+	if piped(tty) == nil {
+		t.Error("/dev/null is no terminal: it is read like a pipe")
 	}
 }

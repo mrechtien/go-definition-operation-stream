@@ -76,8 +76,10 @@ type Session struct {
 // NewSession starts an empty document.
 //
 // A session never asks: its prompts take their defaults (op.PromptPreview).
+// Nor does it read stdin, which belongs to the terminal or to the lines of
+// a piped document: the stdin operation says that nothing is piped in.
 func NewSession(reg *op.Registry, env op.Env) *Session {
-	env.Prompts, env.Ask = op.PromptPreview, nil
+	env.Prompts, env.Ask, env.Stdin = op.PromptPreview, nil, nil
 	return &Session{
 		reg:        reg,
 		env:        env,
