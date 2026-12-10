@@ -800,7 +800,8 @@ their parts one after the other.
 
 ```
 fromJSON: {"users": [{"name": "ann", "age": 31}, {"name": "bob", "age": 27}]}
-select: .users[-1].name          # bob
+# the last user's name: bob
+select: .users[-1].name
 ```
 
 **Pausing and repeating.** `pause` waits before passing each item on:
