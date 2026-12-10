@@ -9,6 +9,14 @@ FILE    ?= examples/01-basics.dos
 ARGS    ?=
 COVER   ?= coverage.out
 
+# The binary is built without cgo, so on Linux it is statically linked and
+# runs on any distribution (net and os/user use Go's own resolver and user
+# lookup). On macOS it links only the system libraries every Mac has.
+# -trimpath keeps the paths of this machine out of it. Tests keep cgo:
+# the race detector needs it.
+BUILD_ENV   := CGO_ENABLED=0
+BUILD_FLAGS ?= -trimpath
+
 # examples that run offline, and the one that needs the network
 EXAMPLES     := $(filter-out examples/05-curl-json.dos examples/11-http.dos,$(wildcard examples/*.dos))
 NET_EXAMPLES := examples/05-curl-json.dos examples/11-http.dos
@@ -25,11 +33,11 @@ help:
 
 ## build: build the defops binary into bin/
 build:
-	$(GO) build -o $(DEFOPS) ./cmd/defops
+	$(BUILD_ENV) $(GO) build $(BUILD_FLAGS) -o $(DEFOPS) ./cmd/defops
 
 ## install: install defops into GOBIN (or GOPATH/bin)
 install:
-	$(GO) install ./cmd/defops
+	$(BUILD_ENV) $(GO) install $(BUILD_FLAGS) ./cmd/defops
 
 ## run: run FILE with ARGS, e.g. make run FILE=examples/02-shell.dos ARGS='-def text="a b"'
 run:
