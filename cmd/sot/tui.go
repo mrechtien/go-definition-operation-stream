@@ -14,12 +14,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/lang"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/ops"
-	"github.com/mrechtien/fluent-shell-commands/spec"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // mode is what the keys act on.

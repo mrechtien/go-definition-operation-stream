@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/fluent-shell-commands/ops"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
 )
 
 func TestOpsParams(t *testing.T) {

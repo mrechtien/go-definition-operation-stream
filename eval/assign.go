@@ -12,7 +12,7 @@ import (
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
 
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // SetForm is how a ctx assignment is written.

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/fluent-shell-commands/lang"
-	"github.com/mrechtien/fluent-shell-commands/ops"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
 )
 
 var tokenNames = map[lang.Token]string{

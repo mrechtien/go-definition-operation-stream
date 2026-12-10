@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // httpMethods are the methods http sends; GET and HEAD only read.

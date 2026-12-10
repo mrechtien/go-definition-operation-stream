@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrechtien/fluent-shell-commands/op"
+	"github.com/mrechtien/go-definition-operation-stream/op"
 )
 
 // jarKey keeps the cookie jars of a run, one per cookie file ("" is the

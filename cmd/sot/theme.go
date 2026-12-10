@@ -3,7 +3,7 @@ package main
 import (
 	"strings"
 
-	"github.com/mrechtien/fluent-shell-commands/lang"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
 )
 
 // theme styles the tokens of the language (lang.Highlight), as SGR

@@ -32,10 +32,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/spec"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // Engine compiles documents with a fixed set of operations.
