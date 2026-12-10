@@ -32,20 +32,61 @@ bin/sot edit                       # write a chain with completion and live prev
 
 | Command | Does |
 |---|---|
-| `sot run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant |
+| `sot run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant. Prompts take their defaults |
+| `sot cli <file> [-def name=value ...]` | run it, and ask the prompts on the terminal |
 | `sot check <file>` | check the file without running anything |
 | `sot edit [file]` | edit in a full-screen editor, with completion and a live preview |
 | `sot ops` | list the builtin operations and what they take |
 | `sot help` | show the usage |
 
-Each command can be shortened to its first letter: `sot r`, `sot c`, `sot e`, ...
+Each command but `cli` can be shortened to its first letter: `sot r`, `sot c`, `sot e`, ...
+
+## A stream at a glance
+
+A chain reads from top to bottom, the way its items flow. Most chains have
+this shape:
+
+```
+ produce / retrieve   range, values, read, exec, http         items enter the stream
+         │
+         ▼
+ change / select      map, select, set, flatten, fromjson     transform or pick data, per item
+         │
+         ▼
+ enrich               sidechain, with exec, http, ... below   add a named value next to it
+         │
+         ▼
+ side effects         write; peek, with exec, http below it   act on the world; the item
+         │                                                     passes on unchanged
+         ▼
+ filter               filter, distinct, skip, limit           drop the items not wanted
+         │
+         ▼
+ terminal             sum, count, collect, join, groupBy      one result at the end
+```
+
+The middle stages are all intermediate steps: they can repeat and come in
+any order. The same shape as a chain:
+
+```
+range: 1..10
+map: it * it
+peek
+    exec: echo "$it" >> squares.log
+filter: it % 2 == 0
+sum
+```
+
+It prints `220`, the sum of the even squares. Since `peek` comes before
+`filter`, `squares.log` gets all ten squares.
 
 ## The basics
 
 - **Operations.** Every line that isn't empty or a `# comment` is an
   operation: `name: value`, or just `name`. An operation produces items
   (`range`, `values`, `read`, `exec`, `http`), works on each item (`map`,
-  `filter`, `select`, `print`), stops early (`limit`, `first`) or ends the
+  `filter`, `select`, `print`), asks the user (`prompt`), runs steps for
+  their side effects (`peek`), stops early (`limit`, `first`) or ends the
   chain with one result (`sum`, `count`, `collect`, `join`). `sot ops`
   lists them all.
 - **Items.** What flows through the chain. In an expression, `it` is the
@@ -128,11 +169,12 @@ anything runs.
 
 ## How data flows
 
-Four kinds of data are in play while a chain runs:
+Five kinds of data are in play while a chain runs:
 
 | | Is | Lives | Is seen by | Changes by |
 |---|---|---|---|---|
 | `it` | the current item | from one step to the next | the step working on it | `map`, which hands a new item on |
+| a sidechain's name | a value bound to the item, next to `it` | with the item, from the sidechain to the end of its level | the steps after the sidechain, and the chains below them | nothing; the next aggregation ends it |
 | `ctx.<name>` | named values of a chain level | one `ctx` per chain level and run | every step of that level | `set` |
 | `def.<name>` | a constant | worked out once, when a run starts | every step, in every file | nothing; `-def` overrides it for a run |
 | a param | a setting of a declared operation | one call, for one item | the operation's body only | nothing: it is read-only |
@@ -152,6 +194,21 @@ Four kinds of data are in play while a chain runs:
   stays behind.
 - **Through a shell line:** `exec` gets the item as stdin and the names as
   environment variables (see below). Its output becomes the next item.
+- **Aside, with peek:** the lines indented below `peek` run per item like a
+  sub-chain, but what they emit is dropped: the item itself passes on
+  unchanged, so `exec` or `http` there only act.
+- **Aside, with sidechain:** `sidechain: size` runs the lines indented
+  below it per item too, and keeps what they emit under the name `size`,
+  next to `it`. Inside, what flows is `size`, and `it` stays the item. If
+  they emit several values for an item, the item goes on once for each.
+
+```
+values: {"name": "web", "dir": "/srv/web"}
+sidechain: size
+    exec: du -sk "$it_dir" | cut -f1
+    map: int(size)
+map: "{{it.name}}: {{size}} KB"
+```
 
 ```
 set: ctx.total = 0
@@ -179,9 +236,11 @@ A shell line (`exec`) reads the same names as environment variables, with
 | | In an expression | In a shell line |
 |---|---|---|
 | the item | `it` | `$it` |
+| a field of a map item | `it.name` | `$it_name` |
 | a ctx value | `ctx.name` | `$ctx_name` |
 | a constant | `def.name` | `$def_name` |
 | a param, in a declared operation | `name` | `$name` |
+| a sidechain's name | `size` | `$size` |
 
 ```
 exec: curl -sf "$def_api/users/$it" | jq .name

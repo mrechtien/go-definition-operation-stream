@@ -66,8 +66,11 @@ func (s *Session) Complete(line string, cursor int) Completion {
 	if err != nil {
 		return Completion{Hint: "the document has an error: " + err.Error()}
 	}
-	if pending.Block > 0 {
+	if pending.Block > 0 && pending.Open == `'''` {
 		return Completion{Hint: `inside a ''' value, which is text as written; end it with '''`}
+	}
+	if pending.Block > 0 {
+		return Completion{Hint: "inside a list or map written over several lines; close it with " + spec.Closer(pending.Open)}
 	}
 	indent := width(before)
 	rest := strings.TrimLeft(before, " \t")
@@ -409,17 +412,24 @@ func (c completer) exprSyntax() string {
 	return "an expression: `it` is the item, `ctx.<name>` its context (" + c.ctxSummary("ctx.") + "), `def.<name>` a constant ($ lists them)" + c.paramSummary("")
 }
 
-// paramSummary names the params a body reads, as prefix + name; "" outside
-// of a body.
+// paramSummary names the params a body reads and the names sidechains
+// bound, as prefix + name; "" if there are none.
 func (c completer) paramSummary(prefix string) string {
-	params := c.params()
-	if len(params) == 0 {
-		return ""
+	out := ""
+	if params := c.params(); len(params) > 0 {
+		for i, p := range params {
+			params[i] = prefix + p
+		}
+		out = ", params by name: " + strings.Join(params, ", ")
 	}
-	for i, p := range params {
-		params[i] = prefix + p
+	if side := c.sideNames(); len(side) > 0 {
+		names := make([]string, len(side))
+		for i, n := range side {
+			names[i] = prefix + n.name
+		}
+		out += ", sidechain names: " + strings.Join(names, ", ")
 	}
-	return ", params by name: " + strings.Join(params, ", ")
+	return out
 }
 
 // inString reports whether the end of an expression is inside a string
@@ -451,7 +461,7 @@ func or(hint, alt string) string {
 }
 
 func (c completer) shellSyntax() string {
-	return "a shell line, not split: $it is the item, $" + eval.ShellCtx + "<name> a ctx value (" + c.ctxSummary("$"+eval.ShellCtx) + "), $" + eval.ShellDefs + "<name> a constant" + c.paramSummary("$")
+	return "a shell line, not split: $it is the item, $" + eval.ShellIt + "<field> a field of a map item, $" + eval.ShellCtx + "<name> a ctx value (" + c.ctxSummary("$"+eval.ShellCtx) + "), $" + eval.ShellDefs + "<name> a constant" + c.paramSummary("$")
 }
 
 func (c completer) ctxSummary(prefix string) string {
@@ -487,7 +497,44 @@ func (c completer) paramNames(replace, prefix string) []Candidate {
 			out = append(out, Candidate{Value: replace + p, Description: "param of " + c.doc.EndsInDef + ", read-only", Group: GroupParams})
 		}
 	}
+	for _, n := range c.sideNames() {
+		if strings.HasPrefix(n.name, prefix) {
+			out = append(out, Candidate{Value: replace + n.name, Description: n.from, Group: GroupContext})
+		}
+	}
 	return out
+}
+
+// sideNames returns the names sidechains bind that a new line at the
+// completer's indentation can read: those before it in its chain and the
+// chains around it, and inside a sidechain its own. A terminal step ends
+// the names of its level; a declared operation's body sees none.
+func (c completer) sideNames() []ctxName {
+	var outer []ctxName
+	steps := c.doc.Steps
+	if c.inDef() {
+		_, steps = c.defBody(c.doc.EndsInDef)
+	}
+	for len(steps) > 0 {
+		var level []ctxName
+		for _, st := range steps {
+			d, ok := c.s.reg.Lookup(st.Op)
+			switch {
+			case !ok:
+			case d.Kind == op.Terminal:
+				level = nil
+			case d.Binds && eval.CheckParam(st.Inline) == nil:
+				level = append(level, ctxName{st.Inline, fmt.Sprintf("sidechain, line %d", st.Line)})
+			}
+		}
+		outer = append(outer, level...)
+		last := steps[len(steps)-1]
+		if c.indent <= last.Indent {
+			break
+		}
+		steps = last.Children
+	}
+	return unique(outer)
 }
 
 // visible returns the ctx names a new line at the completer's indentation

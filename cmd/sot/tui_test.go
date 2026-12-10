@@ -260,6 +260,31 @@ func TestTUIExpandsValueBlock(t *testing.T) {
 	}
 }
 
+func TestTUIExpandsList(t *testing.T) {
+	m := newTestTUI(t, "range: 1..2")
+	m.press("a", "map: [", "enter")
+	if got := m.ed.lines(); !reflect.DeepEqual(got, []string{"map: [", "", "    ]"}) || m.ed.row != 1 || m.ed.col != 4 {
+		t.Fatalf("expanded: %q, row %d col %d", got, m.ed.row, m.ed.col)
+	}
+	m.press("it,", "alt+enter", "it * 2", "enter")
+	wantLines(t, m, "range: 1..2", "map: [", "        it,", "        it * 2", "    ]")
+	if !reflect.DeepEqual(m.previewValues(), []string{"[1,2]", "[2,4]"}) {
+		t.Errorf("preview %q", m.previewValues())
+	}
+}
+
+func TestTUIExpandsValueList(t *testing.T) {
+	m := newTestTUI(t, "values: a")
+	m.press("e", "alt+enter", "{", "enter", `"k": 1,`, "enter")
+	wantLines(t, m, "values: a", "    - {", `            "k": 1,`, "        }")
+	// at the end of the line that closes it, the next value follows
+	m.press("e", "alt+enter", "b", "enter")
+	wantLines(t, m, "values: a", "    - {", `            "k": 1,`, "        }", "    - b")
+	if !reflect.DeepEqual(m.previewValues(), []string{"a", `{"k":1}`, "b"}) {
+		t.Errorf("preview %q", m.previewValues())
+	}
+}
+
 func TestTUICompletesValueLines(t *testing.T) {
 	m := newTestTUI(t, "set: ctx.n = 1", "set: ctx.m = 2")
 	m.press("G", "alt+enter", "ctx.")
@@ -817,5 +842,18 @@ func TestTUIKeepsAParallelDraft(t *testing.T) {
 	wantLines(t, m, "values: 1", "parallel: lanes = 2", "    map: it", "    map: it * 2")
 	if strings.Contains(screen(m), "✗") || len(m.invalid) != 0 {
 		t.Errorf("fixed by the branches below: %v\n%s", m.invalid, screen(m))
+	}
+}
+
+func TestTUINotesSidechains(t *testing.T) {
+	m := newTestTUI(t, "values: \"a b\"", "sidechain: w", "    split", "map: w")
+	m.focus = 0
+	m.press("down")
+	if m.focus != 1 || !strings.Contains(m.messageLine(new(int), new(int), 0), "line 2: sidechain w may give several values per item") {
+		t.Errorf("focus %d, message %q", m.focus, m.messageLine(new(int), new(int), 0))
+	}
+	m.press("down")
+	if strings.Contains(m.messageLine(new(int), new(int), 0), "several values") {
+		t.Errorf("only on the sidechain: %q", m.messageLine(new(int), new(int), 0))
 	}
 }

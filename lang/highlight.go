@@ -72,7 +72,11 @@ func Highlight(reg *op.Registry, lines []string) [][]Span {
 	out := make([][]Span, len(lines))
 	for i, l := range lines {
 		h.spans = nil
+		opens := !h.inBlock && len(h.brackets) == 0 && spec.OpensBrackets(l)
 		h.line(l)
+		if opens {
+			h.brackets, h.prev = spec.Brackets(nil, strings.TrimSpace(l)), lastByte(l)
+		}
 		out[i] = h.spans
 	}
 	return out
@@ -83,6 +87,10 @@ type highlighter struct {
 	spans []Span
 	// inBlock is set inside a ''' value
 	inBlock bool
+	// brackets are those open in a list or map that goes on over several
+	// lines, prev the last byte before the line that is not blank
+	brackets []byte
+	prev     byte
 	// section is the keyword whose block the lines are in, or ""
 	section string
 	// declIndent is the indentation of the declarations under ops:
@@ -93,6 +101,9 @@ type highlighter struct {
 	// params are those of the operation declared last under ops:, which
 	// its body reads by name
 	params map[string]bool
+	// bound are the names sidechains bind, read like it, since the start of
+	// the chain or body
+	bound map[string]bool
 }
 
 func (h *highlighter) add(from, to int, t Token) {
@@ -114,6 +125,12 @@ func (h *highlighter) line(l string) {
 		}
 		return
 	}
+	if len(h.brackets) > 0 && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+		// a line of a list or map: what it holds are expressions
+		h.expressionIn(trimmed, at, h.brackets, h.prev)
+		h.brackets, h.prev = spec.Brackets(h.brackets, trimmed), lastByte(trimmed)
+		return
+	}
 	switch {
 	case trimmed == "":
 		return
@@ -125,7 +142,7 @@ func (h *highlighter) line(l string) {
 		h.section, h.params = "", nil
 		name, rest, ok := strings.Cut(trimmed, ":")
 		if ok && strings.TrimSpace(rest) == "" && (name == spec.KeywordConsts || name == spec.KeywordOperation || name == spec.KeywordIncludes) {
-			h.section, h.declIndent = name, -1
+			h.section, h.declIndent, h.bound = name, -1, nil
 			h.add(0, len(name)+1, Keyword)
 			return
 		}
@@ -162,14 +179,39 @@ func (h *highlighter) constant(text string, at int) {
 	h.add(at, at+len(strings.TrimRight(name, " ")), Const)
 	eq := at + len(name)
 	h.add(eq, eq+1, Punct)
+	if t := strings.TrimSpace(value); strings.HasPrefix(t, "$") {
+		h.envRef(t, eq+1+strings.Index(value, t))
+		return
+	}
 	h.value(value, eq+1)
+}
+
+// envRef is a constant's $NAME, ${NAME} or ${NAME:<default>}: the variable
+// like one in a shell line, the default like a value.
+func (h *highlighter) envRef(text string, at int) {
+	inner, braced := strings.CutPrefix(text, "${")
+	if !braced {
+		h.add(at, at+len(text), ShellVar)
+		return
+	}
+	inner = strings.TrimSuffix(inner, "}")
+	name, def, hasDef := strings.Cut(inner, ":")
+	h.add(at, at+2+len(name), ShellVar)
+	if hasDef {
+		colon := at + 2 + len(name)
+		h.add(colon, colon+1, Punct)
+		h.expression(def, colon+1)
+	}
+	if strings.HasSuffix(text, "}") {
+		h.add(at+len(text)-1, at+len(text), ShellVar)
+	}
 }
 
 // declaration is name: param; param = default under ops:.
 func (h *highlighter) declaration(text string, at int) {
 	name, rest, hasColon := strings.Cut(text, ":")
 	h.add(at, at+len(strings.TrimRight(name, " ")), Operation)
-	h.params = nil
+	h.params, h.bound = nil, nil
 	if !hasColon {
 		return
 	}
@@ -237,6 +279,17 @@ func (h *highlighter) arg(opName, text string, at int, inline bool) {
 	d, ok := h.reg.Lookup(opName)
 	if !ok {
 		h.expression(text, at)
+		return
+	}
+	if d.Binds {
+		// the name, read like it after it
+		name := strings.TrimSpace(text)
+		lead := len(text) - len(strings.TrimLeft(text, " "))
+		h.add(at+lead, at+lead+len(name), It)
+		if h.bound == nil {
+			h.bound = map[string]bool{}
+		}
+		h.bound[name] = true
 		return
 	}
 	switch d.Input {
@@ -351,8 +404,13 @@ func (h *highlighter) shell(text string, at int) {
 			name := strings.Trim(text[i+1:j], "{}")
 			tok := ShellVar
 			switch {
-			case name == eval.It:
+			case name == eval.It || h.bound[name]:
 				tok = It
+			case h.fieldOf(name) != "":
+				// $it_ and $<name>_ like it, the field like a field
+				head := strings.Index(text[i:j], h.fieldOf(name)) + len(h.fieldOf(name))
+				h.add(at+i, at+i+head, It)
+				tok, i = Key, i+head
 			case strings.HasPrefix(name, eval.ShellDefs):
 				tok = DefName
 			case strings.HasPrefix(name, eval.ShellCtx) && len(name) > len(eval.ShellCtx):
@@ -371,11 +429,15 @@ func (h *highlighter) shell(text string, at int) {
 
 // expression marks the parts of an expression, and of the {{ }} parts of
 // its strings.
-func (h *highlighter) expression(text string, at int) {
+func (h *highlighter) expression(text string, at int) { h.expressionIn(text, at, nil, 0) }
+
+// expressionIn marks the parts of a line of an expression, within the
+// brackets open before it, the last byte before it that is not blank being
+// prev.
+func (h *highlighter) expressionIn(text string, at int, open []byte, prev byte) {
 	// open holds the brackets around i, prev the last byte before i that
 	// is not blank
-	var open []byte
-	prev := byte(0)
+	open = append([]byte(nil), open...)
 	for i := 0; i < len(text); {
 		c := text[i]
 		start := i
@@ -436,6 +498,24 @@ func (h *highlighter) expression(text string, at int) {
 			prev = 'a' // a name, number or string: what matters is its last byte only for .
 		}
 	}
+}
+
+// lastByte is the last byte of l that is not blank, or 0.
+func lastByte(l string) byte {
+	if t := strings.TrimRight(l, " \t\r"); t != "" {
+		return t[len(t)-1]
+	}
+	return 0
+}
+
+// fieldOf returns the prefix of a shell variable that names a field of
+// the item or of a sidechain's value: it_ or <name>_; "" if it has none.
+func (h *highlighter) fieldOf(name string) string {
+	head, field, ok := strings.Cut(name, "_")
+	if !ok || field == "" || (head != eval.It && !h.bound[head]) {
+		return ""
+	}
+	return head + "_"
 }
 
 // wordOps are the operators of expressions written as words.
@@ -525,6 +605,8 @@ func (h *highlighter) word(text string, i, j, at int) int {
 		h.add(at+i, at+j, Function)
 	case h.params[w]:
 		h.add(at+i, at+j, Param)
+	case h.bound[w]:
+		h.add(at+i, at+j, It)
 	}
 	return j
 }

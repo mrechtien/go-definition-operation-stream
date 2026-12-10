@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -22,17 +23,17 @@ import (
 func sources() []op.Def {
 	return []op.Def{
 		{
-			Name: "range", Kind: op.Initiating, Arity: op.OneValue, Input: op.Values, Usage: "<from>..<to>[..<step>]",
+			Name: "range", Kind: op.Initiating, Arity: op.OneValue, Many: op.Always, Input: op.Values, Usage: "<from>..<to>[..<step>]",
 			Doc:   "emit the integers from..to, both inclusive (computed bounds: map: 1..ctx.n, then flatten)",
 			Build: buildRange,
 		},
 		{
-			Name: "values", Kind: op.Initiating, Input: op.Values, Usage: "<v1>; <v2>; ...",
+			Name: "values", Kind: op.Initiating, Input: op.Values, Many: severalGiven, Usage: "<v1>; <v2>; ...",
 			Doc:   `emit each value: "strings", numbers, true/false, JSON lists and objects`,
 			Build: buildValues,
 		},
 		{
-			Name: "read", Kind: op.Initiating, Input: op.Named, Usage: `path = "<file>"; <param> = <value> ...`,
+			Name: "read", Kind: op.Initiating, Input: op.Named, Many: readsParts, Usage: `path = "<file>"; <param> = <value> ...`,
 			Doc: "emit a file's content as one string, one item per line, or one item per separated part",
 			Params: []op.Param{
 				{Name: "path", Type: op.Text, Default: "it", Doc: "the file, relative to the document's folder; by default the item is the path"},
@@ -78,7 +79,7 @@ func buildRange(arg op.Arg, _ op.Env) (stream.Stage, error) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if !yield(stream.Of(i)) {
+				if !yield(it.With(i)) {
 					return nil
 				}
 			}
@@ -99,10 +100,25 @@ func buildValues(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		items := make([]stream.Item, len(values))
 		for i, v := range values {
-			items[i] = stream.Of(v)
+			items[i] = it.With(v)
 		}
 		return stream.Items(items...)
 	}), nil
+}
+
+// readsParts is read's Def.Many: split into lines or parts, a file gives
+// several items.
+func readsParts(arg op.Arg) bool {
+	p := arg.Params()
+	if _, sep := p["separator"]; sep {
+		return true
+	}
+	lines, given := p["lines"]
+	if !given {
+		return false
+	}
+	on, literal := lines.Literal()
+	return !literal || on != false
 }
 
 func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
@@ -134,7 +150,7 @@ func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
 				if err != nil {
 					return err
 				}
-				yield(stream.Of(string(data)))
+				yield(it.With(string(data)))
 				return nil
 			}
 			// read part by part, so a short-circuit downstream stops reading
@@ -150,7 +166,7 @@ func buildRead(arg op.Arg, env op.Env) (stream.Stage, error) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if !yield(stream.Of(sc.Text())) {
+				if !yield(it.With(sc.Text())) {
 					return nil
 				}
 			}
@@ -225,7 +241,7 @@ func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
 		if err := cmd.Run(); err != nil {
 			return it, fmt.Errorf("command %q: %w", line, err)
 		}
-		return stream.Of(strings.TrimSuffix(stdout.String(), "\n")), nil
+		return it.With(strings.TrimSuffix(stdout.String(), "\n")), nil
 	}), nil
 }
 
@@ -240,8 +256,26 @@ func commandEnv(ctx context.Context, it stream.Item) []string {
 	for name, v := range eval.CtxOf(ctx).Map() {
 		env = append(env, eval.ShellCtx+name+"="+eval.Text(v))
 	}
-	for name, v := range eval.ParamsOf(ctx) {
-		env = append(env, name+"="+eval.Text(v))
+	// params, the names of the item and in a sidechain what flows there,
+	// each with the fields of a map, like it
+	for name, v := range eval.NamesOf(ctx, it) {
+		env = withFields(env, name, v)
 	}
-	return append(env, eval.It+"="+eval.Text(it.Value))
+	return withFields(env, eval.It, eval.ItOf(ctx, it))
 }
+
+// withFields adds name=v to env and, if v is a map, name_<field> for each
+// field whose name a shell can read.
+func withFields(env []string, name string, v any) []string {
+	env = append(env, name+"="+eval.Text(v))
+	if m, ok := v.(map[string]any); ok {
+		for field, fv := range m {
+			if shellName.MatchString(field) {
+				env = append(env, name+"_"+field+"="+eval.Text(fv))
+			}
+		}
+	}
+	return env
+}
+
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

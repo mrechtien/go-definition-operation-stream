@@ -23,7 +23,9 @@ type value struct {
 	param op.Param
 	text  string
 	expr  *eval.Expr
-	run   stream.Stage
+	// pred is the compiled value of a Predicate param
+	pred *eval.Expr
+	run  stream.Stage
 	// op is the operation of the line, for messages
 	op string
 	// fail is set for a required param not given
@@ -70,6 +72,9 @@ func (v *value) eval(ctx context.Context, it stream.Item) (any, error) {
 	if v.fail != nil {
 		return nil, v.fail
 	}
+	if v.pred != nil {
+		return v.pred, nil
+	}
 	if v.expr != nil {
 		return v.expr.Eval(ctx, it)
 	}
@@ -95,6 +100,15 @@ func (v *value) eval(ctx context.Context, it stream.Item) (any, error) {
 func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 	v := &value{param: p, text: text}
 	line, opensBlock, isOp, err := spec.OperationValue(text, s.Line)
+	if p.Type == op.Predicate {
+		if isOp {
+			return nil, fmt.Errorf("param %s: expected %s, such as # > 0, not an operation line", p.Name, p.Type)
+		}
+		if v.pred, err = eval.CompilePredicate(text, c.scope...); err != nil {
+			return nil, fmt.Errorf("param %s: %w", p.Name, err)
+		}
+		return v, nil
+	}
 	if !isOp {
 		if v.expr, err = eval.Compile(text, c.scope...); err != nil {
 			return nil, fmt.Errorf("param %s: %w", p.Name, err)
@@ -266,6 +280,10 @@ func checkType(p op.Param, x any) (any, error) {
 			return nil, fmt.Errorf(`%q is not a duration such as "30s" or "1m30s"`, s)
 		}
 		return d, nil
+	case op.Predicate:
+		if _, ok := x.(*eval.Expr); !ok {
+			return wrong()
+		}
 	}
 	return x, nil
 }

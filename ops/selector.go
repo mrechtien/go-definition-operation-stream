@@ -73,7 +73,7 @@ func buildSelect(arg op.Arg, _ op.Env) (stream.Stage, error) {
 		return func(ctx context.Context, yield func(stream.Item) bool) error {
 			for _, s := range sels {
 				more, err := s.each(it.Value, 0, false, func(v any) bool {
-					return ctx.Err() == nil && yield(stream.Of(v))
+					return ctx.Err() == nil && yield(it.With(v))
 				})
 				if err != nil {
 					return err

@@ -68,6 +68,14 @@ func TestReplBlocks(t *testing.T) {
 	}
 }
 
+func TestReplLists(t *testing.T) {
+	r := newTestRepl(t)
+	out := drive(t, r, "values: 1; 2", "map: [", "    it,", "    it * 10,", "]")
+	if !strings.Contains(out, "  = [1,10]\n  = [2,20]\n") {
+		t.Errorf("a list typed line by line:\n%s", out)
+	}
+}
+
 func TestReplAsksForEffects(t *testing.T) {
 	r := newTestRepl(t)
 	var questions []string
@@ -232,5 +240,13 @@ func TestReplEditKeepsThePoint(t *testing.T) {
 	drive(t, r, ":1", ":e 3", ":show") // :1 is in the block: the point goes below it; a command cancels the edit
 	if r.editing != nil || r.s.Point() != 3 {
 		t.Errorf("after cancel: editing %v, point %d", r.editing, r.s.Point())
+	}
+}
+
+func TestReplShowsNames(t *testing.T) {
+	r := newTestRepl(t)
+	out := drive(t, r, "values: 1; 2", "sidechain: d", "    map: it * 10")
+	if !strings.Contains(out, "  = 1    with d=10\n  = 2    with d=20\n") {
+		t.Errorf("the preview shows what a sidechain bound:\n%s", out)
 	}
 }

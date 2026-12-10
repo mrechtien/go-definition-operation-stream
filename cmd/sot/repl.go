@@ -348,6 +348,9 @@ func (r *repl) preview() {
 // item prints an item of a preview with what the chain put into its ctx.
 func (r *repl) item(it stream.Item, ctx map[string]any) {
 	text := strings.ReplaceAll(eval.Text(it.Value), "\n", "\n    ")
+	if names := namesText(it); names != "" {
+		text += "    with " + names
+	}
 	if len(ctx) == 0 {
 		fmt.Fprintf(r.out, "  = %s\n", text)
 		return
@@ -357,6 +360,17 @@ func (r *repl) item(it stream.Item, ctx map[string]any) {
 		parts = append(parts, name+"="+eval.Text(ctx[name]))
 	}
 	fmt.Fprintf(r.out, "  = %s    (ctx: %s)\n", text, strings.Join(parts, ", "))
+}
+
+// namesText shows the names a sidechain bound to an item, "" if it has
+// none: name=value, ...
+func namesText(it stream.Item) string {
+	m := it.Names.Map()
+	parts := make([]string, 0, len(m))
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		parts = append(parts, name+"="+strings.ReplaceAll(eval.Text(m[name]), "\n", " ⏎ "))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (r *repl) run() {

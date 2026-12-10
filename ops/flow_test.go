@@ -152,3 +152,50 @@ func TestFlowBuildErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestPeek checks that peek runs its body per item for its effects, drops
+// what the body emits and keeps what it sets inside, and passes the item on.
+func TestPeek(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "seen")
+	cases := []struct{ name, src, want string }{
+		{"the item passes on", "values: 1; 2\npeek\n    map: \"dropped\"\n    values: 7; 8\nmap: it * 10", "10|20"},
+		{"ctx stays inside", "set: ctx.n = 0\nvalues: 1; 2\npeek\n    set: ctx.n = 99\nmap: ctx.n", "0|0"},
+		{"sees it, ctx and params", "ops:\n    f: p\n        set: ctx.c = \"c\"\n        peek\n            exec: printf '%s' \"$it$p$ctx_c\" > '" + file + "'\nvalues: \"i\"\nops.f: p = \"p\"", "i"},
+		{"a filter inside drops nothing", "values: 1; 2; 3\npeek\n    filter: false\ncount", "3"},
+	}
+	for _, c := range cases {
+		got, err := run(t, ops.Registry(), c.src, nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+	if got := runs(t, file); got != "ipc" {
+		t.Errorf("the body's shell line saw %q, want ipc", got)
+	}
+
+	// the body runs for each item before it passes on
+	counted, counts := counter(t)
+	got, err := run(t, ops.Registry(), "values: 1; 2; 3\npeek\n    "+counted+"\nmap: it", nil)
+	if err != nil || got != "1|2|3" || runs(t, counts) != "3" {
+		t.Errorf("one effect per item: got %q, %v, %s runs", got, err, runs(t, counts))
+	}
+
+	errs := map[string]string{
+		"no body":          "values: 1\npeek\nmap: it",
+		"no values":        "values: 1\npeek: x\n    print",
+		"error in body":    "values: 1\npeek\n    map: nope",
+		"error at runtime": "values: 1\npeek\n    exec: exit 3\nmap: it",
+	}
+	want := map[string]string{
+		"no body":          "expects steps indented below it",
+		"no values":        "takes no values",
+		"error in body":    `unknown name "nope"`,
+		"error at runtime": "exit status 3",
+	}
+	for name, src := range errs {
+		_, err := run(t, ops.Registry(), src, nil)
+		if err == nil || !strings.Contains(err.Error(), want[name]) {
+			t.Errorf("%s: got %v, want %q", name, err, want[name])
+		}
+	}
+}

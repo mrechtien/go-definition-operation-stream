@@ -125,6 +125,17 @@ type Def struct {
 	// as their own body (see Arg.Compile and Arg.Branches). For all others,
 	// indented steps form a sub-chain run per item the operation emits.
 	Nested bool
+	// Binds is set for sidechain: its one value is a name. The steps
+	// indented below it read what flows through them by that name, while it
+	// stays the item they run for; each item they emit comes out as the
+	// item sidechain received, with the name bound to what they emitted.
+	// The steps after it read the name. Binds implies Nested.
+	Binds bool
+	// Many, if set, reports whether a use of the operation may emit several
+	// items for one it receives, such as lines or flatten (op.Always). A
+	// sidechain whose steps include one is noted: it may turn one item into
+	// several.
+	Many func(arg Arg) bool
 	// Until is set for operations that open a block: they take the steps
 	// after them at the same level, up to the step named Until (or the end
 	// of that level), as part of their work (see Arg.Rest). Blocks nest: an
@@ -146,6 +157,14 @@ type Def struct {
 	// so errors are reported before anything executes.
 	Build func(arg Arg, env Env) (stream.Stage, error)
 }
+
+// ErrNoSteps is what Arg.Compile returns when no steps are indented below
+// the operation.
+var ErrNoSteps = errors.New("expects steps indented below it")
+
+// Always is Def.Many for operations that may always emit several items
+// for one.
+func Always(Arg) bool { return true }
 
 // ValueLinesError says why d takes no values on `- ` lines, or is nil if
 // it does.
@@ -201,6 +220,10 @@ const (
 	// Duration is a string such as "30s" or "1m30s"; the operation gets a
 	// time.Duration.
 	Duration
+	// Predicate is an expression in which # stands for a value the
+	// operation gives, such as an answer: # > 0. The operation gets an
+	// *eval.Expr to evaluate with EvalOn.
+	Predicate
 )
 
 func (t Type) String() string {
@@ -219,6 +242,8 @@ func (t Type) String() string {
 		return "a list"
 	case Duration:
 		return `a duration such as "30s"`
+	case Predicate:
+		return "an expression of #"
 	}
 	return fmt.Sprintf("type(%d)", int(t))
 }
@@ -292,9 +317,9 @@ type Arg interface {
 	Rest() (stream.Stage, error)
 	// Pos describes where the step is written, for error messages.
 	Pos() string
-	// Scope returns the params an expression of the step may read by name:
-	// those of the declared operation whose body it is in; none in the
-	// chain.
+	// Scope returns the names an expression of the step may read by
+	// themselves: the params of the declared operation whose body it is in,
+	// and the names of the sidechains around it and before it.
 	Scope() []string
 }
 
@@ -311,7 +336,29 @@ type Env struct {
 	// LookupEnv resolves $NAME references in constants; os.LookupEnv by
 	// default.
 	LookupEnv func(name string) (string, bool)
+	// Prompts says how prompt gets its answers.
+	Prompts PromptMode
+	// Ask shows text on the terminal and returns the line typed, without
+	// its line break, for Prompts == PromptAsk. It returns ctx's error when
+	// ctx ends first.
+	Ask func(ctx context.Context, text string) (string, error)
 }
+
+// PromptMode is how prompt gets its answers.
+type PromptMode int
+
+const (
+	// PromptDefaults takes each prompt's default and asks nothing, as sot
+	// run does; a prompt without a default is an error when the document
+	// loads.
+	PromptDefaults PromptMode = iota
+	// PromptAsk asks on the terminal, as sot cli does.
+	PromptAsk
+	// PromptPreview takes the defaults, as sot check and editor previews
+	// do; a prompt without one is no error when the document loads, but
+	// stops a run when it is reached.
+	PromptPreview
+)
 
 // Registry maps operation names to their definitions.
 type Registry struct {

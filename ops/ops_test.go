@@ -143,6 +143,7 @@ func TestCommands(t *testing.T) {
 		{"exec source", "exec: printf 'x\\ny'\nlines", "x|y"},
 		{"exec line is not split", "values: abc\nset: ctx.k = 'v'\nexec: tr a-z A-Z; printf '%s' \"-$it-$ctx_k\"", "ABC-abc-v"},
 		{"exec env", "range: 1..2\nexec: echo $((it * 2))", "2|4"},
+		{"exec reads the fields of a map item", "values: {\"name\": \"web\", \"n\": {\"a\": 1}, \"a-b\": 2}\nexec: printf '%s' \"$it_name $it_n ${it_a_b:-none}\"", `web {"a":1} none`},
 		{"exec env is not code", "values: \"a'b; echo x\"\nexec: printf '%s' \"$it\"", "a'b; echo x"},
 		{"join quoted", "range: 1..3\njoin: \" \"", "1 2 3"},
 		{"split quoted", "values: \"a; b\"\nsplit: \"; \"", "a|b"},
@@ -338,7 +339,7 @@ func TestDefErrors(t *testing.T) {
 func TestCustomCommand(t *testing.T) {
 	reg := ops.Registry()
 	reg.MustRegister(op.Def{
-		Name: "repeat", Kind: op.Intermediate, Usage: "<word>", Doc: "emit each item once per letter of the word",
+		Name: "repeat", Kind: op.Intermediate, Usage: "<word>", Many: op.Always, Doc: "emit each item once per letter of the word",
 		Build: func(arg op.Arg, _ op.Env) (stream.Stage, error) {
 			n := len(arg.Elements()[0])
 			return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {

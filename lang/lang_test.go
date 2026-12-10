@@ -598,11 +598,16 @@ func TestEditInTheMiddle(t *testing.T) {
 
 func TestOpenBlock(t *testing.T) {
 	for text, want := range map[string]bool{
-		"map: it":                      false,
-		`exec: '''`:                    true,
-		"exec: '''\n    echo\n    '''": false,
-		"values:\n    - '''\n      a":  true,
-		`# exec: '''`:                  false,
+		"map: it":                         false,
+		`exec: '''`:                       true,
+		"exec: '''\n    echo\n    '''":    false,
+		"values:\n    - '''\n      a":     true,
+		`# exec: '''`:                     false,
+		"map: [":                          true,
+		"map: [\n    1,\n    # ]\n":       true,
+		"map: [\n    1,\n]":               false,
+		"- x = {\n    a: [1,\n        2]": true,
+		"map: [1, 2]":                     false,
 	} {
 		if got := lang.OpenBlock(text); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
@@ -807,5 +812,58 @@ func TestPreviewConstants(t *testing.T) {
 	}
 	if pv, err := s.Preview(context.Background()); err != nil || pv.Defs["m"] != 20 || len(pv.Items) != 1 {
 		t.Errorf("with a chain: %+v, %v", pv, err)
+	}
+}
+
+func TestUnitsOfLists(t *testing.T) {
+	s := newSession(t)
+	doc := "range: 1..2\nmap: {\n    n: it,\n    # a note\n    m: [1,\n        2],\n}\nvalues:\n    - [\n        1,\n      ]\n    - 2\nsum\n"
+	if err := s.Load(doc); err != nil {
+		t.Fatal(err)
+	}
+	want := []lang.Unit{{0, 1}, {1, 7}, {7, 12}, {12, 13}}
+	if got := s.Units(); !reflect.DeepEqual(got, want) {
+		t.Errorf("units %v, want %v", got, want)
+	}
+}
+
+func TestCompleteSidechainNames(t *testing.T) {
+	s := newSession(t,
+		"values: 1",
+		"sidechain: size",
+		"    map: 2",
+		"sidechain: parts",
+	)
+	// inside the last sidechain: its own name and the one before
+	if got := candidates(complete(s, "    map: s")); !reflect.DeepEqual(got, []string{"size"}) {
+		t.Errorf("inside: %v", got)
+	}
+	if c := complete(s, "    map: "); !strings.Contains(c.Hint, "sidechain names: parts, size") {
+		t.Errorf("the hint names them: %q", c.Hint)
+	}
+	if got := candidates(complete(s, "exec: echo $p")); !reflect.DeepEqual(got, []string{"parts"}) {
+		t.Errorf("a shell line: %v", got)
+	}
+	// a terminal step ends them
+	s = newSession(t, "values: 1", "sidechain: size", "    map: 2", "count")
+	if got := candidates(complete(s, "map: s")); len(got) != 0 {
+		t.Errorf("after count: %v", got)
+	}
+}
+
+func TestSidechainNotes(t *testing.T) {
+	s := newSession(t, "values: \"a b\"", "sidechain: w", "    split", "map: w")
+	if got := s.Notes(); len(got) != 1 || !strings.Contains(got[1], "sidechain w may give several values per item") {
+		t.Errorf("notes %v", got)
+	}
+}
+
+func TestPreviewCachesPerItemAndNames(t *testing.T) {
+	// the same value flows for both items, but the command reads it
+	s := newSession(t, "values: 1; 2", "sidechain: s", "    map: 0", `    exec: printf '%s' "$it"`, "map: s")
+	s.Effects = lang.Allow
+	pv, err := s.Preview(context.Background())
+	if err != nil || len(pv.Items) != 2 || eval.Text(pv.Items[0].Value) != "1" || eval.Text(pv.Items[1].Value) != "2" {
+		t.Fatalf("got %+v, %v", pv.Items, err)
 	}
 }

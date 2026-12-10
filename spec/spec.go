@@ -37,7 +37,6 @@
 package spec
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -138,15 +137,30 @@ type Span struct{ From, To int }
 
 // Pending describes what a draft still lacks to be a complete document.
 type Pending struct {
-	// Block is the line where a block value starts that is not closed yet,
-	// or 0.
+	// Block is the line where a value starts that is not closed yet, or 0:
+	// a ''' block, or a [ or { that goes on over the lines below.
 	Block int
+	// Open is what Block opens: ''', [ or {.
+	Open string
 	// Defs are operation declarations without a body yet. They are left out
 	// of the document's Operations.
 	Defs []Operation
 	// EmptyDef, EmptyOps and EmptyInc are the line of a def:, ops: or
 	// inc: that declares nothing yet, or 0.
 	EmptyDef, EmptyOps, EmptyInc int
+}
+
+// BlockErr says which value is not closed.
+func (p Pending) BlockErr() error {
+	if p.Open == blockQuote || p.Open == "" {
+		return fmt.Errorf(`line %d: ''' is not closed`, p.Block)
+	}
+	return fmt.Errorf("line %d: the %s is not closed: close it with %s on a line below", p.Block, p.Open, Closer(p.Open))
+}
+
+// Closer is the bracket that closes open.
+func Closer(open string) string {
+	return map[string]string{"[": "]", "{": "}", "(": ")"}[open]
 }
 
 // Any reports whether something is pending.
@@ -158,7 +172,7 @@ func (p Pending) Any() bool {
 func (p Pending) Err() error {
 	switch {
 	case p.Block > 0:
-		return fmt.Errorf(`line %d: ''' is not closed`, p.Block)
+		return p.BlockErr()
 	case len(p.Defs) > 0:
 		d := p.Defs[0]
 		return fmt.Errorf("line %d: ops: %s has no operations indented below it", d.Line, d.Name)
@@ -201,6 +215,75 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // reservedWords are values, never operation names.
 var reservedWords = map[string]bool{"true": true, "false": true}
 
+// EnvRef is a constant read from an environment variable: $NAME, ${NAME},
+// or ${NAME:<default>}.
+type EnvRef struct {
+	Name string
+	// Default is the value, as written, for when the variable is unset or
+	// empty; HasDefault says whether there is one.
+	Default    string
+	HasDefault bool
+}
+
+// ParseEnvRef reads $NAME, ${NAME} or ${NAME:<default>}. The default is a
+// literal: a "string", a number, true or false, or JSON.
+func ParseEnvRef(value string) (EnvRef, error) {
+	rest, ok := strings.CutPrefix(value, "$")
+	if !ok {
+		return EnvRef{}, fmt.Errorf("%s is not an environment variable: write $NAME", value)
+	}
+	if !strings.HasPrefix(rest, "{") {
+		if !envName.MatchString(rest) {
+			return EnvRef{}, fmt.Errorf(`%s is not an environment variable: write $NAME, or ${NAME:"default"}`, value)
+		}
+		return EnvRef{Name: rest}, nil
+	}
+	inner, closed := strings.CutSuffix(rest[1:], "}")
+	if !closed {
+		return EnvRef{}, fmt.Errorf(`%s: the } is missing: write ${NAME:"default"}`, value)
+	}
+	name, def, hasDef := strings.Cut(inner, ":")
+	if strings.HasPrefix(def, "-") {
+		// the shell's ${NAME:-default}, by habit
+		return EnvRef{}, fmt.Errorf(`%s: the default follows the colon as a value, without the shell's -: ${%s:%s} (a negative number goes after a blank: ${%s: -1})`, value, strings.TrimSpace(name), quoteText(strings.TrimSpace(def[1:])), strings.TrimSpace(name))
+	}
+	name, def = strings.TrimSpace(name), strings.TrimSpace(def)
+	if !envName.MatchString(name) {
+		return EnvRef{}, fmt.Errorf(`%s: %q is not the name of an environment variable: write ${NAME:"default"}`, value, name)
+	}
+	if !hasDef {
+		return EnvRef{Name: name}, nil
+	}
+	if !isLiteral(def) {
+		return EnvRef{}, fmt.Errorf(`%s: the default %s is not a value: a string is written in "quotes"; or write a number, true or false, or JSON: ${%s:%s}`, value, def, name, quoteText(def))
+	}
+	return EnvRef{Name: name, Default: def, HasDefault: true}, nil
+}
+
+// isLiteral reports whether s is a literal value of a constant: a
+// "string" without {{ }}, a number, true or false, or JSON.
+func isLiteral(s string) bool {
+	switch {
+	case strings.HasPrefix(s, `"`):
+		_, err := strconv.Unquote(s)
+		return err == nil && !strings.Contains(s, "{{")
+	case reservedWords[s] || IsNumber(s):
+		return true
+	case strings.HasPrefix(s, "[") || strings.HasPrefix(s, "{"):
+		_, err := eval.JSON(s)
+		return err == nil
+	}
+	return false
+}
+
+// quoteText writes s as a "string", unless it is one or another literal.
+func quoteText(s string) string {
+	if isLiteral(s) {
+		return s
+	}
+	return strconv.Quote(s)
+}
+
 // constValue reads the value of a constant: a literal, or an operation line
 // that computes it.
 func constValue(name, value string, line int, block *string) (Const, error) {
@@ -215,12 +298,12 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 	case reservedWords[value] || IsNumber(value):
 		return k, nil
 	case strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{"):
-		if json.Valid([]byte(value)) {
+		if _, err := eval.JSON(value); err == nil {
 			return k, nil
 		}
 	case strings.HasPrefix(value, "$"):
-		if !envName.MatchString(strings.TrimPrefix(value, "$")) {
-			return Const{}, fmt.Errorf("line %d: def: %s: %s is not an environment variable", line, name, value)
+		if _, err := ParseEnvRef(value); err != nil {
+			return Const{}, fmt.Errorf("line %d: def: %s: %w", line, name, err)
 		}
 		return k, nil
 	}
@@ -358,6 +441,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 	var consts *node // the open `def:` block, if any
 	var incs *node   // the open `inc:` block, if any
 	var open *block  // the open ''' value, if any
+	var list *spread // the [ or { value that goes on below, if any
 	var blocks []Span
 	lastLine := 0
 
@@ -380,6 +464,20 @@ func ParseDraft(src string) (*Document, Pending, error) {
 			continue
 		}
 		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		if list != nil {
+			// a line of a [ or { value: read on, up to the one that closes it
+			list.lines = append(list.lines, line)
+			if list.open = Brackets(list.open, text); len(list.open) > 0 {
+				continue
+			}
+			blocks = append(blocks, Span{list.start, num})
+			num, line = list.start, list.joined()
+			text = strings.TrimLeft(line, " \t")
+			list = nil
+		} else if OpensBrackets(text) {
+			list = &spread{start: num, first: line, open: Brackets(nil, text)}
 			continue
 		}
 		indent := indentation(line[:len(line)-len(text)])
@@ -467,15 +565,35 @@ func ParseDraft(src string) (*Document, Pending, error) {
 		if open.konst >= 0 {
 			open.end() // a draft: the value as far as it goes
 		}
-		pending.Block = open.start
+		pending.Block, pending.Open = open.start, blockQuote
 		blocks = append(blocks, Span{open.start, max(lastLine, open.start)})
+	}
+	if list != nil {
+		pending.Block, pending.Open = list.start, string(list.open[0])
+		blocks = append(blocks, Span{list.start, max(lastLine, list.start)})
 	}
 	doc, rest, err := document(root.children)
 	if doc != nil {
 		doc.Blocks = blocks
 	}
-	rest.Block = pending.Block
+	rest.Block, rest.Open = pending.Block, pending.Open
 	return doc, rest, err
+}
+
+// spread is a [ or { value that goes on over the lines below the one that
+// opens it.
+type spread struct {
+	start int
+	first string
+	lines []string
+	// open are the brackets not closed yet
+	open []byte
+}
+
+// joined is the value as one line: the lines below the first keep their
+// indentation relative to each other.
+func (s *spread) joined() string {
+	return s.first + "\n" + dedent(s.lines)
 }
 
 // indentation measures leading whitespace; a tab counts as four spaces.

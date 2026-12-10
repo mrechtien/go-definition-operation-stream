@@ -302,3 +302,41 @@ func TestCompilePrint(t *testing.T) {
 		}
 	}
 }
+
+func TestCompilePredicate(t *testing.T) {
+	e, err := CompilePredicate("# > it && # <= p", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithParams(context.Background(), map[string]any{"p": 10})
+	for x, want := range map[int]bool{3: false, 5: true, 10: true, 11: false} {
+		got, err := e.EvalOn(ctx, stream.Of(3), x)
+		if err != nil || got != want {
+			t.Errorf("%d: got %v, %v; want %v", x, got, err, want)
+		}
+	}
+	if e.String() != "# > it && # <= p" {
+		t.Errorf("the source as written: %q", e.String())
+	}
+	_, err = CompilePredicate("# > nope")
+	if err == nil || strings.Contains(err.Error(), "map(") || !strings.Contains(err.Error(), `"# > nope": unknown name "nope"`) {
+		t.Errorf("errors show the source as written: %v", err)
+	}
+}
+
+func TestJSONTrailingCommas(t *testing.T) {
+	v, err := JSON("{\n  \"a\": [1, 2,],\n  \"b,\": \",]\",\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"a": []any{1.0, 2.0}, "b,": ",]"}
+	if !reflect.DeepEqual(v, want) {
+		t.Errorf("got %v", v)
+	}
+	if _, err := JSON("[1,,]"); err == nil {
+		t.Error("only a comma before ] or } is dropped")
+	}
+	if got := Literal("[1,]"); !reflect.DeepEqual(got, []any{1.0}) {
+		t.Errorf("literal %v", got)
+	}
+}

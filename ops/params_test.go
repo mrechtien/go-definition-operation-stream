@@ -87,7 +87,7 @@ func TestParamsByName(t *testing.T) {
 		"a word of expressions":   `"not" is reserved`,
 		"a shell prefix":          `"ctx_x" starts with ctx_`,
 		"ctx.<param> hints":       "p is a param: read it by name, p",
-		"unknown names list them": `unknown name "r": use it, ctx.<name>, def.<name> or a param (p, q)`,
+		"unknown names list them": `unknown name "r": use it, ctx.<name>, def.<name> or a name known here (p, q)`,
 	}
 	for name, src := range errs {
 		_, err := run(t, ops.Registry(), src, nil)

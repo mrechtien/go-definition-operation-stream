@@ -36,6 +36,9 @@ const (
 	// ShellCtx prefixes the name of a ctx value in a shell line's
 	// environment: $ctx_name. A param is $name, the item $it.
 	ShellCtx = Ctx + "_"
+	// ShellIt prefixes the name of a field of a map item in a shell line's
+	// environment: $it_name.
+	ShellIt = It + "_"
 )
 
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -56,8 +59,8 @@ func CheckName(name string) error {
 // CheckParam reports why name cannot be the param of a declared
 // operation, if it cannot: besides what CheckName rejects, a param is read
 // by its bare name, so it cannot be a function or a word of expressions
-// (len, map, in, not, ...), nor start with ctx_ or def_, which a shell line
-// reads as ctx values and constants.
+// (len, map, in, not, ...), nor start with it_, ctx_ or def_, which a shell
+// line reads as fields of the item, ctx values and constants.
 func CheckParam(name string) error {
 	if err := CheckName(name); err != nil {
 		return err
@@ -65,9 +68,9 @@ func CheckParam(name string) error {
 	if reservedWords[name] {
 		return fmt.Errorf("%q is reserved: expressions use it as a function or operator; choose another name", name)
 	}
-	for _, prefix := range []string{ShellCtx, ShellDefs} {
+	for prefix, what := range map[string]string{ShellIt: "a field of the item", ShellCtx: "a ctx value", ShellDefs: "a constant"} {
 		if strings.HasPrefix(name, prefix) {
-			return fmt.Errorf("%q starts with %s, which a shell line reads as a %s value; choose another name", name, prefix, strings.TrimSuffix(prefix, "_"))
+			return fmt.Errorf("%q starts with %s, which a shell line reads as %s; choose another name", name, prefix, what)
 		}
 	}
 	return nil
