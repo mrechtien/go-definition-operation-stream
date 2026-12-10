@@ -25,8 +25,7 @@ ops:
         ops.times: factor = ctx.row
         collect
 
-map: 1..def.size
-flatten
+range: 1..def.size
 set: ctx.row_no = it
 # the caller decides what the def sees
 ops.row: n = def.size

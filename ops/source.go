@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/mrechtien/go-definition-operation-stream/eval"
@@ -24,12 +23,12 @@ func sources() []op.Def {
 	return []op.Def{
 		{
 			Name: "range", Kind: op.Initiating, Arity: op.OneValue, Many: op.Always, Input: op.Values, Usage: "<from>..<to>[..<step>]",
-			Doc:   "emit the integers from..to, both inclusive (computed bounds: map: 1..ctx.n, then flatten)",
+			Doc:   "emit the integers from..to, both inclusive; a bound or the step may be a constant: 1..def.n",
 			Build: buildRange,
 		},
 		{
 			Name: "values", Kind: op.Initiating, Input: op.Values, Many: severalGiven, Usage: "<v1>; <v2>; ...",
-			Doc:   `emit each value: "strings", numbers, true/false, JSON lists and objects`,
+			Doc:   `emit each value: "strings", numbers, true/false, JSON lists and objects, or def.<name>, a constant`,
 			Build: buildValues,
 		},
 		{
@@ -55,18 +54,30 @@ func buildRange(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	s = eval.Unquote(s)
 	parts := strings.Split(s, "..")
 	if len(parts) != 2 && len(parts) != 3 {
 		return nil, fmt.Errorf("expects <from>..<to> or <from>..<to>..<step>, got %q", s)
 	}
-	n := []int{0, 0, 1}
+	terms := make([]term, len(parts))
 	for i, p := range parts {
-		if n[i], err = strconv.Atoi(strings.TrimSpace(p)); err != nil {
-			return nil, fmt.Errorf("range bound %q is not an integer (to compute bounds, use map: 1..ctx.n, then flatten)", p)
+		if terms[i], err = whole(p); err != nil {
+			return nil, fmt.Errorf("range bound: %w", err)
 		}
 	}
-	from, to, step := n[0], n[1], n[2]
+	return withTerms(terms, func(v []any) (stream.Stage, error) {
+		n := []int{0, 0, 1}
+		for i, x := range v {
+			var err error
+			if n[i], err = toInt(x); err != nil {
+				return nil, fmt.Errorf("range bound: %w", err)
+			}
+		}
+		return rangeOf(n[0], n[1], n[2])
+	})
+}
+
+// rangeOf emits the integers from..to, both inclusive, every step.
+func rangeOf(from, to, step int) (stream.Stage, error) {
 	if step <= 0 {
 		return nil, fmt.Errorf("step must be positive, got %d", step)
 	}
@@ -93,19 +104,19 @@ func buildValues(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	values := make([]any, len(el))
-	for i, e := range el {
-		if values[i], err = eval.ParseLiteral(e); err != nil {
-			return nil, err
-		}
+	terms, err := parseTerms(el)
+	if err != nil {
+		return nil, err
 	}
-	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
-		items := make([]stream.Item, len(values))
-		for i, v := range values {
-			items[i] = it.With(v)
-		}
-		return stream.Items(items...)
-	}), nil
+	return withTerms(terms, func(values []any) (stream.Stage, error) {
+		return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+			items := make([]stream.Item, len(values))
+			for i, v := range values {
+				items[i] = it.With(v)
+			}
+			return stream.Items(items...)
+		}), nil
+	})
 }
 
 // readsParts is read's Def.Many: split into lines or parts, a file gives

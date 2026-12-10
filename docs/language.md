@@ -46,17 +46,19 @@ responsibilities apart: data, code and shell lines never mix.
 
 | Input | Operations | The text after the colon is |
 |---|---|---|
-| Values | `values`, `range`, `join`, `split`, `limit`, `skip`, `last`, `pause` | a list of literal values, split at `;`. Values are never expressions. |
+| Values | `values`, `range`, `join`, `split`, `limit`, `skip`, `last`, `pause` | a list of literal values or constants (`def.<name>`), split at `;`. Values are never expressions. |
 | Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
 | Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
 | Named | `http`, `read`, `parallel`, `fanout`, `repeatIf`, calls of declared operations (`ops.<name>`) | params, `name = <value>`, split at `;` or one per `- ` line. See [Params](#params). |
 
-`defops ops` shows each operation's input. To compute something that an operation
-takes as a value, compute it with `map` first. For example, a range up to a
-constant:
+`defops ops` shows each operation's input. A value may be a constant,
+`def.<name>`, which is known when a run starts: `range: 1..def.n`,
+`limit: def.max`, `join: def.separator`. To compute something else that an
+operation takes as a value, compute it with `map` first. For example, a
+range up to a ctx value:
 
 ```
-map: 1..def.n
+map: 1..ctx.n
 flatten
 ```
 

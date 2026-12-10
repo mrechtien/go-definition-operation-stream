@@ -152,7 +152,7 @@ func constsRead(reg *op.Registry, s spec.Step) []string {
 				out = append(out, m[1])
 			}
 		}
-	case (builtin && d.Input == op.Expression) || isCall(s.Op):
+	case (builtin && (d.Input == op.Expression || d.Input == op.Values)) || isCall(s.Op):
 		for _, t := range texts {
 			for _, m := range exprConst.FindAllStringSubmatch(blankQuoted(t, "\"'`"), -1) {
 				if m[1] == "" {

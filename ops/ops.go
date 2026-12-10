@@ -12,7 +12,6 @@ package ops
 import (
 	"context"
 	"fmt"
-	"strconv"
 
 	"github.com/mrechtien/go-definition-operation-stream/eval"
 	"github.com/mrechtien/go-definition-operation-stream/op"
@@ -78,31 +77,6 @@ func optArg(arg op.Arg) (string, error) {
 		return "", err
 	}
 	return el[0], nil
-}
-
-func argInt(arg op.Arg) (int, error) {
-	s, err := oneArg(arg)
-	if err != nil {
-		return 0, err
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("expects a non-negative integer, got %q", s)
-	}
-	return n, nil
-}
-
-// separator reads the separator of join or split: a "string".
-func separator(s string) (string, error) {
-	v, err := eval.ParseLiteral(s)
-	if err != nil {
-		return "", err
-	}
-	sep, ok := v.(string)
-	if !ok {
-		return "", fmt.Errorf(`the separator is a string, written in "quotes": %q`, eval.Text(v))
-	}
-	return sep, nil
 }
 
 // fixedParam returns the value of a param that shapes the operation when

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -114,10 +113,37 @@ func buildPause(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	from, to, err := pauseRange(eval.Unquote(s))
-	if err != nil {
-		return nil, err
+	lo, hi, isRange := strings.Cut(s, "..")
+	parts := []string{lo}
+	if isRange {
+		parts = append(parts, hi)
 	}
+	terms := make([]term, len(parts))
+	for i, p := range parts {
+		if terms[i], err = whole(p); err != nil {
+			return nil, fmt.Errorf("expects milliseconds, a whole number >= 0, or <min>..<max>: %w", err)
+		}
+	}
+	return withTerms(terms, func(v []any) (stream.Stage, error) {
+		ms := make([]int, len(v))
+		for i, x := range v {
+			n, err := toInt(x)
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("expects milliseconds, a whole number >= 0, got %s", eval.Text(x))
+			}
+			ms[i] = n
+		}
+		from, to := ms[0], ms[len(ms)-1]
+		if to < from {
+			return nil, fmt.Errorf("expects <min>..<max> with min <= max, got %d..%d", from, to)
+		}
+		return pauseFor(from, to), nil
+	})
+}
+
+// pauseFor waits before passing each item on: from to to milliseconds,
+// chosen at random.
+func pauseFor(from, to int) stream.Stage {
 	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
 		ms := from
 		if to > from {
@@ -134,33 +160,7 @@ func buildPause(arg op.Arg, _ op.Env) (stream.Stage, error) {
 		case <-ctx.Done():
 			return it, ctx.Err()
 		}
-	}), nil
-}
-
-// pauseRange reads "<ms>" or "<min>..<max>".
-func pauseRange(s string) (from, to int, err error) {
-	lo, hi, isRange := strings.Cut(s, "..")
-	if from, err = millis(lo); err != nil {
-		return 0, 0, err
-	}
-	if !isRange {
-		return from, from, nil
-	}
-	if to, err = millis(hi); err != nil {
-		return 0, 0, err
-	}
-	if to < from {
-		return 0, 0, fmt.Errorf("expects <min>..<max> with min <= max, got %q", s)
-	}
-	return from, to, nil
-}
-
-func millis(s string) (int, error) {
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("expects milliseconds, a whole number >= 0, or <min>..<max>, got %q", s)
-	}
-	return n, nil
+	})
 }
 
 func buildRepeatIf(arg op.Arg, _ op.Env) (stream.Stage, error) {

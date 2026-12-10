@@ -43,7 +43,13 @@ func TestCommands(t *testing.T) {
 		{"range", "range: 1..4", "1|2|3|4"},
 		{"range down", "range: 3..1", "3|2|1"},
 		{"range step", "range: 0..10..5", "0|5|10"},
-		{"range quoted", `range: "1..2"`, "1|2"},
+		{"range of constants", "def:\n    n=3\n    step=2\nrange: 1..def.n..def.step", "1|3"},
+		{"constants in values", "def:\n    l=[1, 2]\n    s=\"x\"\nvalues: def.l; def.s; 3", "[1,2]|x|3"},
+		{"limit by a constant", "def:\n    n=2\nrange: 1..10\nlimit: def.n", "1|2"},
+		{"skip and last by constants", "def:\n    n=2\nrange: 1..6\nskip: def.n\nlast: def.n", "5|6"},
+		{"separator constant", "def:\n    sep=\" + \"\nrange: 1..3\njoin: def.sep", "1 + 2 + 3"},
+		{"split by a constant", "def:\n    sep=\",\"\nvalues: \"a,b\"\nsplit: def.sep", "a|b"},
+		{"constants in a sub-chain", "def:\n    n=2\nrange: 1..2\n    range: 1..def.n\n    sum", "3|3"},
 		{"computed range", "def:\n    n=2\nmap: 1..def.n + 1\nflatten", "1|2|3"},
 		{"values", `values: "a"; 1; {"k":"v"}`, `a|1|{"k":"v"}`},
 		{"values long form", "values:\n    - \"x; y\"\n    - 2.5", "x; y|2.5"},
@@ -195,6 +201,9 @@ func TestBuildErrors(t *testing.T) {
 	cases := map[string]string{
 		"unknown command":        "nope",
 		"merge is a function":    "values: 1\nmerge: it",
+		"expression in a range":  "def:\n    n=2\nrange: 1..def.n + 1",
+		"undeclared in values":   "values: def.nope",
+		"bare word in values":    "values: abc",
 		"bad expression":         "range: 1..2\nmap: it +",
 		"unknown name":           "range: 1..2\nmap: x",
 		"missing expr":           "range: 1..2\nfilter",
@@ -473,13 +482,13 @@ func TestDefsAreConstants(t *testing.T) {
 }
 
 func TestUndeclared(t *testing.T) {
-	src := "def:\n    k=3\nops:\n    d\n        map: it + def.gone\nvalues: 1\nmap: def.k + def.kk\nexec: echo \"$def_x\" '$def_quoted'\nops.e"
+	src := "def:\n    k=3\nops:\n    d\n        map: it + def.gone\nvalues: 1\nmap: def.k + def.kk\nexec: echo \"$def_x\" '$def_quoted'\nops.e\nlimit: def.n"
 	_, err := run(t, ops.Registry(), src, nil)
 	u, ok := errors.AsType[*engine.UndeclaredError](err)
 	if !ok {
 		t.Fatalf("got %v", err)
 	}
-	want := "line 5: def.gone is not declared; line 7: def.kk is not declared; line 8: def.x is not declared; line 9: ops.e is not declared (constants: k; ops: d)"
+	want := "line 5: def.gone is not declared; line 7: def.kk is not declared; line 8: def.x is not declared; line 9: ops.e is not declared; line 10: def.n is not declared (constants: k; ops: d)"
 	if u.Error() != want {
 		t.Errorf("got  %s\nwant %s", u, want)
 	}

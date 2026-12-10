@@ -110,8 +110,11 @@ func TestPause(t *testing.T) {
 	if err != nil || got != "1|2|3|4|5" || time.Since(began) < 5*time.Millisecond || time.Since(began) > time.Second {
 		t.Fatalf("got %q, %v after %v", got, err, time.Since(began))
 	}
-	if got, err := run(t, ops.Registry(), `values: 1`+"\npause: \"0\"", nil); err != nil || got != "1" {
-		t.Fatalf("got %q, %v", got, err)
+	if got, err := run(t, ops.Registry(), "def:\n    ms=0\n    max=2\nvalues: 1\npause: def.ms..def.max", nil); err != nil || got != "1" {
+		t.Fatalf("constants: got %q, %v", got, err)
+	}
+	if _, err := run(t, ops.Registry(), `values: 1`+"\npause: \"0\"", nil); err == nil {
+		t.Fatal("a pause is a number, not a string")
 	}
 
 	// a cancelled run does not wait

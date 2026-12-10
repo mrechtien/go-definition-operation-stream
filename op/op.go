@@ -53,7 +53,8 @@ type Input int
 
 const (
 	// Values: the text is a list of literal values separated by ; outside
-	// of double quotes. Values are data, never expressions; to compute one,
+	// of double quotes. Values are data, never expressions: literals, or
+	// def.<name>, a constant known when a run starts. To compute one,
 	// use map before the operation.
 	Values Input = iota
 	// Raw: the text is a single value taken as written, e.g. a shell line.

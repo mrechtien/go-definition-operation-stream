@@ -16,8 +16,7 @@ ops:
         exec: curl -sf "$base$path"
         fromJSON
 
-map: 1..def.users
-flatten
+range: 1..def.users
 # params are name = <value>, separated by ; or one per - line
 ops.get: base = def.api
     - path = "/todos?userId=" + str(it)

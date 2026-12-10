@@ -22,8 +22,7 @@ ops:
             - headers = merge(def.headers, {"user-agent": def.agent})
         fromJSON
 
-map: 1..def.users
-flatten
+range: 1..def.users
 ops.get: path = "/todos"; query = {userId: it, completed: false}
 map: {user: it[0].userId, open: len(it)}
 print: "user {{it.user}}: {{it.open}} open"

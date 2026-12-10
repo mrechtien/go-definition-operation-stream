@@ -144,15 +144,15 @@ func buildJoin(arg op.Arg, _ op.Env) (stream.Stage, error) {
 		return nil, err
 	}
 	if len(arg.Elements()) == 0 {
-		sep = ", "
-	} else if sep, err = separator(sep); err != nil {
-		return nil, err
+		sep = `", "`
 	}
-	return fold(func() []string { return nil },
-		func(_ context.Context, l []string, it stream.Item) ([]string, error) {
-			return append(l, eval.Text(it.Value)), nil
-		},
-		func(l []string) (any, error) { return strings.Join(l, sep), nil }), nil
+	return separatorTerm(sep, func(sep string) stream.Stage {
+		return fold(func() []string { return nil },
+			func(_ context.Context, l []string, it stream.Item) ([]string, error) {
+				return append(l, eval.Text(it.Value)), nil
+			},
+			func(l []string) (any, error) { return strings.Join(l, sep), nil })
+	})
 }
 
 func buildGroupBy(arg op.Arg, _ op.Env) (stream.Stage, error) {

@@ -23,7 +23,8 @@ range: 1..4
     # ---- sub-chain: runs 4 times, once for n = 1, 2, 3, 4 ----
     # each run has its own copy of ctx
     set: ctx.n = it
-    # 1..n (values are never expressions: compute a range with map)
+    # 1..n: range takes numbers and constants (def.<name>); a range up to
+    # a ctx value is computed with map
     map: 1..ctx.n
     flatten
     map: it * it

@@ -130,10 +130,9 @@ func buildSplit(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if sep == "" {
 		return splitter(strings.Fields), nil
 	}
-	if sep, err = separator(sep); err != nil {
-		return nil, err
-	}
-	return splitter(func(s string) []string { return strings.Split(s, sep) }), nil
+	return separatorTerm(sep, func(sep string) stream.Stage {
+		return splitter(func(s string) []string { return strings.Split(s, sep) })
+	})
 }
 
 func splitter(split func(string) []string) stream.Stage {
@@ -223,27 +222,15 @@ func buildDistinct(arg op.Arg, _ op.Env) (stream.Stage, error) {
 }
 
 func buildSkip(arg op.Arg, _ op.Env) (stream.Stage, error) {
-	n, err := argInt(arg)
-	if err != nil {
-		return nil, err
-	}
-	return stream.Skip(n), nil
+	return countTerm(arg, stream.Skip)
 }
 
 func buildLimit(arg op.Arg, _ op.Env) (stream.Stage, error) {
-	n, err := argInt(arg)
-	if err != nil {
-		return nil, err
-	}
-	return stream.Limit(n), nil
+	return countTerm(arg, stream.Limit)
 }
 
 func buildLast(arg op.Arg, _ op.Env) (stream.Stage, error) {
-	n, err := argInt(arg)
-	if err != nil {
-		return nil, err
-	}
-	return stream.Last(n), nil
+	return countTerm(arg, stream.Last)
 }
 
 func buildTakeWhile(arg op.Arg, _ op.Env) (stream.Stage, error) {
