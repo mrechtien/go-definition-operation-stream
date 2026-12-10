@@ -19,7 +19,7 @@ ops:
         http:
             - url = def.api + path
             - query = query
-            - headers = merge: def.headers; {"user-agent": def.agent}
+            - headers = merge(def.headers, {"user-agent": def.agent})
         fromJSON
 
 map: 1..def.users

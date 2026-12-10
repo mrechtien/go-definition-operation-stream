@@ -34,7 +34,7 @@ sum
 
 - **Operation:** `word: values`, or just `word` when there are no values.
   The lines at the top level form one chain, top to bottom. An operation may
-  work like an operator (`filter`, `map`), a function (`merge`) or a command
+  work like an operator (`filter`, `map`) or a command
   (`exec`, `http`); `defops ops` lists them all.
 - **Indentation:** operations indented below an operation form a sub-chain of
   it. See [Sub-chains and ctx](#sub-chains-and-ctx).
@@ -48,7 +48,7 @@ responsibilities apart: data, code and shell lines never mix.
 |---|---|---|
 | Values | `values`, `range`, `join`, `split`, `limit`, `skip`, `last`, `pause` | a list of literal values, split at `;`. Values are never expressions. |
 | Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
-| Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. (`merge` and `concat` take several, split at `;`.) |
+| Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
 | Named | `http`, `read`, `parallel`, `repeatIf`, calls of declared operations (`ops.<name>`) | params, `name = <value>`, split at `;` or one per `- ` line. See [Params](#params). |
 
 `defops ops` shows each operation's input. To compute something that an operation
@@ -119,7 +119,7 @@ into a `'''` block.
 
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operations that take several values have `- ` lines: `values`, `read`, `set`,
-`fromJSON`, `fromYAML`, `select`, `merge`, `concat`, the operations that take
+`fromJSON`, `fromYAML`, `select`, the operations that take
 params (`http`, `read`, `parallel`, `repeatIf`) and calls of declared
 operations with params. `def:` and `ops:` are sections, not operations: they stand alone on
 their line, with each declaration on its own line below them. An operation that takes one value (`map`, `filter`, `exec`, `limit`,
@@ -189,7 +189,7 @@ separated by `;`, or one per `- ` line; there are no positional values.
 
 ```
 http: url = def.api + "/todos"; query = {userId: 1}
-    - headers = merge: def.headers; {authorization: "Bearer {{def.token}}"}
+    - headers = merge(def.headers, {authorization: "Bearer {{def.token}}"})
     - timeout = "5s"
 ```
 
@@ -197,7 +197,7 @@ A value is one of:
 
 - **a literal:** `"text"`, `12`, `true`, `{a: 1}`, `[1, 2]` (JSON too);
 - **an operation line:** it starts with `word:` or `ops.<name>`, such as
-  `read: path = "body.json"` or `merge: def.headers; {x: "1"}`. It runs for
+  `read: path = "body.json"`. It runs for
   the item the operation works on, which it sees as `it`, with a copy of the
   caller's `ctx`. Its one item is the value, several are a list, none is an
   error. A
@@ -206,7 +206,8 @@ A value is one of:
   and in the body of a declared operation its params.
 
 A `;` starts a new param only when `name =` follows it, so an operation line
-keeps its own `;`: in the example above, `merge:` gets both maps.
+keeps its own `;`: in `body = exec: date; uptime`, `exec` runs both
+commands.
 
 Params without a default are required; a missing one is an error, found
 before anything runs (the editor accepts the line, as the param may still
@@ -371,16 +372,16 @@ Operations such as `map`, `filter` and `sort` take an
 uses Go-like syntax.
 
 **Functions.** An expression can call functions: expr-lang's builtins, plus
-two of DefOpS's own. The ones used most:
+four of DefOpS's own. The ones used most:
 
 | For | Functions |
 |---|---|
 | Text | `upper(s)`, `lower(s)`, `trim(s)`, `trimPrefix(s, p)`, `trimSuffix(s, p)`, `split(s, sep)`, `replace(s, old, new)`, `repeat(s, n)`, `indexOf(s, sub)`, `hasPrefix(s, p)`, `hasSuffix(s, p)` |
 | Numbers | `abs(x)`, `round(x)`, `floor(x)`, `ceil(x)`, `max(a, b)`, `min(a, b)` |
 | Conversion | `str(x)`, `string(x)`, `int(x)`, `float(x)`, `type(x)` |
-| Lists | `len(l)`, `first(l)`, `last(l)`, `take(l, n)`, `reverse(l)`, `sort(l)`, `uniq(l)`, `concat(a, b)`, `flatten(l)`, `join(l, sep)`, `sum(l)`, `mean(l)` |
+| Lists | `len(l)`, `first(l)`, `last(l)`, `take(l, n)`, `reverse(l)`, `sort(l)`, `uniq(l)`, `concat(a, b, ...)`, `flatten(l)`, `join(l, sep)`, `sum(l)`, `mean(l)` |
 | Lists, with a predicate | `filter(l, # > 1)`, `map(l, # * 2)`, `count(l, # > 1)`, `any(l, # > 1)`, `all(l, # > 0)`, `find(l, # > 1)`, `groupBy(l, # % 2)`, `sortBy(l, .name)` |
-| Maps | `keys(m)`, `values(m)`, `toPairs(m)`, `fromPairs(l)`, `get(m, key)` |
+| Maps | `keys(m)`, `values(m)`, `merge(a, b, ...)`, `toPairs(m)`, `fromPairs(l)`, `get(m, key)` |
 | Encoding | `toJSON(x)`, `fromJSON(s)`, `toBase64(s)`, `fromBase64(s)` |
 | Time | `now()`, `date(s)`, `duration(s)` |
 | Formatting | `sprintf(format, args...)` |
@@ -390,6 +391,10 @@ two of DefOpS's own. The ones used most:
   expr-lang's, with Go's formatting.
 - `sprintf(format, args...)` (DefOpS's own) is Go's `fmt.Sprintf`, with lists
   and maps formatted as JSON: `sprintf("%03d", it)`.
+- `merge(a, b, ...)` and `concat(a, b, ...)` (DefOpS's own) merge maps, later
+  keys winning, and join lists. Both skip `nil`, so an optional part needs no
+  `??`: `map: merge(it, {seen: true})` adds a key to a map item,
+  `headers = merge(def.headers, ctx?.extra)` adds headers if there are any.
 - The functions with a predicate work on one list, inside an expression.
   In the predicate, `#` is the list's element and `.name` a field of it;
   both exist only there. Some of these functions share a name with an
@@ -634,7 +639,7 @@ Commands and relative paths resolve against the `.dos` file's directory.
 | Kind | Operations |
 |---|---|
 | Initiating | `range`, `values`, `read`, `exec`, `http` |
-| Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromJSON`, `fromYAML`, `toJSON`, `toYAML`, `lines`, `split`, `flatten`, `merge`, `concat`, `write` |
+| Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromJSON`, `fromYAML`, `toJSON`, `toYAML`, `lines`, `split`, `flatten`, `write` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
 | Flow | `peek`, `sidechain`, `pause`, `repeatIf`, `parallel`, `gather` |
@@ -728,13 +733,6 @@ emits the response body as text; follow it with `fromJSON`. Its params:
 In previews, a request whose method is written as `GET` or `HEAD` (or that
 has neither method nor body) runs without asking, cached like any effect;
 any other asks first. See `examples/11-http.dos`.
-
-**merge and concat.** `merge: {a: 1}; def.base` merges maps, later keys
-winning; `concat: [1]; def.more` joins lists. Each takes expressions,
-separated by `;` or one per `- ` line, and skips `nil`. The item takes part
-only when written: `merge: it; {seen: true}` adds a key to each map item,
-`concat: it; [0]` appends to each list item. In a param:
-`headers = merge: def.headers; {x: "1"}`.
 
 **JSON and YAML.** `fromJSON` parses each item's text as JSON, `fromYAML`
 as YAML, emitting one item per YAML document (`---` separates them). Given

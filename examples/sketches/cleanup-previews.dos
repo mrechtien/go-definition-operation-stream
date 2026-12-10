@@ -39,7 +39,7 @@ ops:
     # OPEN: paging reads indirectly (a range of pages, stopped by takeWhile)
     gitList: path; query = {}
         range: 1..50
-        http: url = def.git + path; query = merge: query; {per_page: 100, page: it}
+        http: url = def.git + path; query = merge(query, {per_page: 100, page: it})
             - headers = {authorization: "Bearer {{def.gitToken}}"}
         fromJSON
         takeWhile: len(it) > 0

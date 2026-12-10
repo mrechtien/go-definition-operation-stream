@@ -775,7 +775,7 @@ func TestCompleteNamedParams(t *testing.T) {
 		{"http: url = \"x\"; method = \"p", `"POST"|"PUT"|"PATCH"`},
 		{"http: url = def.", ""},
 		{"http: url = \"x\"; body = rea", "read: "},
-		{"http: url = \"x\"; headers = merge: {a: 1}; ", "method = |query = |body = |fail = |response = |timeout = |cookies = "},
+		{"http: url = \"x\"; headers = merge({a: 1}, {b: 2}); ", "method = |query = |body = |fail = |response = |timeout = |cookies = "},
 		{"ops.wrap: ", "s = |pre = "},
 		{"ops.wrap: pre = \"[\"; ", "s = "},
 	}

@@ -22,7 +22,7 @@ func CutParam(s string) (name, value string, ok bool) {
 // SplitParams splits the params written after a colon, name = value; ...
 // at the semicolons that start a new param: a part that does not start
 // with name = (or, in a declaration, is not a bare name) belongs to the
-// value before it, so the ; of a value such as merge: a; b stays in it.
+// value before it, so the ; of a value such as read: path = "a"; lines = true stays in it.
 func SplitParams(s string) ([]string, error) {
 	parts, err := SplitValues(s)
 	if err != nil {

@@ -140,6 +140,9 @@ func TestCommands(t *testing.T) {
 		{"allMatch", "range: 1..1000000\nallMatch: it < 3", "false"},
 		{"noneMatch", "range: 1..3\nnoneMatch: it > 3", "true"},
 		{"after an aggregate", "range: 1..4\ncount\nmap: it * 2", "8"},
+		{"merge the item", "values: {\"a\": 1}\nmap: merge(it, {seen: true})\ntoJSON", `{"a":1,"seen":true}`},
+		{"merge in a param", "ops:\n    show: m\n        map: m\nvalues: 1\nops.show: m = merge({a: 1}, {b: it})\ntoJSON", `{"a":1,"b":1}`},
+		{"concat in a constant", "def:\n    l=concat([1], [2])\nvalues: 1\nmap: def.l\ntoJSON", `[1,2]`},
 		{"exec source", "exec: printf 'x\\ny'\nlines", "x|y"},
 		{"exec line is not split", "values: abc\nset: ctx.k = 'v'\nexec: tr a-z A-Z; printf '%s' \"-$it-$ctx_k\"", "ABC-abc-v"},
 		{"exec env", "range: 1..2\nexec: echo $((it * 2))", "2|4"},
@@ -190,6 +193,7 @@ func TestPrint(t *testing.T) {
 func TestBuildErrors(t *testing.T) {
 	cases := map[string]string{
 		"unknown command":        "nope",
+		"merge is a function":    "values: 1\nmerge: it",
 		"bad expression":         "range: 1..2\nmap: it +",
 		"unknown name":           "range: 1..2\nmap: x",
 		"missing expr":           "range: 1..2\nfilter",

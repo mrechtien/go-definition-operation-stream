@@ -340,3 +340,33 @@ func TestJSONTrailingCommas(t *testing.T) {
 		t.Errorf("literal %v", got)
 	}
 }
+
+func TestMergeAndConcat(t *testing.T) {
+	cases := map[string]string{
+		`merge({a: 1, b: 1}, {b: 2})`: `{"a":1,"b":2}`,
+		`merge(it, {seen: true})`:     `{"seen":true,"x":1}`,
+		`merge({a: 1}, nil)`:          `{"a":1}`,
+		`merge({a: 1})`:               `{"a":1}`,
+		`concat([1], [2, 3], 4..5)`:   `[1,2,3,4,5]`,
+		`concat([1], nil)`:            `[1]`,
+	}
+	for src, want := range cases {
+		e, err := Compile(src)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		v, err := e.Eval(WithCtx(context.Background(), NewContext(nil)), stream.Item{Value: map[string]any{"x": 1}})
+		if err != nil || Text(v) != want {
+			t.Errorf("%s: got %s, %v; want %s", src, Text(v), err, want)
+		}
+	}
+	for src, msg := range map[string]string{`merge({a: 1}, 1)`: "merges maps, got the number 1", `concat([1], {a: 1})`: "joins lists, got a map"} {
+		e, err := Compile(src)
+		if err == nil {
+			_, err = e.Eval(WithCtx(context.Background(), NewContext(nil)), stream.Item{})
+		}
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: got %v, want %q", src, err, msg)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -40,6 +41,38 @@ var functions = []expr.Option{
 		}
 		return Sprintf(format, args[1:]...), nil
 	}, new(func(string, ...any) string)),
+	// merge and concat replace expr's own: they give the maps and lists
+	// every other value is, and skip nil, so an optional part needs no ??.
+	expr.Function("merge", func(args ...any) (any, error) {
+		out := map[string]any{}
+		for _, a := range args {
+			if a == nil {
+				continue
+			}
+			m, ok := a.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("merge merges maps, got %s", Describe(a))
+			}
+			maps.Copy(out, m)
+		}
+		return out, nil
+	}, new(func(...any) map[string]any)),
+	expr.Function("concat", func(args ...any) (any, error) {
+		out := []any{}
+		for _, a := range args {
+			if a == nil {
+				continue
+			}
+			r := reflect.ValueOf(a)
+			if r.Kind() != reflect.Slice && r.Kind() != reflect.Array {
+				return nil, fmt.Errorf("concat joins lists, got %s", Describe(a))
+			}
+			for i := range r.Len() {
+				out = append(out, r.Index(i).Interface())
+			}
+		}
+		return out, nil
+	}, new(func(...any) []any)),
 }
 
 // Sprintf formats like fmt.Sprintf, except that %s, %v and %q take any
