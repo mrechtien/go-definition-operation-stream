@@ -205,11 +205,11 @@ func TestBlockSpans(t *testing.T) {
 }
 
 func TestConstValues(t *testing.T) {
-	doc, err := Parse("def:\n    n=123\n    f=1,234.5\n    neg=-0.5\n    s=\"a b\"\n    yes=true\n    no=false\n    l=[1, 2]\n    home=$HOME\n\n    now=exec: date +%Y\nvalues: 1")
+	doc, err := Parse("def:\n    n=123\n    f=1234.5\n    neg=-0.5\n    s=\"a b\"\n    yes=true\n    no=false\n    l=[1, 2]\n    home=$HOME\n\n    now=exec: date +%Y\nvalues: 1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"n": "123", "f": "1,234.5", "neg": "-0.5", "s": `"a b"`, "yes": "true", "no": "false", "l": "[1, 2]", "home": "$HOME"}
+	want := map[string]string{"n": "123", "f": "1234.5", "neg": "-0.5", "s": `"a b"`, "yes": "true", "no": "false", "l": "[1, 2]", "home": "$HOME"}
 	for _, k := range doc.Consts {
 		if k.Name == "now" {
 			if k.Chain == nil || k.Chain.Op != "exec" || k.Chain.Inline != "date +%Y" || k.Line != 11 {

@@ -66,19 +66,20 @@ Values come in three forms:
 
 1. **Single line:** after the colon, separated by `;` (only for operations
    that take values). A `;` inside `"double quotes"` doesn't split:
-   `values: "a; b"; c` is two values.
+   `values: "a; b"; "c"` is two values.
 2. **Multi-line:** one value per line, starting with `- `. These lines are
    never split.
 
    ```
    values:
-       - a
-       - b; still one value
+       - "a"
+       - "b; still one value"
    ```
 3. **Block:** a value spanning several lines, between `'''` lines. It can be
    an operation's only value, or one of the `- ` values. The content's common
    indentation is removed; `#` and `-` lines inside are content, and so are
-   double quotes, so JSON can be written as it is.
+   double quotes, so JSON can be written as it is. In data (`values`), a
+   block is a string, the text as written.
 
    ```
    exec: '''
@@ -124,12 +125,21 @@ params (`http`, `read`, `parallel`, `fanout`, `repeatIf`) and calls of declared
 operations with params. `def:` and `ops:` are sections, not operations: they stand alone on
 their line, with each declaration on its own line below them. An operation that takes one value (`map`, `filter`, `exec`, `limit`,
 ...) takes it after the colon, or as a block opened there (`exec: '''`); one
-that takes none (`count`, `flatten`, ...) has nothing after its colon. A
-`"double-quoted"` value is a string with Go escapes (`"\n"`), so a separator
-can be a space: `join: " "`. In data (`values`, `-def`), numbers,
-`true`/`false` and JSON lists or objects are recognized, and anything else is
-the text as written. Constants are stricter, see
-[Declarations](#declarations).
+that takes none (`count`, `flatten`, ...) has nothing after its colon.
+
+**Literals.** Wherever data is written (`values`, the separator of `join`
+and `split`, constants, the defaults of `${NAME:<default>}`), a value is a
+literal, one of:
+
+| Literal | Is |
+|---|---|
+| `"text"` | a string, always in double quotes, with Go escapes (`"\n"`); so a separator can be a space: `join: " "` |
+| `12`, `-1.5`, `2e3` | a number: `.` before the decimals, no `,` between digits |
+| `true`, `false` | a boolean |
+| `[1, "a"]`, `{"k": 1}` | a JSON list or object |
+
+Anything else is an error that says so: `values: a` is refused, write
+`values: "a"`. Only a `'''` block is text as it is written.
 
 **Reading files.** `read` takes params (see [Params](#params)):
 
@@ -236,7 +246,7 @@ inc:
     - lib/text.dos
 def:
     name="value"
-    num=1,234.5
+    num=1234.5
     debug=false
     home=$HOME
     port=${PORT:8080}
@@ -259,13 +269,10 @@ ops:
 
   | Value | Is |
   |---|---|
-  | `123`, `-1.5`, `1,234.5`, `2e3` | a number. English for now: `.` before the decimals, `,` only between groups of three digits |
-  | `"a string"` | a string, always in double quotes, with Go escapes (`"\t"`) |
-  | `true`, `false` | a boolean |
-  | `[1, 2]`, `{"k": "v"}` | JSON |
+  | `"a string"`, `123`, `-1.5`, `true`, `[1, 2]`, `{"k": "v"}` | a literal, see [Literals](#values) |
   | `def.n * 2`, `"{{def.host}}:{{def.port}}"`, `{url: def.api, n: def.n}` | an expression, worked out when the run starts with the constants above it (`it` and `ctx` are empty) |
-  | `$NAME`, `${NAME}` | the environment variable `NAME` when the run starts; an unset one is an error. Its text is read like data: `8080` is a number, `true` a boolean |
-  | `${NAME:<default>}` | the same, with a default for when `NAME` is unset or empty: a literal, `${PORT:8080}`, `${HOST:"localhost"}`, `${TAGS:["a", "b"]}`. Unlike the shell's `${NAME:-default}`, no `-`: a negative number goes after a blank, `${OFFSET: -1}` |
+  | `$NAME`, `${NAME}` | the environment variable `NAME` when the run starts, as a string; an unset one is an error |
+  | `${NAME:<default>}` | the same, with a default for when `NAME` is unset or empty: a literal, `${PORT:8080}`, `${HOST:"localhost"}`, `${TAGS:["a", "b"]}`. The default gives the variable's kind: with `${PORT:8080}`, `PORT` must be a number. Unlike the shell's `${NAME:-default}`, no `-`: a negative number goes after a blank, `${OFFSET: -1}` |
   | `exec: date +%Y`, `map: def.n * 2`, `ops.load` | an operation line, which works out the value when the run starts: its one item, or a list of all its items; none is an error |
   | `fromYAML: '''`, `fromJSON: '''`, `exec: '''` | an operation line that opens a `'''` value: the lines below it, up to `'''`, are its text. This is how multi-line YAML, JSON or a script goes into a constant |
 
@@ -275,8 +282,12 @@ ops:
   are declared, so an operation line reads the constants above it, not those
   below. A command there has effects like any other: previews ask first.
   `defops run -def name=value` overrides a constant (its operation line then
-  does not run), and only declared names can be overridden; there,
-  quotes are optional. Steps read a constant as `def.<name>` (in a shell line,
+  does not run), and only declared names can be overridden. The value takes
+  the kind of the constant: for one declared as a `"string"` (or a `$NAME`
+  without a default of another kind), the text as written, so quotes are
+  optional and `-def version=1.10` stays the text `1.10`; for any other, a
+  literal of its kind, so `-def size=abc` is an error when `size=2` is
+  declared. Steps read a constant as `def.<name>` (in a shell line,
   `$def_<name>`), everywhere: in the chain, in sub-chains and in declared
   operations.
   Constants are read-only, and they are not in `ctx`.
@@ -331,7 +342,7 @@ Because `ctx` lives as long as the chain runs, it can collect across items:
 ```
 set: ctx.seen = {}
     - ctx.order = []
-values: b; a; b
+values: "b"; "a"; "b"
 set: ctx.seen[it] = (ctx.seen[it] ?? 0) + 1
     - ctx.order += it
 count
@@ -497,7 +508,7 @@ print: "{{it.name}}: {{size / 1000000}} MB"
   aggregation inside (`count`, `sum`, `collect`, `first`, ...) gives one
   value per item. `defops check` and the editor note a sidechain whose steps
   may emit several values per item (`lines`, `split`, `flatten`, `select`,
-  `values: a; b`, ...), since each turns into an event of its own. End it
+  `values: "a"; "b"`, ...), since each turns into an event of its own. End it
   with `collect` for one list, or `first` for one value, if that is what
   is meant. To run steps without any events coming out, use `peek`.
 - **Where a name is seen:** by the steps after the sidechain on its level,
@@ -902,7 +913,7 @@ For both:
 - What lanes print can interleave between lines, not within one.
 
 Initiating operations run once per incoming item, so one in the middle of a
-chain acts like a flat-map: `values: a; b` emits both values for each item.
+chain acts like a flat-map: `values: "a"; "b"` emits both values for each item.
 Aggregate operations emit one result item, and steps after them work on that
 result (`count`, then `map: it * 2`). `ctx` holds what `set` put there for
 all the items before, so a result can be combined with it:

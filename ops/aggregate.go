@@ -145,8 +145,8 @@ func buildJoin(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	if len(arg.Elements()) == 0 {
 		sep = ", "
-	} else {
-		sep = eval.Unquote(sep)
+	} else if sep, err = separator(sep); err != nil {
+		return nil, err
 	}
 	return fold(func() []string { return nil },
 		func(_ context.Context, l []string, it stream.Item) ([]string, error) {

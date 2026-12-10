@@ -178,9 +178,9 @@ func TestTUIAddsValueLines(t *testing.T) {
 }
 
 func TestTUIEscDropsOnlyTheNewLine(t *testing.T) {
-	m := newTestTUI(t, "values: a", "count")
-	m.press("alt+enter", "b", "alt+enter", "c", "alt+enter", "d", "esc")
-	wantLines(t, m, "values: a", "    - b", "    - c", "count")
+	m := newTestTUI(t, "values: \"a\"", "count")
+	m.press("alt+enter", `"b"`, "alt+enter", `"c"`, "alt+enter", `"d"`, "esc")
+	wantLines(t, m, "values: \"a\"", `    - "b"`, `    - "c"`, "count")
 	if m.mode != focusMode || m.focus != 0 || !strings.Contains(m.msg, "kept") {
 		t.Errorf("mode %v, focus %d, message %q", m.mode, m.focus, m.msg)
 	}
@@ -188,7 +188,7 @@ func TestTUIEscDropsOnlyTheNewLine(t *testing.T) {
 		t.Errorf("the kept lines are previewed: %v", m.previewValues())
 	}
 	m.press("z")
-	wantLines(t, m, "values: a", "    - b", "count")
+	wantLines(t, m, "values: \"a\"", `    - "b"`, "count")
 
 	// a line that is not valid is not kept: shift+enter stays on it
 	m = newTestTUI(t, "set: ctx.a = 1")
@@ -201,7 +201,7 @@ func TestTUIEscDropsOnlyTheNewLine(t *testing.T) {
 }
 
 func TestTUINoValueLinesForOperationsWithoutValues(t *testing.T) {
-	m := newTestTUI(t, "values: a", "count")
+	m := newTestTUI(t, "values: \"a\"", "count")
 	m.press("G", "alt+enter")
 	if m.mode != focusMode || !m.isErr || !strings.Contains(m.msg, "count takes no values") {
 		t.Fatalf("mode %v, message %q", m.mode, m.msg)
@@ -211,28 +211,28 @@ func TestTUINoValueLinesForOperationsWithoutValues(t *testing.T) {
 		t.Errorf("rows %+v, message %q", m.ed.rows, m.msg)
 	}
 	m.press("esc")
-	wantLines(t, m, "values: a", "count")
+	wantLines(t, m, "values: \"a\"", "count")
 
 	// an operation with one value takes it on its line only
-	m = newTestTUI(t, "values: a", "map: it")
+	m = newTestTUI(t, "values: \"a\"", "map: it")
 	m.press("G", "e", "alt+enter")
 	if len(m.ed.rows) != 1 || !strings.Contains(m.msg, "map takes one value, written after the colon") {
 		t.Errorf("rows %+v, message %q", m.ed.rows, m.msg)
 	}
 	// but a ''' value after its colon has lines
 	m.press("esc", "e", "backspace", "backspace", `'''`, "alt+enter", "it", "enter")
-	wantLines(t, m, "values: a", `map: '''`, "    it", `    '''`)
+	wantLines(t, m, "values: \"a\"", `map: '''`, "    it", `    '''`)
 }
 
 func TestTUIExpandsBlock(t *testing.T) {
-	m := newTestTUI(t, "values: a")
+	m := newTestTUI(t, "values: \"a\"")
 	m.press("a", `exec: '''`, "enter")
 	if got := m.ed.lines(); !reflect.DeepEqual(got, []string{`exec: '''`, "", `    '''`}) || m.ed.row != 1 {
 		t.Fatalf("expanded: %q, row %d", got, m.ed.row)
 	}
 	// shift+enter adds a line to the value's text; enter accepts
 	m.press("tr a-z A-Z", "alt+enter", "cat", "enter")
-	wantLines(t, m, "values: a", `exec: '''`, "    tr a-z A-Z", "    cat", `    '''`)
+	wantLines(t, m, "values: \"a\"", `exec: '''`, "    tr a-z A-Z", "    cat", `    '''`)
 
 	// editing the value again keeps its closing line, which is not edited
 	m.press("e")
@@ -252,9 +252,9 @@ func TestTUIExpandsBlock(t *testing.T) {
 }
 
 func TestTUIExpandsValueBlock(t *testing.T) {
-	m := newTestTUI(t, "values: a")
+	m := newTestTUI(t, "values: \"a\"")
 	m.press("e", "alt+enter", `'''`, "enter", "b", "alt+enter", "c", "enter")
-	wantLines(t, m, "values: a", `    - '''`, "        b", "        c", `        '''`)
+	wantLines(t, m, "values: \"a\"", `    - '''`, "        b", "        c", `        '''`)
 	if !reflect.DeepEqual(m.previewValues(), []string{"a", "b\nc"}) {
 		t.Errorf("preview %q", m.previewValues())
 	}
@@ -274,12 +274,12 @@ func TestTUIExpandsList(t *testing.T) {
 }
 
 func TestTUIExpandsValueList(t *testing.T) {
-	m := newTestTUI(t, "values: a")
+	m := newTestTUI(t, "values: \"a\"")
 	m.press("e", "alt+enter", "{", "enter", `"k": 1,`, "enter")
-	wantLines(t, m, "values: a", "    - {", `            "k": 1,`, "        }")
+	wantLines(t, m, "values: \"a\"", "    - {", `            "k": 1,`, "        }")
 	// at the end of the line that closes it, the next value follows
-	m.press("e", "alt+enter", "b", "enter")
-	wantLines(t, m, "values: a", "    - {", `            "k": 1,`, "        }", "    - b")
+	m.press("e", "alt+enter", `"b"`, "enter")
+	wantLines(t, m, "values: \"a\"", "    - {", `            "k": 1,`, "        }", `    - "b"`)
 	if !reflect.DeepEqual(m.previewValues(), []string{"a", `{"k":1}`, "b"}) {
 		t.Errorf("preview %q", m.previewValues())
 	}
@@ -380,7 +380,7 @@ func TestTUITabCompletesOrIndents(t *testing.T) {
 	}
 
 	// where there is nothing to complete and no text, tab indents
-	m = newTestTUI(t, "range: 1..2", "values: a")
+	m = newTestTUI(t, "range: 1..2", "values: \"a\"")
 	m.press("G", "alt+enter", "tab")
 	if m.ed.cur().kind != valueRow || m.ed.rows[0].indent != 4 || m.menu != nil {
 		t.Errorf("the unit goes one level in: indent %d, menu %v", m.ed.rows[0].indent, m.menu)
@@ -400,9 +400,9 @@ func TestTUITabCompletesOrIndents(t *testing.T) {
 }
 
 func TestTUIMovesBlocksAsUnits(t *testing.T) {
-	m := newTestTUI(t, "values: a", `exec: '''`, "    cat", `    '''`, "count")
+	m := newTestTUI(t, "values: \"a\"", `exec: '''`, "    cat", `    '''`, "count")
 	m.press("G", "m", "up", "enter")
-	wantLines(t, m, "values: a", "count", `exec: '''`, "    cat", `    '''`)
+	wantLines(t, m, "values: \"a\"", "count", `exec: '''`, "    cat", `    '''`)
 }
 
 func TestTUIIndentFocused(t *testing.T) {

@@ -84,16 +84,49 @@ func TestText(t *testing.T) {
 	}
 }
 
-func TestLiteral(t *testing.T) {
+func TestParseLiteral(t *testing.T) {
 	cases := map[string]any{
-		"42": 42, "-1": -1, "1.5": 1.5, "true": true, "false": false,
-		`"a; \"b\"\n"`: "a; \"b\"\n", `"7"`: "7", `"open`: `"open`,
-		"abc": "abc", "inf": "inf", "1..3": "1..3", " padded ": "padded",
-		`[1,"a"]`: []any{1.0, "a"}, `{"k":1}`: map[string]any{"k": 1.0}, "{not json": "{not json",
+		"42": 42, "-1": -1, "1.5": 1.5, "2e3": 2000.0, "007": 7, "true": true, "false": false,
+		`"a; \"b\"\n"`: "a; \"b\"\n", `"7"`: "7", ` "padded" `: "padded",
+		`[1,"a"]`: []any{1.0, "a"}, `{"k":1}`: map[string]any{"k": 1.0}, "[1,]": []any{1.0},
 	}
 	for in, want := range cases {
-		if got := Literal(in); !reflect.DeepEqual(got, want) {
-			t.Errorf("Literal(%q) = %#v, want %#v", in, got, want)
+		if got, err := ParseLiteral(in); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("ParseLiteral(%q) = %#v, %v; want %#v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"abc", "inf", "1..3", `"open`, "{not json", "1,234.5", "+1", "nil", ""} {
+		if got, err := ParseLiteral(in); err == nil {
+			t.Errorf("ParseLiteral(%q) = %#v, want an error", in, got)
+		}
+	}
+}
+
+func TestFromText(t *testing.T) {
+	cases := []struct {
+		like any
+		text string
+		want any
+	}{
+		{"", "1.10", "1.10"},
+		{"", `a "b"`, `a "b"`},
+		{0, "8080", 8080},
+		{1.5, "2", 2},
+		{false, "true", true},
+		{[]any{}, "[1]", []any{1.0}},
+		{nil, "7", 7},
+	}
+	for _, c := range cases {
+		if got, err := FromText(c.like, c.text); err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("FromText(%#v, %q) = %#v, %v; want %#v", c.like, c.text, got, err, c.want)
+		}
+	}
+	for _, c := range []struct {
+		like any
+		text string
+	}{{0, "abc"}, {0, `"8080"`}, {true, "1"}, {nil, "abc"}} {
+		if got, err := FromText(c.like, c.text); err == nil {
+			t.Errorf("FromText(%#v, %q) = %#v, want an error", c.like, c.text, got)
 		}
 	}
 }
@@ -335,9 +368,6 @@ func TestJSONTrailingCommas(t *testing.T) {
 	}
 	if _, err := JSON("[1,,]"); err == nil {
 		t.Error("only a comma before ] or } is dropped")
-	}
-	if got := Literal("[1,]"); !reflect.DeepEqual(got, []any{1.0}) {
-		t.Errorf("literal %v", got)
 	}
 }
 

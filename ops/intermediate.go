@@ -127,8 +127,11 @@ func buildSplit(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sep = eval.Unquote(sep); sep == "" {
+	if sep == "" {
 		return splitter(strings.Fields), nil
+	}
+	if sep, err = separator(sep); err != nil {
+		return nil, err
 	}
 	return splitter(func(s string) []string { return strings.Split(s, sep) }), nil
 }

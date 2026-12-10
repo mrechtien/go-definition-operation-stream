@@ -92,6 +92,19 @@ func argInt(arg op.Arg) (int, error) {
 	return n, nil
 }
 
+// separator reads the separator of join or split: a "string".
+func separator(s string) (string, error) {
+	v, err := eval.ParseLiteral(s)
+	if err != nil {
+		return "", err
+	}
+	sep, ok := v.(string)
+	if !ok {
+		return "", fmt.Errorf(`the separator is a string, written in "quotes": %q`, eval.Text(v))
+	}
+	return sep, nil
+}
+
 // fixedParam returns the value of a param that shapes the operation when
 // the document loads, so it must be written as a literal; ok is false if
 // it is not given.

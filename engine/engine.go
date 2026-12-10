@@ -28,6 +28,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -327,8 +328,8 @@ func (e *StepError) Error() string {
 func (e *StepError) Unwrap() error { return e.Err }
 
 // constValue works out a constant: an operation line runs, with the
-// constants above it; $NAME is the environment variable NAME; a number may
-// group its digits with , ; any other text is a literal.
+// constants above it; $NAME is the environment variable NAME, a string
+// unless its default is of another kind; anything else is a literal.
 func (p *Program) constValue(ctx context.Context, c constant, above map[string]any) (any, error) {
 	if c.stage != nil {
 		run := c.stage(stream.Items(stream.Item{}))
@@ -360,27 +361,84 @@ func (p *Program) constValue(ctx context.Context, c constant, above map[string]a
 		}
 		return nil, fmt.Errorf("%s: def: %s: %w", spec.At(c.File, c.Line), c.Name, err)
 	}
-	if spec.IsNumber(c.Value) {
-		return eval.Literal(strings.ReplaceAll(c.Value, ",", "")), nil
-	}
 	if strings.HasPrefix(c.Value, "$") {
 		ref, err := spec.ParseEnvRef(c.Value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: def: %s: %w", spec.At(c.File, c.Line), c.Name, err)
+		}
+		like, err := envKind(ref)
 		if err != nil {
 			return nil, fmt.Errorf("%s: def: %s: %w", spec.At(c.File, c.Line), c.Name, err)
 		}
 		v, ok := p.lookupEnv(ref.Name)
 		switch {
 		case ok && (v != "" || !ref.HasDefault):
-			return eval.Literal(v), nil
-		case ref.HasDefault:
-			if spec.IsNumber(ref.Default) {
-				return eval.Literal(strings.ReplaceAll(ref.Default, ",", "")), nil
+			val, err := eval.FromText(like, v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: def: %s: environment variable %s: %w", spec.At(c.File, c.Line), c.Name, ref.Name, err)
 			}
-			return eval.Literal(ref.Default), nil
+			return val, nil
+		case ref.HasDefault:
+			return like, nil
 		}
 		return nil, fmt.Errorf(`%s: def: %s: environment variable %s is not set; ${%s:<default>} gives a value for that case`, spec.At(c.File, c.Line), c.Name, ref.Name, ref.Name)
 	}
-	return eval.Literal(c.Value), nil
+	v, err := eval.ParseLiteral(c.Value)
+	if err != nil {
+		return nil, fmt.Errorf("%s: def: %s: %w", spec.At(c.File, c.Line), c.Name, err)
+	}
+	return v, nil
+}
+
+// envKind returns the value that gives an environment variable's text its
+// kind: the default, or without one a string.
+func envKind(ref spec.EnvRef) (any, error) {
+	if !ref.HasDefault {
+		return "", nil
+	}
+	return eval.ParseLiteral(ref.Default)
+}
+
+// Override reads the text of a -def override, name=text, the way the
+// constant it overrides takes it: a constant declared as a string takes
+// the text as written (in quotes or not); any other, a literal of its kind
+// (one worked out when the run starts, any literal).
+func (p *Program) Override(name, text string) (any, error) {
+	for _, c := range p.consts {
+		if c.Name != name {
+			continue
+		}
+		var like any
+		switch {
+		case c.stage != nil || c.Expr:
+		case strings.HasPrefix(c.Value, "$"):
+			ref, err := spec.ParseEnvRef(c.Value)
+			if err == nil {
+				like, err = envKind(ref)
+			}
+			if err != nil {
+				return nil, err
+			}
+		default:
+			var err error
+			if like, err = eval.ParseLiteral(c.Value); err != nil {
+				return nil, err
+			}
+		}
+		if _, isText := like.(string); isText && strings.HasPrefix(strings.TrimSpace(text), `"`) {
+			if v, err := eval.ParseLiteral(text); err == nil {
+				if s, ok := v.(string); ok {
+					return s, nil
+				}
+			}
+		}
+		v, err := eval.FromText(like, text)
+		if err != nil {
+			return nil, fmt.Errorf("-def %s: %w", name, err)
+		}
+		return v, nil
+	}
+	return nil, fmt.Errorf("unknown constant %q: declare it under def: to make it settable", name)
 }
 
 type compiler struct {
@@ -670,6 +728,8 @@ func (c *compiler) call(d *spec.Operation, s spec.Step) (stream.Stage, error) {
 }
 
 // elementsOf reads a step's values the way its operation's Input asks for.
+// For Input Values, a ”' block is the text as written: it comes as a
+// "quoted" literal, like the others.
 func elementsOf(s spec.Step, input op.Input) ([]string, error) {
 	var out []string
 	switch {
@@ -678,7 +738,11 @@ func elementsOf(s spec.Step, input op.Input) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = inline
+		values := slices.Clone(s.Values)
+		for _, i := range s.TextValues {
+			values[i] = strconv.Quote(values[i])
+		}
+		return append(inline, values...), nil
 	case input == op.Named:
 		inline, err := spec.SplitParams(s.Inline)
 		if err != nil {

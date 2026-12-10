@@ -184,12 +184,9 @@ type Const struct {
 	File string
 }
 
-var number = regexp.MustCompile(`^[+-]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?([eE][+-]?\d+)?$`)
-
-// IsNumber reports whether s is a number as a constant writes it: digits
-// with an optional . and decimals and exponent, and , between groups of
-// three digits (English, for now): 123, -1.5, 123,123.123.
-func IsNumber(s string) bool { return number.MatchString(s) }
+// IsNumber reports whether s is a number as a literal writes it: 123,
+// -1.5, 2e3.
+func IsNumber(s string) bool { return eval.IsNumber(s) }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -341,6 +338,9 @@ type Step struct {
 	// Block is set when the operation's line opens a block value: the first
 	// of Values. The others are written on `- ` lines.
 	Block bool
+	// TextValues are the indices of the Values written as ''' blocks:
+	// text as written, never a literal to read.
+	TextValues []int
 	// Children are the steps indented below this one.
 	Children []Step
 	Line     int
@@ -387,7 +387,9 @@ type block struct {
 // end stores the text of the block where it belongs.
 func (b *block) end() {
 	if b.konst < 0 {
-		b.owner.step.Values = append(b.owner.step.Values, dedent(b.lines))
+		s := &b.owner.step
+		s.TextValues = append(s.TextValues, len(s.Values))
+		s.Values = append(s.Values, dedent(b.lines))
 		return
 	}
 	if b.owner.blocks == nil {

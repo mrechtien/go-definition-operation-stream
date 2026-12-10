@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -20,36 +21,75 @@ func Unquote(s string) string {
 	return s
 }
 
-// Literal reads a plain-text value: a "double-quoted" string (Go escapes
-// such as \n apply), integers, decimals, true and false, a JSON list or
-// object; anything else stays the text as written.
-func Literal(s string) any {
+// number is how a number is written: digits, with an optional - before
+// them and decimals and an exponent after them: 12, -1.5, 2e3.
+var numberText = regexp.MustCompile(`^-?\d+(\.\d+)?([eE][+-]?\d+)?$`)
+
+// IsNumber reports whether s is a number as a literal writes it.
+func IsNumber(s string) bool { return numberText.MatchString(s) }
+
+// ParseLiteral reads a literal, the one way a value is written wherever
+// data is: a "double-quoted" string (Go escapes such as \n apply), a
+// number, true or false, or a JSON list or object.
+func ParseLiteral(s string) (any, error) {
 	s = strings.TrimSpace(s)
-	if len(s) >= 2 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
+	switch {
+	case strings.HasPrefix(s, `"`):
 		if u, err := strconv.Unquote(s); err == nil {
-			return u
+			return u, nil
 		}
-	}
-	switch s {
-	case "true":
-		return true
-	case "false":
-		return false
-	}
-	if n, err := strconv.Atoi(s); err == nil {
-		return n
-	}
-	if looksNumeric(s) {
+	case s == "true":
+		return true, nil
+	case s == "false":
+		return false, nil
+	case IsNumber(s):
+		if n, err := strconv.Atoi(s); err == nil {
+			return n, nil
+		}
 		if f, err := strconv.ParseFloat(s, 64); err == nil {
-			return f
+			return f, nil
 		}
-	}
-	if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
-		if v, err := JSON(s); err == nil {
-			return v
+	case strings.HasPrefix(s, "{") || strings.HasPrefix(s, "["):
+		v, err := JSON(s)
+		if err == nil {
+			return v, nil
 		}
+		return nil, fmt.Errorf("%s is not valid JSON: %w", s, err)
 	}
-	return s
+	return nil, fmt.Errorf(`%s is not a value: a string is written in "quotes"; or write a number, true or false, or JSON`, s)
+}
+
+// FromText reads text that stands for a value of the same kind as like,
+// such as an environment variable or a -def override: for a string, the
+// text as written; for any other kind, a literal of that kind. A nil like
+// takes any literal.
+func FromText(like any, text string) (any, error) {
+	if _, ok := like.(string); ok {
+		return text, nil
+	}
+	v, err := ParseLiteral(text)
+	if err != nil || like == nil {
+		return v, err
+	}
+	if kindOf(v) != kindOf(like) {
+		return nil, fmt.Errorf("%s is %s, but %s is wanted", strings.TrimSpace(text), Describe(v), kindOf(like))
+	}
+	return v, nil
+}
+
+// kindOf names the kind of a literal's value.
+func kindOf(v any) string {
+	switch v.(type) {
+	case int, float64:
+		return "a number"
+	case bool:
+		return "true or false"
+	case []any:
+		return "a list"
+	case map[string]any:
+		return "a map"
+	}
+	return "a string"
 }
 
 // JSON reads a JSON value. A comma before a closing ] or } is allowed, as
@@ -94,11 +134,6 @@ func dropTrailingCommas(s string) string {
 	return b.String()
 }
 
-// looksNumeric keeps words like "inf" or "nan" strings.
-func looksNumeric(s string) bool {
-	return s != "" && strings.Trim(s, "0123456789.eE+-") == "" && strings.ContainsAny(s, "0123456789")
-}
-
 // Binding is a `name = expression` pair.
 type Binding struct {
 	Name string
@@ -128,17 +163,18 @@ func parseBinding(s, form string, target func(string) (string, error)) (Binding,
 	return Binding{Name: name, Expr: e}, nil
 }
 
-// ParseLiteralBinding reads `name=value` with a literal value.
-func ParseLiteralBinding(s string) (string, any, error) {
+// ParseOverride reads `name=value`, the value as written: what it means
+// depends on the constant it overrides (see FromText).
+func ParseOverride(s string) (string, string, error) {
 	name, value, ok := strings.Cut(s, "=")
 	name = strings.TrimSpace(name)
 	if !ok {
-		return "", nil, fmt.Errorf("expected name=value, got %q", s)
+		return "", "", fmt.Errorf("expected name=value, got %q", s)
 	}
 	if err := CheckName(name); err != nil {
-		return "", nil, err
+		return "", "", err
 	}
-	return name, Literal(value), nil
+	return name, value, nil
 }
 
 // Text is the canonical text form of a value: strings as they are, numbers

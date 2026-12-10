@@ -105,7 +105,7 @@ func (c completer) line(rest string) Completion {
 	return c.input(strings.TrimSpace(name), strings.TrimLeft(text, " "))
 }
 
-const constHint = `def: one name=value per line: a number (123, 1,234.5), "a string" in quotes ("{{def.a}}" puts a value in), true or false, $ENV_VAR, JSON, an expression such as def.a + 1, or an operation line that computes it, such as exec: date +%Y`
+const constHint = `def: one name=value per line: a number (123, -1.5), "a string" in quotes ("{{def.a}}" puts a value in), true or false, $ENV_VAR, JSON, an expression such as def.a + 1, or an operation line that computes it, such as exec: date +%Y`
 
 // constLine completes a line of a def: block, name=value. The value may be
 // an operation line, which is completed like one in the chain.

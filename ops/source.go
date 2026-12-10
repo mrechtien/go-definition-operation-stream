@@ -95,7 +95,9 @@ func buildValues(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	}
 	values := make([]any, len(el))
 	for i, e := range el {
-		values[i] = eval.Literal(e)
+		if values[i], err = eval.ParseLiteral(e); err != nil {
+			return nil, err
+		}
 	}
 	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
 		items := make([]stream.Item, len(values))

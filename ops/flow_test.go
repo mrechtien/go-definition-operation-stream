@@ -93,7 +93,7 @@ func TestRepeatIf(t *testing.T) {
 func TestRepeatIfInASubChain(t *testing.T) {
 	// a repeat runs the whole document again, from its start
 	line, file := counter(t)
-	got, err := run(t, ops.Registry(), "values: a\n    "+line+"\n    repeatIf: predicate = int(it) < 2; max = 3\nmap: it", nil)
+	got, err := run(t, ops.Registry(), "values: \"a\"\n    "+line+"\n    repeatIf: predicate = int(it) < 2; max = 3\nmap: it", nil)
 	if err != nil || got != "2" || runs(t, file) != "2" {
 		t.Fatalf("got %q, %v after %s runs", got, err, runs(t, file))
 	}

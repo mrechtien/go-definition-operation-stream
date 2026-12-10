@@ -53,7 +53,7 @@ func TestParallelRunsAtOnce(t *testing.T) {
 		t.Fatalf("got %q, %v in %v", got, err, took)
 	}
 	began = time.Now()
-	got, err = run(t, ops.Registry(), "values: x\nfanout:\n    exec: sleep 0.3; echo a\n    exec: sleep 0.3; echo b\n    exec: sleep 0.3; echo c\nsort\njoin", nil)
+	got, err = run(t, ops.Registry(), "values: \"x\"\nfanout:\n    exec: sleep 0.3; echo a\n    exec: sleep 0.3; echo b\n    exec: sleep 0.3; echo c\nsort\njoin", nil)
 	if took := time.Since(began); err != nil || got != "a, b, c" || took > 900*time.Millisecond {
 		t.Fatalf("got %q, %v in %v", got, err, took)
 	}

@@ -93,12 +93,14 @@ func newEngine(path string, env op.Env) *engine.Engine {
 	return engine.New(ops.Registry(), env)
 }
 
-type varFlags map[string]any
+// varFlags are the -def overrides, as written: what a value means depends
+// on the constant it overrides (engine.Program.Override).
+type varFlags map[string]string
 
 func (v varFlags) String() string { return "" }
 
 func (v varFlags) Set(s string) error {
-	name, value, err := eval.ParseLiteralBinding(s)
+	name, value, err := eval.ParseOverride(s)
 	if err != nil {
 		return err
 	}
@@ -136,7 +138,13 @@ func runCmd(args []string, stdout, stderr io.Writer, t *terminal) error {
 	if err != nil {
 		return err
 	}
-	s, err := p.Stream(vars)
+	overrides := map[string]any{}
+	for name, text := range vars {
+		if overrides[name], err = p.Override(name, text); err != nil {
+			return err
+		}
+	}
+	s, err := p.Stream(overrides)
 	if err != nil {
 		return err
 	}
