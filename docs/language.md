@@ -212,6 +212,7 @@ def:
     num=1,234.5
     debug=false
     home=$HOME
+    port=${PORT:8080}
     year=exec: date +%Y
     service=fromyaml: '''
         name: api
@@ -236,7 +237,8 @@ ops:
   | `true`, `false` | a boolean |
   | `[1, 2]`, `{"k": "v"}` | JSON |
   | `def.n * 2`, `"{{def.host}}:{{def.port}}"`, `{url: def.api, n: def.n}` | an expression, worked out when the run starts with the constants above it (`it` and `ctx` are empty) |
-  | `$NAME` | the environment variable `NAME` when the run starts; an unset one is an error |
+  | `$NAME`, `${NAME}` | the environment variable `NAME` when the run starts; an unset one is an error. Its text is read like data: `8080` is a number, `true` a boolean |
+  | `${NAME:<default>}` | the same, with a default for when `NAME` is unset or empty: a literal, `${PORT:8080}`, `${HOST:"localhost"}`, `${TAGS:["a", "b"]}`. Unlike the shell's `${NAME:-default}`, no `-`: a negative number goes after a blank, `${OFFSET: -1}` |
   | `exec: date +%Y`, `map: def.n * 2`, `ops.load` | an operation line, which works out the value when the run starts: its one item, or a list of all its items; none is an error |
   | `fromyaml: '''`, `fromjson: '''`, `exec: '''` | an operation line that opens a `'''` value: the lines below it, up to `'''`, are its text. This is how multi-line YAML, JSON or a script goes into a constant |
 

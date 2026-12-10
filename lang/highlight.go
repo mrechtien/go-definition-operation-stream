@@ -179,7 +179,32 @@ func (h *highlighter) constant(text string, at int) {
 	h.add(at, at+len(strings.TrimRight(name, " ")), Const)
 	eq := at + len(name)
 	h.add(eq, eq+1, Punct)
+	if t := strings.TrimSpace(value); strings.HasPrefix(t, "$") {
+		h.envRef(t, eq+1+strings.Index(value, t))
+		return
+	}
 	h.value(value, eq+1)
+}
+
+// envRef is a constant's $NAME, ${NAME} or ${NAME:<default>}: the variable
+// like one in a shell line, the default like a value.
+func (h *highlighter) envRef(text string, at int) {
+	inner, braced := strings.CutPrefix(text, "${")
+	if !braced {
+		h.add(at, at+len(text), ShellVar)
+		return
+	}
+	inner = strings.TrimSuffix(inner, "}")
+	name, def, hasDef := strings.Cut(inner, ":")
+	h.add(at, at+2+len(name), ShellVar)
+	if hasDef {
+		colon := at + 2 + len(name)
+		h.add(colon, colon+1, Punct)
+		h.expression(def, colon+1)
+	}
+	if strings.HasSuffix(text, "}") {
+		h.add(at+len(text)-1, at+len(text), ShellVar)
+	}
 }
 
 // declaration is name: param; param = default under ops:.

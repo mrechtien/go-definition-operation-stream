@@ -381,3 +381,38 @@ func TestBrackets(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvRefs(t *testing.T) {
+	good := map[string]EnvRef{
+		"$HOME":                {Name: "HOME"},
+		"${HOME}":              {Name: "HOME"},
+		"${PORT:8080}":         {Name: "PORT", Default: "8080", HasDefault: true},
+		`${HOST: "localhost"}`: {Name: "HOST", Default: `"localhost"`, HasDefault: true},
+		`${TAGS:["a", "b",]}`:  {Name: "TAGS", Default: `["a", "b",]`, HasDefault: true},
+		"${DEBUG:false}":       {Name: "DEBUG", Default: "false", HasDefault: true},
+		"${OFFSET: -1}":        {Name: "OFFSET", Default: "-1", HasDefault: true},
+		`${EMPTY:""}`:          {Name: "EMPTY", Default: `""`, HasDefault: true},
+	}
+	for src, want := range good {
+		if got, err := ParseEnvRef(src); err != nil || got != want {
+			t.Errorf("%s: %+v, %v", src, got, err)
+		}
+	}
+	bad := map[string]string{
+		"${PORT:-8080}":   `the shell's -: ${PORT:8080}`,
+		"${HOST:local}":   `${HOST:"local"}`,
+		"${HOST:def.x}":   "is not a value",
+		`${HOST:"{{x}}"}`: "is not a value",
+		"${HOST":          "the } is missing",
+		"${1X}":           "is not the name of an environment variable",
+		"$X-Y":            "is not an environment variable",
+	}
+	for src, want := range bad {
+		if _, err := ParseEnvRef(src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", src, err, want)
+		}
+	}
+	if _, err := Parse("def:\n    p=${PORT:x}\nvalues: 1"); err == nil || !strings.Contains(err.Error(), "line 2: def: p:") {
+		t.Errorf("a constant says where: %v", err)
+	}
+}

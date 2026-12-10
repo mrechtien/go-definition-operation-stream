@@ -369,12 +369,22 @@ func (p *Program) constValue(ctx context.Context, c constant, above map[string]a
 	if spec.IsNumber(c.Value) {
 		return eval.Literal(strings.ReplaceAll(c.Value, ",", "")), nil
 	}
-	if name, isEnv := strings.CutPrefix(c.Value, "$"); isEnv {
-		v, ok := p.lookupEnv(name)
-		if !ok {
-			return nil, fmt.Errorf("%s: def: %s: environment variable %s is not set", spec.At(c.File, c.Line), c.Name, name)
+	if strings.HasPrefix(c.Value, "$") {
+		ref, err := spec.ParseEnvRef(c.Value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: def: %s: %w", spec.At(c.File, c.Line), c.Name, err)
 		}
-		return eval.Literal(v), nil
+		v, ok := p.lookupEnv(ref.Name)
+		switch {
+		case ok && (v != "" || !ref.HasDefault):
+			return eval.Literal(v), nil
+		case ref.HasDefault:
+			if spec.IsNumber(ref.Default) {
+				return eval.Literal(strings.ReplaceAll(ref.Default, ",", "")), nil
+			}
+			return eval.Literal(ref.Default), nil
+		}
+		return nil, fmt.Errorf(`%s: def: %s: environment variable %s is not set; ${%s:<default>} gives a value for that case`, spec.At(c.File, c.Line), c.Name, ref.Name, ref.Name)
 	}
 	return eval.Literal(c.Value), nil
 }

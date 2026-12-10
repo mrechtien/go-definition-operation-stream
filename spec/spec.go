@@ -215,6 +215,75 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // reservedWords are values, never operation names.
 var reservedWords = map[string]bool{"true": true, "false": true}
 
+// EnvRef is a constant read from an environment variable: $NAME, ${NAME},
+// or ${NAME:<default>}.
+type EnvRef struct {
+	Name string
+	// Default is the value, as written, for when the variable is unset or
+	// empty; HasDefault says whether there is one.
+	Default    string
+	HasDefault bool
+}
+
+// ParseEnvRef reads $NAME, ${NAME} or ${NAME:<default>}. The default is a
+// literal: a "string", a number, true or false, or JSON.
+func ParseEnvRef(value string) (EnvRef, error) {
+	rest, ok := strings.CutPrefix(value, "$")
+	if !ok {
+		return EnvRef{}, fmt.Errorf("%s is not an environment variable: write $NAME", value)
+	}
+	if !strings.HasPrefix(rest, "{") {
+		if !envName.MatchString(rest) {
+			return EnvRef{}, fmt.Errorf(`%s is not an environment variable: write $NAME, or ${NAME:"default"}`, value)
+		}
+		return EnvRef{Name: rest}, nil
+	}
+	inner, closed := strings.CutSuffix(rest[1:], "}")
+	if !closed {
+		return EnvRef{}, fmt.Errorf(`%s: the } is missing: write ${NAME:"default"}`, value)
+	}
+	name, def, hasDef := strings.Cut(inner, ":")
+	if strings.HasPrefix(def, "-") {
+		// the shell's ${NAME:-default}, by habit
+		return EnvRef{}, fmt.Errorf(`%s: the default follows the colon as a value, without the shell's -: ${%s:%s} (a negative number goes after a blank: ${%s: -1})`, value, strings.TrimSpace(name), quoteText(strings.TrimSpace(def[1:])), strings.TrimSpace(name))
+	}
+	name, def = strings.TrimSpace(name), strings.TrimSpace(def)
+	if !envName.MatchString(name) {
+		return EnvRef{}, fmt.Errorf(`%s: %q is not the name of an environment variable: write ${NAME:"default"}`, value, name)
+	}
+	if !hasDef {
+		return EnvRef{Name: name}, nil
+	}
+	if !isLiteral(def) {
+		return EnvRef{}, fmt.Errorf(`%s: the default %s is not a value: a string is written in "quotes"; or write a number, true or false, or JSON: ${%s:%s}`, value, def, name, quoteText(def))
+	}
+	return EnvRef{Name: name, Default: def, HasDefault: true}, nil
+}
+
+// isLiteral reports whether s is a literal value of a constant: a
+// "string" without {{ }}, a number, true or false, or JSON.
+func isLiteral(s string) bool {
+	switch {
+	case strings.HasPrefix(s, `"`):
+		_, err := strconv.Unquote(s)
+		return err == nil && !strings.Contains(s, "{{")
+	case reservedWords[s] || IsNumber(s):
+		return true
+	case strings.HasPrefix(s, "[") || strings.HasPrefix(s, "{"):
+		_, err := eval.JSON(s)
+		return err == nil
+	}
+	return false
+}
+
+// quoteText writes s as a "string", unless it is one or another literal.
+func quoteText(s string) string {
+	if isLiteral(s) {
+		return s
+	}
+	return strconv.Quote(s)
+}
+
 // constValue reads the value of a constant: a literal, or an operation line
 // that computes it.
 func constValue(name, value string, line int, block *string) (Const, error) {
@@ -233,8 +302,8 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 			return k, nil
 		}
 	case strings.HasPrefix(value, "$"):
-		if !envName.MatchString(strings.TrimPrefix(value, "$")) {
-			return Const{}, fmt.Errorf("line %d: def: %s: %s is not an environment variable", line, name, value)
+		if _, err := ParseEnvRef(value); err != nil {
+			return Const{}, fmt.Errorf("line %d: def: %s: %w", line, name, err)
 		}
 		return k, nil
 	}
