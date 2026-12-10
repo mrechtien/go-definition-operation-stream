@@ -9,10 +9,11 @@ aggregate them. Shell commands are operations like any other, so existing tools 
 ```sh
 go run ./cmd/sot run examples/01-basics.sot
 go run ./cmd/sot run examples/02-shell.sot -def text="a b a"
+go run ./cmd/sot cli examples/sketches/cleanup-previews.sot   # run, and ask the prompts on the terminal
 go run ./cmd/sot check examples/05-curl-json.sot   # validate only
 go run ./cmd/sot edit                              # build a chain in a full-screen editor
 go run ./cmd/sot ops                               # list the operations
-go run ./cmd/sot r examples/01-basics.sot          # every command also by its first letter: r, c, e, o, h
+go run ./cmd/sot r examples/01-basics.sot          # every command but cli also by its first letter: r, c, e, o, h
 ```
 
 Whatever reaches the end of the chain is printed: strings as they are, other
@@ -88,6 +89,35 @@ Values come in three forms:
        done
        '''
    ```
+
+**Lists and maps over several lines.** A line that ends with a `[` or `{`
+it leaves open goes on over the lines below, up to the one that closes it.
+This works wherever a list or map is written: after an operation's colon,
+on a `- ` line, as a param's value and as a constant. Indentation inside is
+free; `#` lines and blank lines inside are left out. A comma before the
+closing `]` or `}` is fine, also in JSON data. Text after the closing
+bracket still belongs to the value (`}; other = 1`).
+
+```
+def:
+    hosts=[
+        "web-1",
+        # "web-2",
+        "web-3",
+    ]
+prompt:
+    - ask = "Remove it?"
+    - into = "remove"
+    - options = {
+          "y": "yes",
+          "n": "no",
+      }
+    - default = "n"
+```
+
+Only a `[` or `{` at the end of a line opens one: `map: [1,` alone is an
+unclosed list, an error. Strings don't go on over lines; a long text goes
+into a `'''` block.
 
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operations that take several values have `- ` lines: `values`, `read`, `set`,
@@ -486,13 +516,16 @@ one `- path` per line indented below it.
   | In an expression | In a shell line |
   |---|---|
   | `it` | `$it` |
+  | `it.name` (a field of a map item) | `$it_name` |
   | `ctx.name` | `$ctx_name` |
   | `def.name` | `$def_name` |
   | `factor` (a param, in a declared operation) | `$factor` |
 
   `exec: curl -sf "$def_api/users/$ctx_id" | jq .name`. The shell does the
   quoting, so a value can't change the command line. Lists and maps come as
-  JSON.
+  JSON. Of a map item, each field whose name a shell can read (letters,
+  digits, `_`) is there; one level only: `$it_name`, not `$it_a_b` for
+  `it.a.b`.
 - **Output:** stdout becomes the item's new value, with a single trailing
   newline removed. Use `lines`, `split`, `fromjson` or `fromyaml` to
   reshape it.
@@ -508,7 +541,7 @@ Commands and relative paths resolve against the `.sot` file's directory.
 | Kind | Operations |
 |---|---|
 | Initiating | `range`, `values`, `read`, `exec`, `http` |
-| Intermediate | `map`, `print`, `set`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten`, `merge`, `concat` |
+| Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `lines`, `split`, `flatten`, `merge`, `concat` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
 | Flow | `peek`, `pause`, `repeatIf`, `parallel`, `gather` |
@@ -534,6 +567,53 @@ map: it * 10
   anywhere else.
 - `peek` takes no values and needs steps indented below it; the editor keeps
   it as a draft until they are there.
+
+**Asking: prompt.** `prompt` asks a question per item and puts the answer
+into `ctx`, as `ctx.answer` unless `into` names another. The item passes on
+unchanged, so what follows decides with the answer:
+
+```
+prompt: ask = "remove {{it.name}}?"; type = "yes/no/all/quit"; default = "n"
+filter: ctx.answer
+
+prompt: ask = "keep {{it.name}} how many days?"; type = "integer"; into = "days"
+    - default = 7
+    - valid = # > 0 && # <= 30
+```
+
+| Param | Is | Default |
+|---|---|---|
+| `ask` | the question, per item, with `{{ }}` | required |
+| `into` | the ctx name that gets the answer, a literal: `into = "days"` sets `ctx.days` | `"answer"` |
+| `type` | the kind of answer, see below; a literal | |
+| `options` | answers to choose from, instead of a type: a list or a map | |
+| `multiple` | with a list of options, several answers separated by commas; the answer is a list | `false` |
+| `default` | the answer for a plain Enter, and wherever nothing is asked; per item | |
+| `valid` | a condition the answer must meet, with `#` as the answer, as in the predicates of list functions: `# > 0` | |
+| `retry` | ask again after a wrong answer; `false` makes it an error | `true` |
+
+Exactly one of `type` and `options` is given:
+
+| Answer | Typed as | `ctx` gets |
+|---|---|---|
+| `type = "yes/no"` | `y`, `n`, `yes`, `no` | `true` or `false` |
+| `type = "yes/no/all/quit"` | also `a`/`all` and `q`/`quit`, which answer yes or no for this item and all later ones, without asking again | `true` or `false` |
+| `type = "string"`, `"integer"`, `"float"`, `"bool"` | free text, read as that type | the value |
+| `options = ["staging", "production"]` | the number shown, or the text | the option |
+| `options = {"1": "remove it", "2": "keep it"}` | the key, or the text; shown in the order of the keys | the key |
+
+An answer that doesn't read as the type, isn't one of the options or fails
+`valid` is wrong: it is asked again with the reason, or stops the run with
+`retry = false`. A plain Enter gives the `default`; without one, the
+question must be answered. The default is checked like an answer.
+
+Where the answers come from:
+
+| Run | Prompts |
+|---|---|
+| `sot cli <file>` | ask on the terminal. The question is written to and the answer read from the terminal itself, so `sot cli file > out.txt` still asks. Without a terminal, `sot cli` is an error. |
+| `sot run <file>` | take their defaults and ask nothing. A prompt without a default is an error when the file loads, before anything runs. |
+| `sot check`, editor previews | take their defaults; a prompt without one is fine for `check`, and a preview stops there, waiting for an answer. |
 
 **HTTP.** `http` sends a request per item (once at the start of a chain) and
 emits the response body as text; follow it with `fromjson`. Its params:
@@ -772,7 +852,7 @@ with the `{{ }}` of a template bold orange, numbers and `true`/`false`/`nil`
 tan, keys of maps, fields (`it.name`) and the names of a selector pale
 green, functions pale cyan, comments gray italic, punctuation gray,
 sections (`def:`, `ops:`, `inc:`) bold light purple and operators written as
-words (`in`, `and`, `not`, ...) light purple. In a shell line, `$it`,
+words (`in`, `and`, `not`, ...) light purple. In a shell line, `$it`, `$it_<field>`,
 `$ctx_<name>`, `$def_<name>` and params take the colors of what they
 hold. The focused lines are on a dark blue band, lines with a problem have
 a red `✗` in the margin. The colors are 256-color codes, in one table
@@ -857,13 +937,14 @@ Each line has a fixed prefix that is not edited: its indentation, and `- `
 for a value line. Value lines go one level below their operation, the lines
 of a `'''` value one level below the line that opens it, and the closing
 `'''` goes with them; the cursor skips it. Lines of a `'''` value keep their
-indentation relative to each other.
+indentation relative to each other. The lines of a list or map written over
+several lines are edited the same way, the line that closes it included.
 
 | Key | Does |
 |---|---|
-| Enter | accept. Right after `: '''` or `- '''` whose text is not there yet, it opens the text instead, with its closing `'''`. |
+| Enter | accept. Right after `: '''` or `- '''` whose text is not there yet, it opens the text instead, with its closing `'''`. Likewise after a `[` or `{` that ends the line: a line for the first element, one step in, above the line that closes it. |
 | Esc | cancel: the document stays as it was when the edit began, or when Shift-Enter last added a line |
-| Shift-Enter (Alt-Enter) | add a line to the unit: in a `'''` text, a new line of the text, splitting the line at the cursor; on an operation line that opens a `'''` text, its first line; anywhere else, a new `- ` value line below (under `def:`, a constant line), after the `'''` text of the value or constant the cursor is on. What is there is accepted first, so Esc later drops only the new line. Before a value line it must be valid, otherwise the error shows and the cursor stays; an operation that takes no values (`count`, `flatten`, ...) gets none, and one that takes one value (`map`, `filter`, ...) takes it on its line. A value line left empty is dropped when accepting. |
+| Shift-Enter (Alt-Enter) | add a line to the unit: in a `'''` text or a list or map, a new line of it, splitting the line at the cursor (at the end of the line that closes a list or map, the next value instead); on an operation line that opens a `'''` text, its first line; anywhere else, a new `- ` value line below (under `def:`, a constant line), after the `'''` text of the value or constant the cursor is on. What is there is accepted first, so Esc later drops only the new line. Before a value line it must be valid, otherwise the error shows and the cursor stays; an operation that takes no values (`count`, `flatten`, ...) gets none, and one that takes one value (`map`, `filter`, ...) takes it on its line. A value line left empty is dropped when accepting. |
 | Tab | complete, like `.` (see below): on a new, empty line the operations, then an operation name, a ctx name, a shell word. A single candidate is inserted; several are listed after inserting what they share. Where there is nothing to complete and no text before the cursor, indent: the unit one level in. In a `'''` text's leading blanks, indent the line. |
 | Shift-Tab | the unit one level out; in a `'''` text, the line |
 | ← → ↑ ↓, Home End (Ctrl-A Ctrl-E), Alt-← Alt-→ | move the cursor; Home goes to the text after the indentation first |

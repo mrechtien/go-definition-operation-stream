@@ -260,6 +260,31 @@ func TestTUIExpandsValueBlock(t *testing.T) {
 	}
 }
 
+func TestTUIExpandsList(t *testing.T) {
+	m := newTestTUI(t, "range: 1..2")
+	m.press("a", "map: [", "enter")
+	if got := m.ed.lines(); !reflect.DeepEqual(got, []string{"map: [", "", "    ]"}) || m.ed.row != 1 || m.ed.col != 4 {
+		t.Fatalf("expanded: %q, row %d col %d", got, m.ed.row, m.ed.col)
+	}
+	m.press("it,", "alt+enter", "it * 2", "enter")
+	wantLines(t, m, "range: 1..2", "map: [", "        it,", "        it * 2", "    ]")
+	if !reflect.DeepEqual(m.previewValues(), []string{"[1,2]", "[2,4]"}) {
+		t.Errorf("preview %q", m.previewValues())
+	}
+}
+
+func TestTUIExpandsValueList(t *testing.T) {
+	m := newTestTUI(t, "values: a")
+	m.press("e", "alt+enter", "{", "enter", `"k": 1,`, "enter")
+	wantLines(t, m, "values: a", "    - {", `            "k": 1,`, "        }")
+	// at the end of the line that closes it, the next value follows
+	m.press("e", "alt+enter", "b", "enter")
+	wantLines(t, m, "values: a", "    - {", `            "k": 1,`, "        }", "    - b")
+	if !reflect.DeepEqual(m.previewValues(), []string{"a", `{"k":1}`, "b"}) {
+		t.Errorf("preview %q", m.previewValues())
+	}
+}
+
 func TestTUICompletesValueLines(t *testing.T) {
 	m := newTestTUI(t, "set: ctx.n = 1", "set: ctx.m = 2")
 	m.press("G", "alt+enter", "ctx.")

@@ -68,6 +68,14 @@ func TestReplBlocks(t *testing.T) {
 	}
 }
 
+func TestReplLists(t *testing.T) {
+	r := newTestRepl(t)
+	out := drive(t, r, "values: 1; 2", "map: [", "    it,", "    it * 10,", "]")
+	if !strings.Contains(out, "  = [1,10]\n  = [2,20]\n") {
+		t.Errorf("a list typed line by line:\n%s", out)
+	}
+}
+
 func TestReplAsksForEffects(t *testing.T) {
 	r := newTestRepl(t)
 	var questions []string

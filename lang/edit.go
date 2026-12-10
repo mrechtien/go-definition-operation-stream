@@ -77,18 +77,48 @@ func unitEnd(lines []string, i int) int {
 	}
 }
 
-// blockEnd returns the line after line i and the block value it opens, if
-// it opens one.
+// blockEnd returns the line after line i and the value it opens on the
+// lines below, if it opens one: a block, or a [ or { list or map.
 func blockEnd(lines []string, i int) int {
-	if !OpenBlock(lines[i]) {
-		return i + 1
+	var v valueLines
+	v.next(lines[i])
+	j := i + 1
+	for ; j < len(lines) && v.open(); j++ {
+		v.next(lines[j])
 	}
-	for j := i + 1; j < len(lines); j++ {
-		if strings.TrimSpace(lines[j]) == `'''` {
-			return j + 1
+	return j
+}
+
+// valueLines follows the lines of a document as far as a value that goes
+// on over several lines is concerned.
+type valueLines struct {
+	// block is set inside a ''' value
+	block bool
+	// brackets are those open in a [ or { value
+	brackets []byte
+}
+
+// open reports whether the lines so far leave a value open.
+func (v *valueLines) open() bool { return v.block || len(v.brackets) > 0 }
+
+func (v *valueLines) next(l string) {
+	t := strings.TrimSpace(l)
+	switch {
+	case v.block:
+		v.block = t != `'''`
+	case len(v.brackets) > 0:
+		if t != "" && !strings.HasPrefix(t, "#") {
+			v.brackets = spec.Brackets(v.brackets, t)
 		}
+	case strings.HasPrefix(t, "#"):
+	case spec.OpensBrackets(t):
+		v.brackets = spec.Brackets(nil, t)
+	case strings.HasPrefix(t, "-"):
+		v.block = strings.TrimSpace(t[1:]) == `'''`
+	default:
+		_, rest, ok := strings.Cut(t, ":")
+		v.block = ok && strings.TrimSpace(rest) == `'''`
 	}
-	return len(lines)
 }
 
 // commentedEnd returns where a unit commented out at line i ends: the
@@ -275,7 +305,7 @@ func (s *Session) Set(lines []string) error {
 		return err
 	}
 	if pending.Block > 0 {
-		return fmt.Errorf(`line %d: ''' is not closed`, pending.Block)
+		return pending.BlockErr()
 	}
 	s.push()
 	s.lines, s.point = next, min(s.point, len(next))
@@ -330,7 +360,7 @@ func (s *Session) apply(u Unit, lines []string) (spec.Pending, error) {
 	}
 	if pending.Block > 0 && u.To < len(s.lines) {
 		// the lines below would become the content of the value
-		return pending, fmt.Errorf(`line %d: ''' is not closed: only the last line may leave it open`, pending.Block)
+		return pending, fmt.Errorf("%w: only the last line may leave it open", pending.BlockErr())
 	}
 	s.push()
 	s.lines, s.point = next, u.From+len(lines)
@@ -346,25 +376,16 @@ func inputLines(text string) []string {
 	return lines
 }
 
-// OpenBlock reports whether text leaves a block value open: a line opens a
-// block after its colon or as a value line, and no later line closes it. A front end can
-// keep reading input until it is closed.
+// OpenBlock reports whether text leaves a value open that goes on over
+// several lines: a block, opened after a colon or as a value line, or a
+// list or map, opened by a [ or { that ends a line; and no later line closes
+// it. A front end can keep reading input until it is closed.
 func OpenBlock(text string) bool {
-	open := false
+	var v valueLines
 	for _, l := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(l)
-		switch {
-		case open:
-			open = t != `'''`
-		case strings.HasPrefix(t, "#"):
-		case strings.HasPrefix(t, "-"):
-			open = strings.TrimSpace(t[1:]) == `'''`
-		default:
-			_, rest, ok := strings.Cut(t, ":")
-			open = ok && strings.TrimSpace(rest) == `'''`
-		}
+		v.next(l)
 	}
-	return open
+	return v.open()
 }
 
 // IndentStep is how much deeper a sub-chain or a value line goes.

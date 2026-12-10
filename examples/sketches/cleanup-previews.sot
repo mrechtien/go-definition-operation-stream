@@ -1,0 +1,102 @@
+#
+# Sketch: clean up stale preview deployments on a staging host.
+#
+# Each feature branch runs as a container app-<branch> with the label
+# preview=true, plus a DNS record and an nginx site. A preview is stale when
+# its branch has no open pull request, it isn't protected and it is older
+# than maxAge. The operator confirms each removal.
+#
+# The hosts are made up: sot check validates the file, it does not run.
+#
+#   sot check examples/sketches/cleanup-previews.sot
+#   sot cli examples/sketches/cleanup-previews.sot -def dry=false
+#
+# sot cli asks before each removal; sot run takes the prompt's default, no,
+# so it removes nothing.
+#
+# Marked with OPEN: what sot can't express yet, or only clumsily.
+#
+
+def:
+    git="https://git.example.com/api/v3/repos/acme/app"
+    gitToken=$GIT_TOKEN
+    dns="https://dns.example.com/v1/zones/staging.example.com"
+    dnsToken=$DNS_TOKEN
+    # OPEN: written as JSON, {"authorization": ...}, this would be taken as
+    # data and the {{ }} left as is; without quotes it is an expression
+    dnsAuth={authorization: "Bearer {{def.dnsToken}}"}
+    chat="https://chat.example.com/hooks/ops"
+    maxAge="72h"
+    protected=["main", "develop"]
+    # a dry run only tells what it would do: -def dry=false removes
+    dry=true
+    # the branches of the open pull requests, fetched when a run starts
+    prs=ops.gitList: path = "/pulls"; query = {state: "open"}
+    branches=map(def.prs, .head.ref)
+
+ops:
+    # GET a list from the Git API, page by page, one item per element
+    # OPEN: paging reads indirectly (a range of pages, stopped by takeWhile)
+    gitList: path; query = {}
+        range: 1..50
+        http: url = def.git + path; query = merge: query; {per_page: 100, page: it}
+            - headers = {authorization: "Bearer {{def.gitToken}}"}
+        fromjson
+        takeWhile: len(it) > 0
+        flatten
+
+# 1. what runs here: docker prints one JSON line per container
+exec: docker ps --filter label=preview=true --format '{{json .}}'
+lines
+fromjson
+# docker gives the labels as one string: "preview=true,branch=feature-x"
+map: '''
+    let labels = fromPairs(map(split(it.Labels, ","), split(#, "=")));
+    {name: it.Names, branch: labels.branch, created: date(it.CreatedAt, "2006-01-02 15:04:05 -0700 MST")}
+    '''
+
+# 2. match: no open pull request, not protected, old enough
+filter: !(it.branch in def.branches) && !(it.branch in def.protected)
+filter: now() - it.created > duration(def.maxAge)
+
+# 3. add the disk size and show the candidate
+# OPEN: exec replaces the item, so the item waits in ctx to be merged back
+set: ctx.c = it
+exec: docker inspect --size --format '{{.SizeRootFs}}' "$it_name"
+merge: ctx.c; {size: int(trim(it))}
+print: "{{it.name}}: branch {{it.branch}}, {{int((now() - it.created).Hours() / 24)}} days old, {{it.size / 1000000}} MB"
+
+# 4. ask the operator: y or n, a = yes to the rest, q = no to the rest
+prompt: ask = "remove {{it.name}} ({{int((now() - it.created).Hours() / 24)}} days old)?"; into = "remove"
+    - type = "yes/no/all/quit"
+    - default = "n"
+filter: ctx.remove
+
+# 5. a dry run only tells, and stops here
+peek
+    filter: def.dry
+    print: "dry run: would remove {{it.name}}, its DNS record and nginx site"
+filter: !def.dry
+
+# 6. remove: the container, the nginx site, the DNS record
+# OPEN: one failed removal stops the whole run; wanted: report it, go on
+peek
+    set: ctx.name = it.name
+        - ctx.branch = it.branch
+    exec: docker stop "$ctx_name" && docker rm "$ctx_name"
+    exec: rm -f "/etc/nginx/sites-enabled/$ctx_branch.conf"
+    # look up the record's id, then delete it
+    http: url = def.dns + "/records"; query = {name: ctx.branch}; headers = def.dnsAuth
+    fromjson
+    select: .records[].id
+    http: url = def.dns + "/records/" + str(it); method = "DELETE"; headers = def.dnsAuth
+
+# 7. once at the end, if anything went: reload nginx, tell the team
+collect
+filter: len(it) > 0
+peek
+    exec: nginx -t && nginx -s reload
+peek
+    http: url = def.chat; method = "POST"
+        - body = {text: "removed stale previews: " + join(map(it, .name), ", ")}
+map: "removed {{len(it)}} previews"

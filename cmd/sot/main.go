@@ -2,11 +2,12 @@
 // commands among them, described in .sot files.
 //
 //	sot run   <file> [-def name=value ...]
+//	sot cli   <file> [-def name=value ...]
 //	sot check <file>
 //	sot edit  [file]
 //	sot ops
 //
-// Each command can be shortened to its first letter.
+// Each command but cli can be shortened to its first letter.
 package main
 
 import (
@@ -30,13 +31,14 @@ import (
 )
 
 const usage = `usage:
-  sot run   <file> [-def name=value ...]   run the file's chain
+  sot run   <file> [-def name=value ...]   run the file's chain; prompts take their defaults
+  sot cli   <file> [-def name=value ...]   run it and ask the prompts on the terminal
   sot check <file>                         validate a file without running it
   sot edit  [file]                         edit a chain in a full-screen editor,
                                            with completion and live previews
   sot ops                                  list the builtin operations
   sot help                                 show this
-Each command can be shortened to its first letter: sot r, c, e, o, h.
+Each command but cli can be shortened to its first letter: sot r, c, e, o, h.
 `
 
 func main() {
@@ -52,12 +54,20 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	switch args[0] {
 	case "run", "r":
-		return runCmd(args[1:], stdout, stderr)
+		return runCmd(args[1:], stdout, stderr, nil)
+	case "cli":
+		t, err := openTerminal()
+		if err != nil {
+			return err
+		}
+		defer t.close()
+		return runCmd(args[1:], stdout, stderr, t)
 	case "check", "c":
 		if len(args) != 2 {
 			return errors.New(usage)
 		}
-		if _, err := newEngine(args[1], stdout, stderr).LoadFile(args[1]); err != nil {
+		env := op.Env{Stdout: stdout, Stderr: stderr, Prompts: op.PromptPreview}
+		if _, err := newEngine(args[1], env).LoadFile(args[1]); err != nil {
 			return err
 		}
 		fmt.Fprintln(stdout, "ok")
@@ -77,8 +87,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 // newEngine returns an engine for the document at path. Commands and relative
 // file paths resolve against the document's directory, so a document behaves
 // the same wherever sot is started.
-func newEngine(path string, stdout, stderr io.Writer) *engine.Engine {
-	return engine.New(ops.Registry(), op.Env{Stdout: stdout, Stderr: stderr, Dir: filepath.Dir(path)})
+func newEngine(path string, env op.Env) *engine.Engine {
+	env.Dir = filepath.Dir(path)
+	return engine.New(ops.Registry(), env)
 }
 
 type varFlags map[string]any
@@ -94,7 +105,9 @@ func (v varFlags) Set(s string) error {
 	return nil
 }
 
-func runCmd(args []string, stdout, stderr io.Writer) error {
+// runCmd runs a file. With a terminal, its prompts ask there (sot cli);
+// without one, they take their defaults (sot run).
+func runCmd(args []string, stdout, stderr io.Writer, t *terminal) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	vars := varFlags{}
@@ -114,7 +127,11 @@ func runCmd(args []string, stdout, stderr io.Writer) error {
 	if len(positional) != 1 {
 		return errors.New("expected exactly one file\n" + usage)
 	}
-	p, err := newEngine(positional[0], stdout, stderr).LoadFile(positional[0])
+	env := op.Env{Stdout: stdout, Stderr: stderr}
+	if t != nil {
+		env.Prompts, env.Ask = op.PromptAsk, t.ask
+	}
+	p, err := newEngine(positional[0], env).LoadFile(positional[0])
 	if err != nil {
 		return err
 	}

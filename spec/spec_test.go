@@ -308,3 +308,76 @@ func TestOpsDeclaredTwice(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+func TestListValues(t *testing.T) {
+	doc, err := Parse(`
+def:
+    hosts=[
+        "a",
+        # "b",
+
+        "c",
+    ]
+map: {
+        n: it,
+        "k": [1,
+              2],
+    }
+values:
+    - {
+          "a" : 1,
+      }; text
+    - [
+        "]", "{",
+      ]
+exec: awk '{print $1}'
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Consts[0].Value; got != "[\n    \"a\",\n    \"c\",\n]" {
+		t.Errorf("constant %q: comment and blank lines are left out", got)
+	}
+	if got := doc.Steps[0].Inline; got != "{\n    n: it,\n    \"k\": [1,\n          2],\n}" {
+		t.Errorf("map: %q", got)
+	}
+	want := []string{"{\n    \"a\" : 1,\n}; text", "[\n  \"]\", \"{\",\n]"}
+	if got := doc.Steps[1].Values; !reflect.DeepEqual(got, want) {
+		t.Errorf("values: %q", got)
+	}
+	if got := doc.Steps[2].Inline; got != `awk '{print $1}'` {
+		t.Errorf("a closed { on one line opens nothing: %q", got)
+	}
+	if want := []Span{{3, 8}, {9, 13}, {15, 17}, {18, 20}}; !reflect.DeepEqual(doc.Blocks, want) {
+		t.Errorf("spans %v, want %v", doc.Blocks, want)
+	}
+
+	_, pending, err := ParseDraft("range: 1..2\nmap: [\n    it,\n")
+	if err != nil || pending.Block != 2 || pending.Open != "[" {
+		t.Fatalf("pending %+v, %v", pending, err)
+	}
+	if _, err := Parse("map: {\n    a: [1,\n"); err == nil || !strings.Contains(err.Error(), "line 1: the { is not closed: close it with }") {
+		t.Errorf("unclosed: %v", err)
+	}
+}
+
+func TestBrackets(t *testing.T) {
+	for line, want := range map[string]bool{
+		"map: [":            true,
+		"- x = {":           true,
+		"hosts=[1, [":       true,
+		`map: "[`:           false,
+		`map: "a" + "[" [`:  true,
+		"map: [1]":          false,
+		"map: [1, 2] + [":   true,
+		"map: ]+[":          true,
+		"# map: [":          false,
+		"exec: echo '{'":    false,
+		"map: [1,":          false,
+		`print: "{{ it }}"`: false,
+	} {
+		if got := OpensBrackets(line); got != want {
+			t.Errorf("%q: %v, want %v", line, got, want)
+		}
+	}
+}

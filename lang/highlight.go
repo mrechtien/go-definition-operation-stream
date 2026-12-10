@@ -72,7 +72,11 @@ func Highlight(reg *op.Registry, lines []string) [][]Span {
 	out := make([][]Span, len(lines))
 	for i, l := range lines {
 		h.spans = nil
+		opens := !h.inBlock && len(h.brackets) == 0 && spec.OpensBrackets(l)
 		h.line(l)
+		if opens {
+			h.brackets, h.prev = spec.Brackets(nil, strings.TrimSpace(l)), lastByte(l)
+		}
 		out[i] = h.spans
 	}
 	return out
@@ -83,6 +87,10 @@ type highlighter struct {
 	spans []Span
 	// inBlock is set inside a ''' value
 	inBlock bool
+	// brackets are those open in a list or map that goes on over several
+	// lines, prev the last byte before the line that is not blank
+	brackets []byte
+	prev     byte
 	// section is the keyword whose block the lines are in, or ""
 	section string
 	// declIndent is the indentation of the declarations under ops:
@@ -112,6 +120,12 @@ func (h *highlighter) line(l string) {
 		} else {
 			h.add(at, at+len(trimmed), String)
 		}
+		return
+	}
+	if len(h.brackets) > 0 && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+		// a line of a list or map: what it holds are expressions
+		h.expressionIn(trimmed, at, h.brackets, h.prev)
+		h.brackets, h.prev = spec.Brackets(h.brackets, trimmed), lastByte(trimmed)
 		return
 	}
 	switch {
@@ -353,6 +367,11 @@ func (h *highlighter) shell(text string, at int) {
 			switch {
 			case name == eval.It:
 				tok = It
+			case strings.HasPrefix(name, eval.ShellIt) && len(name) > len(eval.ShellIt):
+				// $it_ like it, the field like a field
+				head := strings.Index(text[i:j], eval.ShellIt) + len(eval.ShellIt)
+				h.add(at+i, at+i+head, It)
+				tok, i = Key, i+head
 			case strings.HasPrefix(name, eval.ShellDefs):
 				tok = DefName
 			case strings.HasPrefix(name, eval.ShellCtx) && len(name) > len(eval.ShellCtx):
@@ -371,11 +390,15 @@ func (h *highlighter) shell(text string, at int) {
 
 // expression marks the parts of an expression, and of the {{ }} parts of
 // its strings.
-func (h *highlighter) expression(text string, at int) {
+func (h *highlighter) expression(text string, at int) { h.expressionIn(text, at, nil, 0) }
+
+// expressionIn marks the parts of a line of an expression, within the
+// brackets open before it, the last byte before it that is not blank being
+// prev.
+func (h *highlighter) expressionIn(text string, at int, open []byte, prev byte) {
 	// open holds the brackets around i, prev the last byte before i that
 	// is not blank
-	var open []byte
-	prev := byte(0)
+	open = append([]byte(nil), open...)
 	for i := 0; i < len(text); {
 		c := text[i]
 		start := i
@@ -436,6 +459,14 @@ func (h *highlighter) expression(text string, at int) {
 			prev = 'a' // a name, number or string: what matters is its last byte only for .
 		}
 	}
+}
+
+// lastByte is the last byte of l that is not blank, or 0.
+func lastByte(l string) byte {
+	if t := strings.TrimRight(l, " \t\r"); t != "" {
+		return t[len(t)-1]
+	}
+	return 0
 }
 
 // wordOps are the operators of expressions written as words.

@@ -66,8 +66,11 @@ func (s *Session) Complete(line string, cursor int) Completion {
 	if err != nil {
 		return Completion{Hint: "the document has an error: " + err.Error()}
 	}
-	if pending.Block > 0 {
+	if pending.Block > 0 && pending.Open == `'''` {
 		return Completion{Hint: `inside a ''' value, which is text as written; end it with '''`}
+	}
+	if pending.Block > 0 {
+		return Completion{Hint: "inside a list or map written over several lines; close it with " + spec.Closer(pending.Open)}
 	}
 	indent := width(before)
 	rest := strings.TrimLeft(before, " \t")
@@ -451,7 +454,7 @@ func or(hint, alt string) string {
 }
 
 func (c completer) shellSyntax() string {
-	return "a shell line, not split: $it is the item, $" + eval.ShellCtx + "<name> a ctx value (" + c.ctxSummary("$"+eval.ShellCtx) + "), $" + eval.ShellDefs + "<name> a constant" + c.paramSummary("$")
+	return "a shell line, not split: $it is the item, $" + eval.ShellIt + "<field> a field of a map item, $" + eval.ShellCtx + "<name> a ctx value (" + c.ctxSummary("$"+eval.ShellCtx) + "), $" + eval.ShellDefs + "<name> a constant" + c.paramSummary("$")
 }
 
 func (c completer) ctxSummary(prefix string) string {

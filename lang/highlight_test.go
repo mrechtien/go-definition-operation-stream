@@ -51,6 +51,14 @@ func TestHighlight(t *testing.T) {
 		"    '''",
 		"select: .users[].name; .m{(a|\"b c\")}; .l[-1:2]",
 		"filter: it.kind in [\"a\"] and not (ctx.m.x > 0) ? {k: it, v: upper(it.s)} : it",
+		"map: {",
+		"    k: it,",
+		"    # note",
+		"    l: [1,",
+		"        def.x],",
+		"}",
+		"sum",
+		"exec: echo $it_name ${it_x}",
 	}
 	want := []string{
 		"[comment # lists]",
@@ -72,6 +80,14 @@ func TestHighlight(t *testing.T) {
 		"    [p ''']",
 		"[op select][p :] [p .][key users][p [][p ]][p .][key name][p ;] [p .][key m][p {][p (][key a][p |][str \"b c\"][p )][p }][p ;] [p .][key l][p [][lit -1][p :][lit 2][p ]]",
 		"[op filter][p :] [it it][p .][key kind] [wordop in] [p [][str \"a\"][p ]] [wordop and] [wordop not] [p (][ctx ctx][p .][ctxname m][p .][key x] [p >] [lit 0][p )] [p ?] [p {][key k][p :] [it it][p ,] [key v][p :] [fn upper][p (][it it][p .][key s][p )][p }] [p :] [it it]",
+		"[op map][p :] [p {]",
+		"    [key k][p :] [it it][p ,]",
+		"    [comment # note]",
+		"    [key l][p :] [p [][lit 1][p ,]",
+		"        [def def][p .][defname x][p ]][p ,]",
+		"[p }]",
+		"[op sum]",
+		"[op exec][p :] echo [it $it_][key name] [it ${it_][key x}]",
 	}
 	got := lang.Highlight(ops.Registry(), lines)
 	for i, l := range lines {

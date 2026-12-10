@@ -201,6 +201,10 @@ const (
 	// Duration is a string such as "30s" or "1m30s"; the operation gets a
 	// time.Duration.
 	Duration
+	// Predicate is an expression in which # stands for a value the
+	// operation gives, such as an answer: # > 0. The operation gets an
+	// *eval.Expr to evaluate with EvalOn.
+	Predicate
 )
 
 func (t Type) String() string {
@@ -219,6 +223,8 @@ func (t Type) String() string {
 		return "a list"
 	case Duration:
 		return `a duration such as "30s"`
+	case Predicate:
+		return "an expression of #"
 	}
 	return fmt.Sprintf("type(%d)", int(t))
 }
@@ -311,7 +317,29 @@ type Env struct {
 	// LookupEnv resolves $NAME references in constants; os.LookupEnv by
 	// default.
 	LookupEnv func(name string) (string, bool)
+	// Prompts says how prompt gets its answers.
+	Prompts PromptMode
+	// Ask shows text on the terminal and returns the line typed, without
+	// its line break, for Prompts == PromptAsk. It returns ctx's error when
+	// ctx ends first.
+	Ask func(ctx context.Context, text string) (string, error)
 }
+
+// PromptMode is how prompt gets its answers.
+type PromptMode int
+
+const (
+	// PromptDefaults takes each prompt's default and asks nothing, as sot
+	// run does; a prompt without a default is an error when the document
+	// loads.
+	PromptDefaults PromptMode = iota
+	// PromptAsk asks on the terminal, as sot cli does.
+	PromptAsk
+	// PromptPreview takes the defaults, as sot check and editor previews
+	// do; a prompt without one is no error when the document loads, but
+	// stops a run when it is reached.
+	PromptPreview
+)
 
 // Registry maps operation names to their definitions.
 type Registry struct {

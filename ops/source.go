@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -243,5 +244,15 @@ func commandEnv(ctx context.Context, it stream.Item) []string {
 	for name, v := range eval.ParamsOf(ctx) {
 		env = append(env, name+"="+eval.Text(v))
 	}
+	if m, ok := it.Value.(map[string]any); ok {
+		// the fields of a map item, those whose names a shell can read
+		for name, v := range m {
+			if shellName.MatchString(name) {
+				env = append(env, eval.ShellIt+name+"="+eval.Text(v))
+			}
+		}
+	}
 	return append(env, eval.It+"="+eval.Text(it.Value))
 }
+
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

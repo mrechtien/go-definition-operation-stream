@@ -178,7 +178,7 @@ func Env(ctx context.Context, it stream.Item) map[string]any {
 
 // Eval evaluates the expression for it.
 func (e *Expr) Eval(ctx context.Context, it stream.Item) (any, error) {
-	return e.run(ctx, it, CtxOf(ctx).Map())
+	return e.run(ctx, it, CtxOf(ctx).Map(), nil)
 }
 
 // EvalWith evaluates the expression for it with extra values in ctx, which
@@ -189,16 +189,47 @@ func (e *Expr) EvalWith(ctx context.Context, it stream.Item, extra map[string]an
 		c = map[string]any{}
 	}
 	maps.Copy(c, extra)
-	return e.run(ctx, it, c)
+	return e.run(ctx, it, c, nil)
 }
 
-func (e *Expr) run(ctx context.Context, it stream.Item, c map[string]any) (any, error) {
+// subject is the name a predicate's # stands for, see CompilePredicate.
+const subject = "__sot_subject"
+
+// CompilePredicate compiles src, an expression in which # is a value given
+// when it is evaluated, with EvalOn: `# > 0 && # <= 30`. It sees it, ctx,
+// def and params like any expression.
+func CompilePredicate(src string, params ...string) (*Expr, error) {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return nil, fmt.Errorf("empty expression")
+	}
+	wrapped := "map([" + subject + "], " + src + ")[0]"
+	e, err := Compile(wrapped, append(slices.Clone(params), subject)...)
+	if err != nil {
+		return nil, errors.New(strings.ReplaceAll(err.Error(), wrapped, src))
+	}
+	e.src = src
+	return e, nil
+}
+
+// EvalOn evaluates a predicate (see CompilePredicate) for it, with # being
+// x.
+func (e *Expr) EvalOn(ctx context.Context, it stream.Item, x any) (any, error) {
+	return e.run(ctx, it, CtxOf(ctx).Map(), map[string]any{subject: x})
+}
+
+// run evaluates the expression; given holds values of params that are not
+// in ctx's params, such as a predicate's subject.
+func (e *Expr) run(ctx context.Context, it stream.Item, c, given map[string]any) (any, error) {
 	defs := DefsOf(ctx)
 	env := map[string]any{It: it.Value, Ctx: c, Defs: defs}
 	if len(e.params) > 0 {
 		params := ParamsOf(ctx)
 		for _, name := range e.params {
-			v, ok := params[name]
+			v, ok := given[name]
+			if !ok {
+				v, ok = params[name]
+			}
 			if !ok {
 				return nil, fmt.Errorf("%q: param %s has no value here", e.src, name)
 			}

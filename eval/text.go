@@ -45,12 +45,53 @@ func Literal(s string) any {
 		}
 	}
 	if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
-		var v any
-		if err := json.Unmarshal([]byte(s), &v); err == nil {
+		if v, err := JSON(s); err == nil {
 			return v
 		}
 	}
 	return s
+}
+
+// JSON reads a JSON value. A comma before a closing ] or } is allowed, as
+// a list or map written over several lines tends to end its last line with
+// one.
+func JSON(s string) (any, error) {
+	var v any
+	err := json.Unmarshal([]byte(s), &v)
+	if err != nil {
+		if t := dropTrailingCommas(s); t != s && json.Unmarshal([]byte(t), &v) == nil {
+			return v, nil
+		}
+	}
+	return v, err
+}
+
+// dropTrailingCommas removes the commas, outside of strings, that only
+// blanks separate from a closing ] or }.
+func dropTrailingCommas(s string) string {
+	var b strings.Builder
+	quoted := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quoted && c == '\\' && i+1 < len(s):
+			b.WriteByte(c)
+			i++
+			c = s[i]
+		case c == '"':
+			quoted = !quoted
+		case !quoted && c == ',':
+			j := i + 1
+			for j < len(s) && strings.IndexByte(" \t\r\n", s[j]) >= 0 {
+				j++
+			}
+			if j < len(s) && (s[j] == ']' || s[j] == '}') {
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 // looksNumeric keeps words like "inf" or "nan" strings.

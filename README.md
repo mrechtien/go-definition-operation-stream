@@ -32,13 +32,14 @@ bin/sot edit                       # write a chain with completion and live prev
 
 | Command | Does |
 |---|---|
-| `sot run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant |
+| `sot run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant. Prompts take their defaults |
+| `sot cli <file> [-def name=value ...]` | run it, and ask the prompts on the terminal |
 | `sot check <file>` | check the file without running anything |
 | `sot edit [file]` | edit in a full-screen editor, with completion and a live preview |
 | `sot ops` | list the builtin operations and what they take |
 | `sot help` | show the usage |
 
-Each command can be shortened to its first letter: `sot r`, `sot c`, `sot e`, ...
+Each command but `cli` can be shortened to its first letter: `sot r`, `sot c`, `sot e`, ...
 
 ## A stream at a glance
 
@@ -81,9 +82,10 @@ It prints `220`, the sum of the even squares. Since `peek` comes before
 - **Operations.** Every line that isn't empty or a `# comment` is an
   operation: `name: value`, or just `name`. An operation produces items
   (`range`, `values`, `read`, `exec`, `http`), works on each item (`map`,
-  `filter`, `select`, `print`), runs steps for their side effects (`peek`),
-  stops early (`limit`, `first`) or ends the chain with one result (`sum`,
-  `count`, `collect`, `join`). `sot ops` lists them all.
+  `filter`, `select`, `print`), asks the user (`prompt`), runs steps for
+  their side effects (`peek`), stops early (`limit`, `first`) or ends the
+  chain with one result (`sum`, `count`, `collect`, `join`). `sot ops`
+  lists them all.
 - **Items.** What flows through the chain. In an expression, `it` is the
   current item. It is read-only: `map` is how an item changes.
 - **Values.** What follows the colon depends on the operation. Some take
@@ -218,6 +220,7 @@ A shell line (`exec`) reads the same names as environment variables, with
 | | In an expression | In a shell line |
 |---|---|---|
 | the item | `it` | `$it` |
+| a field of a map item | `it.name` | `$it_name` |
 | a ctx value | `ctx.name` | `$ctx_name` |
 | a constant | `def.name` | `$def_name` |
 | a param, in a declared operation | `name` | `$name` |

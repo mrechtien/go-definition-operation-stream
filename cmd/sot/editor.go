@@ -18,9 +18,10 @@ const (
 	// valueRow is a `- ` value line of the operation (under def:, a
 	// name=value line).
 	valueRow
-	// contentRow is a line of a block value's text.
+	// contentRow is a line of a block value's text, or of a list or map
+	// written over several lines (the line that closes it too).
 	contentRow
-	// closerRow is the ''' that closes a value; it is not edited.
+	// closerRow is the ''' that closes a block value; it is not edited.
 	closerRow
 	// noteRow is a comment or blank line within the unit.
 	noteRow
@@ -82,11 +83,20 @@ func newEditor(lines []string) editor {
 	case spec.KeywordConsts + ":", spec.KeywordOperation + ":", spec.KeywordIncludes + ":":
 		rows[0].fixed = true
 	}
-	// content reads the lines of a block value from line i on, up to its
-	// closing ''', keeping their indentation relative to each other.
-	content := func(i, base int) int {
+	// content reads the lines of a value from line i on: those of a block
+	// up to its closing ''' or, with brackets open, those of a list or map
+	// up to the one that closes them, keeping their indentation relative to
+	// each other.
+	content := func(i, base int, brackets []byte) int {
 		j := i
-		for j < len(lines) && strings.TrimSpace(lines[j]) != `'''` {
+		block := len(brackets) == 0
+		for j < len(lines) && block && strings.TrimSpace(lines[j]) != `'''` {
+			j++
+		}
+		for j < len(lines) && len(brackets) > 0 {
+			if t := strings.TrimSpace(lines[j]); t != "" && !strings.HasPrefix(t, "#") {
+				brackets = spec.Brackets(brackets, t)
+			}
 			j++
 		}
 		common := -1
@@ -98,7 +108,7 @@ func newEditor(lines []string) editor {
 		for _, l := range lines[i:j] {
 			rows = append(rows, erow{kind: contentRow, indent: base, text: []rune(strip(l, max(common, 0)))})
 		}
-		if j < len(lines) {
+		if block && j < len(lines) {
 			rows = append(rows, erow{kind: closerRow, indent: base})
 			j++
 		}
@@ -106,7 +116,7 @@ func newEditor(lines []string) editor {
 	}
 	i := 1
 	if lang.OpenBlock(first) {
-		i = content(1, ind+lang.IndentStep)
+		i = content(1, ind+lang.IndentStep, opened(first))
 	}
 	for i < len(lines) {
 		l := lines[i]
@@ -118,13 +128,13 @@ func newEditor(lines []string) editor {
 		case strings.HasPrefix(t, "-"):
 			v := strings.TrimSpace(t[1:])
 			rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep, dash: true, text: []rune(v)})
-			if v == `'''` {
-				i = content(i, ind+2*lang.IndentStep)
+			if lang.OpenBlock(t) {
+				i = content(i, ind+2*lang.IndentStep, opened(t))
 			}
 		case consts:
 			rows = append(rows, erow{kind: valueRow, indent: ind + lang.IndentStep, text: []rune(t)})
 			if lang.OpenBlock(t) {
-				i = content(i, ind+2*lang.IndentStep) // name=op: ''' and its text
+				i = content(i, ind+2*lang.IndentStep, opened(t)) // name=op: ''' and its text, or a list or map
 			}
 		default:
 			rows = append(rows, erow{kind: noteRow, indent: indentOf(l), text: []rune(strings.TrimLeft(l, " "))})
@@ -139,6 +149,15 @@ func newEditor(lines []string) editor {
 	e.row = e.lastEditable()
 	e.col = len(e.rows[e.row].text)
 	return e
+}
+
+// opened returns the brackets a line leaves open for the lines below it,
+// or nil.
+func opened(line string) []byte {
+	if !spec.OpensBrackets(line) {
+		return nil
+	}
+	return spec.Brackets(nil, strings.TrimSpace(line))
 }
 
 // lineEditor edits a single line of free text, such as a command.
@@ -384,13 +403,24 @@ func (e *editor) opens(i int) bool {
 	return i+1 >= len(e.rows) || (e.rows[i+1].kind != contentRow && e.rows[i+1].kind != closerRow)
 }
 
-// expand opens the text of the block value that row i starts, with its
-// closing line, and moves into it.
+// expand opens the text of the value that row i starts, with its closing
+// line, and moves into it: for a list or map, a line for its first element,
+// one step in, above the line that closes it.
 func (e *editor) expand(i int) {
 	base := e.rows[i].indent + lang.IndentStep
 	e.row = i
-	e.openRow(erow{kind: contentRow, indent: base})
-	e.rows = append(e.rows[:e.row+1], append([]erow{{kind: closerRow, indent: base}}, e.rows[e.row+1:]...)...)
+	closer := erow{kind: closerRow, indent: base}
+	if open := opened(e.rows[i].String()); len(open) > 0 {
+		var close []rune
+		for k := len(open) - 1; k >= 0; k-- {
+			close = append(close, []rune(spec.Closer(string(open[k])))...)
+		}
+		closer = erow{kind: contentRow, indent: base, text: close}
+		e.openRow(erow{kind: contentRow, indent: base, text: []rune(strings.Repeat(" ", lang.IndentStep))})
+	} else {
+		e.openRow(erow{kind: contentRow, indent: base})
+	}
+	e.rows = append(e.rows[:e.row+1], append([]erow{closer}, e.rows[e.row+1:]...)...)
 }
 
 // addLine adds a line to the unit below the cursor's: within a block value
@@ -401,6 +431,13 @@ func (e *editor) expand(i int) {
 func (e *editor) addLine() error {
 	r := e.cur()
 	switch {
+	case e.closesList(e.row) && e.col == len(r.text):
+		// after a list or map: the next value
+		if o := e.rows[e.owner(e.row)]; o.kind == valueRow {
+			e.insertRow(e.row+1, erow{kind: valueRow, indent: o.indent, dash: o.dash})
+			return nil
+		}
+		return e.addValue()
 	case r.kind == contentRow:
 		// split the line at the cursor, keeping its indentation
 		lead := len(r.text) - len(strings.TrimLeft(string(r.text), " "))
@@ -427,23 +464,48 @@ func (e *editor) addLine() error {
 		}
 		e.openRow(erow{kind: contentRow, indent: e.rows[e.row+1].indent})
 	default:
-		op := e.rows[0]
-		name, _, _ := strings.Cut(strings.TrimSpace(string(op.text)), ":")
-		name = strings.TrimSpace(name)
-		if !spec.ValidOperation(name) {
-			return errNoOperation // a comment, a blank line
-		}
-		if op.fixed && name == spec.KeywordOperation {
-			return errors.New("an operation's body goes on lines of its own: ⏎ accepts it, then a adds them below it")
-		}
-		if e.valueLines != nil {
-			if err := e.valueLines(name); err != nil {
-				return err
-			}
-		}
-		consts := name == spec.KeywordConsts
-		e.openRow(erow{kind: valueRow, indent: op.indent + lang.IndentStep, dash: !consts})
+		return e.addValue()
 	}
+	return nil
+}
+
+// owner returns the row whose value row i is a line of: the closest row
+// above it that is not.
+func (e *editor) owner(i int) int {
+	for i > 0 && (e.rows[i].kind == contentRow || e.rows[i].kind == closerRow) {
+		i--
+	}
+	return i
+}
+
+// closesList reports whether row i is the last line of a list or map
+// written over several lines.
+func (e *editor) closesList(i int) bool {
+	if e.rows[i].kind != contentRow || (i+1 < len(e.rows) && e.rows[i+1].kind == contentRow) {
+		return false
+	}
+	return len(opened(e.rows[e.owner(i)].String())) > 0
+}
+
+// addValue adds a value line of the operation, if it takes values, below
+// the cursor's row.
+func (e *editor) addValue() error {
+	op := e.rows[0]
+	name, _, _ := strings.Cut(strings.TrimSpace(string(op.text)), ":")
+	name = strings.TrimSpace(name)
+	if !spec.ValidOperation(name) {
+		return errNoOperation // a comment, a blank line
+	}
+	if op.fixed && name == spec.KeywordOperation {
+		return errors.New("an operation's body goes on lines of its own: ⏎ accepts it, then a adds them below it")
+	}
+	if e.valueLines != nil {
+		if err := e.valueLines(name); err != nil {
+			return err
+		}
+	}
+	consts := name == spec.KeywordConsts
+	e.openRow(erow{kind: valueRow, indent: op.indent + lang.IndentStep, dash: !consts})
 	return nil
 }
 

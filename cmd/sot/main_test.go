@@ -32,6 +32,7 @@ func TestExamples(t *testing.T) {
 		{[]string{"check", "../../examples/sketches/curl-json.sot"}, "ok"},
 		{[]string{"check", "../../examples/sketches/syntax.sot"}, "ok"},
 		{[]string{"check", "../../examples/sketches/input-from-a-command.sot"}, "ok"},
+		{[]string{"check", "../../examples/sketches/cleanup-previews.sot"}, "ok"},
 		{[]string{"run", "../../examples/sketches/iterating-and-mapping.sot"}, "key1 = value1 (in map2: value3)\nkey2 = value2\nkey3 = value3"},
 		{[]string{"run", "../../examples/06-collections.sot", "-def", "text=b a b c"}, "4 words, 3 different\nB A B C\na: 1\nb: 2\nc: 1"},
 		{[]string{"run", "../../examples/07-json-yaml.sot"}, "api: 3 replicas, port 8080\nworker: 2 replicas"},

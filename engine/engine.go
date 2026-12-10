@@ -464,8 +464,14 @@ func (c *compiler) step(s spec.Step, rest []spec.Step) (st stream.Stage, nested 
 	}
 	a := &arg{step: s, elements: elements, rest: rest, c: c, scope: c.scope}
 	if def.Input == op.Named {
+		missing := len(c.incomplete)
 		if a.params, err = c.bind(elements, def.Params, s.Op, s); err != nil {
 			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
+		}
+		if len(c.incomplete) > missing {
+			// a required param is missing: building it would only fail on
+			// that; the step fails with what is missing
+			return stream.Fail(c.incomplete[missing]), def.Nested, nil
 		}
 	}
 	st, err = def.Build(a, c.env)

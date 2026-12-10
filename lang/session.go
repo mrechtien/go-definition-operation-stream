@@ -74,7 +74,10 @@ type Session struct {
 }
 
 // NewSession starts an empty document.
+//
+// A session never asks: its prompts take their defaults (op.PromptPreview).
 func NewSession(reg *op.Registry, env op.Env) *Session {
+	env.Prompts, env.Ask = op.PromptPreview, nil
 	return &Session{
 		reg:        reg,
 		env:        env,

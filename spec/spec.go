@@ -37,7 +37,6 @@
 package spec
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -138,15 +137,30 @@ type Span struct{ From, To int }
 
 // Pending describes what a draft still lacks to be a complete document.
 type Pending struct {
-	// Block is the line where a block value starts that is not closed yet,
-	// or 0.
+	// Block is the line where a value starts that is not closed yet, or 0:
+	// a ''' block, or a [ or { that goes on over the lines below.
 	Block int
+	// Open is what Block opens: ''', [ or {.
+	Open string
 	// Defs are operation declarations without a body yet. They are left out
 	// of the document's Operations.
 	Defs []Operation
 	// EmptyDef, EmptyOps and EmptyInc are the line of a def:, ops: or
 	// inc: that declares nothing yet, or 0.
 	EmptyDef, EmptyOps, EmptyInc int
+}
+
+// BlockErr says which value is not closed.
+func (p Pending) BlockErr() error {
+	if p.Open == blockQuote || p.Open == "" {
+		return fmt.Errorf(`line %d: ''' is not closed`, p.Block)
+	}
+	return fmt.Errorf("line %d: the %s is not closed: close it with %s on a line below", p.Block, p.Open, Closer(p.Open))
+}
+
+// Closer is the bracket that closes open.
+func Closer(open string) string {
+	return map[string]string{"[": "]", "{": "}", "(": ")"}[open]
 }
 
 // Any reports whether something is pending.
@@ -158,7 +172,7 @@ func (p Pending) Any() bool {
 func (p Pending) Err() error {
 	switch {
 	case p.Block > 0:
-		return fmt.Errorf(`line %d: ''' is not closed`, p.Block)
+		return p.BlockErr()
 	case len(p.Defs) > 0:
 		d := p.Defs[0]
 		return fmt.Errorf("line %d: ops: %s has no operations indented below it", d.Line, d.Name)
@@ -215,7 +229,7 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 	case reservedWords[value] || IsNumber(value):
 		return k, nil
 	case strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{"):
-		if json.Valid([]byte(value)) {
+		if _, err := eval.JSON(value); err == nil {
 			return k, nil
 		}
 	case strings.HasPrefix(value, "$"):
@@ -358,6 +372,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 	var consts *node // the open `def:` block, if any
 	var incs *node   // the open `inc:` block, if any
 	var open *block  // the open ''' value, if any
+	var list *spread // the [ or { value that goes on below, if any
 	var blocks []Span
 	lastLine := 0
 
@@ -380,6 +395,20 @@ func ParseDraft(src string) (*Document, Pending, error) {
 			continue
 		}
 		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		if list != nil {
+			// a line of a [ or { value: read on, up to the one that closes it
+			list.lines = append(list.lines, line)
+			if list.open = Brackets(list.open, text); len(list.open) > 0 {
+				continue
+			}
+			blocks = append(blocks, Span{list.start, num})
+			num, line = list.start, list.joined()
+			text = strings.TrimLeft(line, " \t")
+			list = nil
+		} else if OpensBrackets(text) {
+			list = &spread{start: num, first: line, open: Brackets(nil, text)}
 			continue
 		}
 		indent := indentation(line[:len(line)-len(text)])
@@ -467,15 +496,35 @@ func ParseDraft(src string) (*Document, Pending, error) {
 		if open.konst >= 0 {
 			open.end() // a draft: the value as far as it goes
 		}
-		pending.Block = open.start
+		pending.Block, pending.Open = open.start, blockQuote
 		blocks = append(blocks, Span{open.start, max(lastLine, open.start)})
+	}
+	if list != nil {
+		pending.Block, pending.Open = list.start, string(list.open[0])
+		blocks = append(blocks, Span{list.start, max(lastLine, list.start)})
 	}
 	doc, rest, err := document(root.children)
 	if doc != nil {
 		doc.Blocks = blocks
 	}
-	rest.Block = pending.Block
+	rest.Block, rest.Open = pending.Block, pending.Open
 	return doc, rest, err
+}
+
+// spread is a [ or { value that goes on over the lines below the one that
+// opens it.
+type spread struct {
+	start int
+	first string
+	lines []string
+	// open are the brackets not closed yet
+	open []byte
+}
+
+// joined is the value as one line: the lines below the first keep their
+// indentation relative to each other.
+func (s *spread) joined() string {
+	return s.first + "\n" + dedent(s.lines)
 }
 
 // indentation measures leading whitespace; a tab counts as four spaces.

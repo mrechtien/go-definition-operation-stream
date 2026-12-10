@@ -598,11 +598,16 @@ func TestEditInTheMiddle(t *testing.T) {
 
 func TestOpenBlock(t *testing.T) {
 	for text, want := range map[string]bool{
-		"map: it":                      false,
-		`exec: '''`:                    true,
-		"exec: '''\n    echo\n    '''": false,
-		"values:\n    - '''\n      a":  true,
-		`# exec: '''`:                  false,
+		"map: it":                         false,
+		`exec: '''`:                       true,
+		"exec: '''\n    echo\n    '''":    false,
+		"values:\n    - '''\n      a":     true,
+		`# exec: '''`:                     false,
+		"map: [":                          true,
+		"map: [\n    1,\n    # ]\n":       true,
+		"map: [\n    1,\n]":               false,
+		"- x = {\n    a: [1,\n        2]": true,
+		"map: [1, 2]":                     false,
 	} {
 		if got := lang.OpenBlock(text); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
@@ -807,5 +812,17 @@ func TestPreviewConstants(t *testing.T) {
 	}
 	if pv, err := s.Preview(context.Background()); err != nil || pv.Defs["m"] != 20 || len(pv.Items) != 1 {
 		t.Errorf("with a chain: %+v, %v", pv, err)
+	}
+}
+
+func TestUnitsOfLists(t *testing.T) {
+	s := newSession(t)
+	doc := "range: 1..2\nmap: {\n    n: it,\n    # a note\n    m: [1,\n        2],\n}\nvalues:\n    - [\n        1,\n      ]\n    - 2\nsum\n"
+	if err := s.Load(doc); err != nil {
+		t.Fatal(err)
+	}
+	want := []lang.Unit{{0, 1}, {1, 7}, {7, 12}, {12, 13}}
+	if got := s.Units(); !reflect.DeepEqual(got, want) {
+		t.Errorf("units %v, want %v", got, want)
 	}
 }
