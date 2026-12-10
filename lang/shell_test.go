@@ -120,8 +120,8 @@ func candidateValues(c Completion) []string {
 
 func TestCompleteRawNotShell(t *testing.T) {
 	s := NewSession(ops.Registry(), op.Env{})
-	c := s.Complete("fromjson: {\"a", len("fromjson: {\"a"))
+	c := s.Complete("fromJSON: {\"a", len("fromJSON: {\"a"))
 	if c.Shell || len(c.Candidates) > 0 || !strings.Contains(c.Hint, "as written") {
-		t.Errorf("fromjson's text is not a shell line: %+v", c)
+		t.Errorf("fromJSON's text is not a shell line: %+v", c)
 	}
 }

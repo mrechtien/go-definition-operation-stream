@@ -35,12 +35,12 @@ func runIn(t *testing.T, dir, src string) (string, error) {
 }
 
 func TestToYAML(t *testing.T) {
-	got, err := run(t, ops.Registry(), "values: {\"b\": [1, 2], \"a\": \"x\"}\ntoyaml", nil)
+	got, err := run(t, ops.Registry(), "values: {\"b\": [1, 2], \"a\": \"x\"}\ntoYAML", nil)
 	if want := "a: x\nb:\n  - 1\n  - 2"; err != nil || got != want {
 		t.Errorf("got %q, %v; want %q", got, err, want)
 	}
 	// and back
-	got, err = run(t, ops.Registry(), "values: {\"b\": [1, 2], \"a\": \"x\"}\ntoyaml\nfromyaml\ntojson", nil)
+	got, err = run(t, ops.Registry(), "values: {\"b\": [1, 2], \"a\": \"x\"}\ntoYAML\nfromYAML\ntoJSON", nil)
 	if want := `{"a":"x","b":[1,2]}`; err != nil || got != want {
 		t.Errorf("round trip: got %q, %v", got, err)
 	}

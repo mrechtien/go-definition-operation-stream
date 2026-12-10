@@ -33,7 +33,7 @@ func TestSectionsOf(t *testing.T) {
 			[]lang.Section{o, o, o, o, o}},
 		{"a declaration commented out is still one", []string{"# ops:", "#     twice", "#         map: it * 2", "# def: n=1", "range: 1..3"}, []lang.Section{o, o, o, d, c}},
 		{"a block in an ops body", []string{"ops:", "    hello", "        exec: '''", "echo hi", "'''", "hello"}, []lang.Section{o, o, o, o, o, c}},
-		{"a block in a constant", []string{"def:", "    y=fromyaml: '''", "        a: 1", "        '''", "ops:", "    x", "        map: it"}, []lang.Section{d, d, d, d, o, o, o}},
+		{"a block in a constant", []string{"def:", "    y=fromYAML: '''", "        a: 1", "        '''", "ops:", "    x", "        map: it"}, []lang.Section{d, d, d, d, o, o, o}},
 	} {
 		if got := lang.SectionsOf(tc.lines); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s:\n%s\ngot  %v\nwant %v", tc.name, strings.Join(tc.lines, "\n"), got, tc.want)

@@ -56,16 +56,16 @@ func TestHTTP(t *testing.T) {
 	srv := echoServer(t)
 	head := "def:\n    base=\"" + srv.URL + "\"\n    token=\"t0k\"\n"
 	cases := []struct{ name, src, want string }{
-		{"get", head + "http: url = def.base + \"/items\"\nfromjson\nmap: [it.method, it.path, it.body]\ntojson", `["GET","/items",""]`},
-		{"query and template", head + "http: url = \"{{def.base}}/q?a=1\"; query = {b: [2, 3], c: \"x y\"}\nfromjson\nmap: it.query", "a=1&b=2&b=3&c=x+y"},
-		{"headers with merge", head + "http:\n    - url = def.base\n    - headers = merge: {accept: \"text/plain\"}; {authorization: \"Bearer {{def.token}}\"}\nfromjson\nmap: it.auth", "Bearer t0k"},
-		{"map body is JSON, POST", head + "http: url = def.base; body = {a: 1}\nfromjson\nmap: [it.method, it.type, it.body]\ntojson", `["POST","application/json","{\"a\":1}"]`},
-		{"string body as it is", head + "http: url = def.base; method = \"put\"; body = \"raw\"; headers = {\"content-type\": \"text/plain\"}\nfromjson\nmap: [it.method, it.type, it.body]\ntojson", `["PUT","text/plain","raw"]`},
-		{"per item", head + "values: 1; 2\nhttp: url = def.base + \"/n/\" + str(it)\nfromjson\nmap: it.path", "/n/1|/n/2"},
-		{"full", head + "http: url = def.base; response = \"full\"\nmap: [it.status, it.headers[\"x-seen\"]]\ntojson", `[200,"yes"]`},
+		{"get", head + "http: url = def.base + \"/items\"\nfromJSON\nmap: [it.method, it.path, it.body]\ntoJSON", `["GET","/items",""]`},
+		{"query and template", head + "http: url = \"{{def.base}}/q?a=1\"; query = {b: [2, 3], c: \"x y\"}\nfromJSON\nmap: it.query", "a=1&b=2&b=3&c=x+y"},
+		{"headers with merge", head + "http:\n    - url = def.base\n    - headers = merge: {accept: \"text/plain\"}; {authorization: \"Bearer {{def.token}}\"}\nfromJSON\nmap: it.auth", "Bearer t0k"},
+		{"map body is JSON, POST", head + "http: url = def.base; body = {a: 1}\nfromJSON\nmap: [it.method, it.type, it.body]\ntoJSON", `["POST","application/json","{\"a\":1}"]`},
+		{"string body as it is", head + "http: url = def.base; method = \"put\"; body = \"raw\"; headers = {\"content-type\": \"text/plain\"}\nfromJSON\nmap: [it.method, it.type, it.body]\ntoJSON", `["PUT","text/plain","raw"]`},
+		{"per item", head + "values: 1; 2\nhttp: url = def.base + \"/n/\" + str(it)\nfromJSON\nmap: it.path", "/n/1|/n/2"},
+		{"full", head + "http: url = def.base; response = \"full\"\nmap: [it.status, it.headers[\"x-seen\"]]\ntoJSON", `[200,"yes"]`},
 		{"fail = false", head + "http: url = def.base + \"/missing\"; fail = false; response = \"full\"\nmap: it.status", "404"},
-		{"cookies of a run", head + "http: url = def.base + \"/login\"\nhttp: url = def.base\nfromjson\nmap: it.session", "s3cr3t"},
-		{"cookies from a constant", head + "    login=http: url = def.base + \"/login\"\nhttp: url = def.base\nfromjson\nmap: it.session", "s3cr3t"},
+		{"cookies of a run", head + "http: url = def.base + \"/login\"\nhttp: url = def.base\nfromJSON\nmap: it.session", "s3cr3t"},
+		{"cookies from a constant", head + "    login=http: url = def.base + \"/login\"\nhttp: url = def.base\nfromJSON\nmap: it.session", "s3cr3t"},
 	}
 	for _, c := range cases {
 		got, err := run(t, ops.Registry(), c.src, nil)
@@ -74,7 +74,7 @@ func TestHTTP(t *testing.T) {
 		}
 	}
 	// a new run starts without the cookies of the last one
-	p, err := engine.New(ops.Registry(), op.Env{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}).Load(head + "http: url = def.base\nfromjson\nmap: it.session")
+	p, err := engine.New(ops.Registry(), op.Env{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}).Load(head + "http: url = def.base\nfromJSON\nmap: it.session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,11 +139,11 @@ func TestHTTPCookieFile(t *testing.T) {
 		t.Fatalf("the cookie file: %q, %v", data, err)
 	}
 	// a later run reads the file
-	if got := runIn("http: url = def.base; cookies = \"jar.txt\"\nfromjson\nmap: it.session"); got != "s3cr3t" {
+	if got := runIn("http: url = def.base; cookies = \"jar.txt\"\nfromJSON\nmap: it.session"); got != "s3cr3t" {
 		t.Errorf("a later run reads the file: %q", got)
 	}
 	// without the file, a run has none
-	if got := runIn("http: url = def.base\nfromjson\nmap: it.session"); got != "" {
+	if got := runIn("http: url = def.base\nfromJSON\nmap: it.session"); got != "" {
 		t.Errorf("in memory, a run starts empty: %q", got)
 	}
 }

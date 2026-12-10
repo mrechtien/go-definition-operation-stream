@@ -41,14 +41,14 @@ ops:
         range: 1..50
         http: url = def.git + path; query = merge: query; {per_page: 100, page: it}
             - headers = {authorization: "Bearer {{def.gitToken}}"}
-        fromjson
+        fromJSON
         takeWhile: len(it) > 0
         flatten
 
 # 1. what runs here: docker prints one JSON line per container
 exec: docker ps --filter label=preview=true --format '{{json .}}'
     lines
-    fromjson
+    fromJSON
     # docker gives the labels as one string: "preview=true,branch=feature-x"
     map: '''
         let labels = fromPairs(map(split(it.Labels, ","), split(#, "=")));
@@ -88,7 +88,7 @@ peek
 peek
     # look up the record's id, then delete it
     http: url = def.dns + "/records"; query = {name: it.branch}; headers = def.dnsAuth
-    fromjson
+    fromJSON
     select: .records[].id
     http: url = def.dns + "/records/" + str(it); method = "DELETE"; headers = def.dnsAuth
 

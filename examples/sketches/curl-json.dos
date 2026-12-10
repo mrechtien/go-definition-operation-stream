@@ -18,7 +18,7 @@ exec: '''
         | jq -c .
     '''
 # the text as JSON: maps, lists and values, whatever produced it
-fromjson
+fromJSON
     # indented: a sub-chain per item, for a look at it
     print: "user {{it.id}}: {{it.name}}"
 
@@ -26,7 +26,7 @@ fromjson
 range: 1..10
 filter: it % 2 == 0 || def.switch == 5
 http: url = "{{def.base}}/users/100{{it}}"; headers = {accept: "application/json"}
-fromjson
+fromJSON
 # keep the fields of interest, renamed
 map: {name: it.sub.path.name, value: it.sub.path.value}
 filter: it.value == "xxx"

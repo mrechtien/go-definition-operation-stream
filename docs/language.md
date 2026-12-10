@@ -119,7 +119,7 @@ into a `'''` block.
 
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operations that take several values have `- ` lines: `values`, `read`, `set`,
-`fromjson`, `fromyaml`, `select`, `merge`, `concat`, the operations that take
+`fromJSON`, `fromYAML`, `select`, `merge`, `concat`, the operations that take
 params (`http`, `read`, `parallel`, `repeatIf`) and calls of declared
 operations with params. `def:` and `ops:` are sections, not operations: they stand alone on
 their line, with each declaration on its own line below them. An operation that takes one value (`map`, `filter`, `exec`, `limit`,
@@ -150,7 +150,7 @@ read: lines = true
 Split this way, a file is read part by part, so `limit` stops reading early.
 
 **Writing files.** `write` is `read`'s counterpart, with the same params.
-It writes each item's value as text (lists and maps as JSON; `toyaml`
+It writes each item's value as text (lists and maps as JSON; `toYAML`
 before it for YAML), and the item passes on unchanged:
 
 ```
@@ -240,7 +240,7 @@ def:
     home=$HOME
     port=${PORT:8080}
     year=exec: date +%Y
-    service=fromyaml: '''
+    service=fromYAML: '''
         name: api
         ports: [80, 443]
         '''
@@ -266,7 +266,7 @@ ops:
   | `$NAME`, `${NAME}` | the environment variable `NAME` when the run starts; an unset one is an error. Its text is read like data: `8080` is a number, `true` a boolean |
   | `${NAME:<default>}` | the same, with a default for when `NAME` is unset or empty: a literal, `${PORT:8080}`, `${HOST:"localhost"}`, `${TAGS:["a", "b"]}`. Unlike the shell's `${NAME:-default}`, no `-`: a negative number goes after a blank, `${OFFSET: -1}` |
   | `exec: date +%Y`, `map: def.n * 2`, `ops.load` | an operation line, which works out the value when the run starts: its one item, or a list of all its items; none is an error |
-  | `fromyaml: '''`, `fromjson: '''`, `exec: '''` | an operation line that opens a `'''` value: the lines below it, up to `'''`, are its text. This is how multi-line YAML, JSON or a script goes into a constant |
+  | `fromYAML: '''`, `fromJSON: '''`, `exec: '''` | an operation line that opens a `'''` value: the lines below it, up to `'''`, are its text. This is how multi-line YAML, JSON or a script goes into a constant |
 
   An operation line starts with `word:` or `ops.<name>`; anything else is a
   literal or an expression, and one that does not compile is an error. A
@@ -620,7 +620,7 @@ one `- path` per line indented below it.
   `it.a.b`. The same goes for a sidechain's name. In a sidechain, `$it` is
   the item it runs for and stdin is what flows there.
 - **Output:** stdout becomes the item's new value, with a single trailing
-  newline removed. Use `lines`, `split`, `fromjson` or `fromyaml` to
+  newline removed. Use `lines`, `split`, `fromJSON` or `fromYAML` to
   reshape it.
 - **Failure:** a non-zero exit stops the run with an error naming the step's
   line.
@@ -634,7 +634,7 @@ Commands and relative paths resolve against the `.dos` file's directory.
 | Kind | Operations |
 |---|---|
 | Initiating | `range`, `values`, `read`, `exec`, `http` |
-| Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromjson`, `fromyaml`, `tojson`, `toyaml`, `lines`, `split`, `flatten`, `merge`, `concat`, `write` |
+| Intermediate | `map`, `print`, `set`, `prompt`, `filter`, `select`, `fromJSON`, `fromYAML`, `toJSON`, `toYAML`, `lines`, `split`, `flatten`, `merge`, `concat`, `write` |
 | Intermediate, stateful | `distinct`, `skip`, `last`, `sort`, `reverse` |
 | Short-circuit | `limit`, `takeWhile`, `first`, `anyMatch`, `allMatch`, `noneMatch` |
 | Flow | `peek`, `sidechain`, `pause`, `repeatIf`, `parallel`, `gather` |
@@ -711,7 +711,7 @@ Where the answers come from:
 | `defops check`, editor previews | take their defaults; a prompt without one is fine for `check`, and a preview stops there, waiting for an answer. |
 
 **HTTP.** `http` sends a request per item (once at the start of a chain) and
-emits the response body as text; follow it with `fromjson`. Its params:
+emits the response body as text; follow it with `fromJSON`. Its params:
 
 | Param | Type | Default | Is |
 |---|---|---|---|
@@ -736,7 +736,7 @@ only when written: `merge: it; {seen: true}` adds a key to each map item,
 `concat: it; [0]` appends to each list item. In a param:
 `headers = merge: def.headers; {x: "1"}`.
 
-**JSON and YAML.** `fromjson` parses each item's text as JSON, `fromyaml`
+**JSON and YAML.** `fromJSON` parses each item's text as JSON, `fromYAML`
 as YAML, emitting one item per YAML document (`---` separates them). Given
 the text after the colon, they parse that instead and emit what it holds,
 so no `values:` is needed before them. Like an initiating operation, they
@@ -746,13 +746,13 @@ elsewhere. The text is taken as written (a `;` does not split it), each
 text that does not parse is an error when the document loads.
 
 ```
-fromyaml: '''
+fromYAML: '''
     name: defops
     tags: [stream, shell]
     '''
 map: it.name + " " + join(it.tags, ",")
 
-fromjson: {"ids": [1, 2, 3]}
+fromJSON: {"ids": [1, 2, 3]}
 map: it.ids
 flatten
 ```
@@ -788,7 +788,7 @@ there, so `.*[1]` skips the top-level values that are not lists. Several selecto
 their parts one after the other.
 
 ```
-fromjson: {"users": [{"name": "ann", "age": 31}, {"name": "bob", "age": 27}]}
+fromJSON: {"users": [{"name": "ann", "age": 31}, {"name": "bob", "age": 27}]}
 select: .users[-1].name          # bob
 ```
 
@@ -801,7 +801,7 @@ milliseconds (both inclusive).
 ```
 pause: 1000
 http: url = "{{def.base}}/job/42"
-fromjson
+fromJSON
 repeatIf: predicate = it.state != "done"; max = 30; timeout = "1m"
 ```
 
@@ -862,7 +862,7 @@ shape the block when the document loads:
 
 ```
 exec: curl -sf "$def_base/user/42"
-fromjson
+fromJSON
 parallel:
     map: it.name
     map: it.email
@@ -886,7 +886,7 @@ parallel: receivers = "all"
         print
 gather
 
-fromjson: {"users": [...], "orders": [...]}
+fromJSON: {"users": [...], "orders": [...]}
 parallel: receivers = "all"
     select: .users[]
         map: "user " + it.name

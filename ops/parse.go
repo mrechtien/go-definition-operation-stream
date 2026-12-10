@@ -18,7 +18,7 @@ import (
 // parser reads a text into the values it holds.
 type parser func(text string) ([]any, error)
 
-// buildParse builds fromjson and fromyaml. Without values, they parse each
+// buildParse builds fromJSON and fromYAML. Without values, they parse each
 // item. With values, the text to parse is given: they emit what it holds,
 // for each item they receive (at the start of a chain, once), so no source
 // is needed before them. The given text is checked when the document

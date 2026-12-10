@@ -14,7 +14,7 @@ ops:
     # GET a path below base and parse the JSON answer
     get: base; path
         exec: curl -sf "$base$path"
-        fromjson
+        fromJSON
 
 map: 1..def.users
 flatten
@@ -29,4 +29,4 @@ groupBy: it.userId
 flatten
 map: {user: it.key, open: len(it.value)}
 max: it.open
-tojson
+toJSON

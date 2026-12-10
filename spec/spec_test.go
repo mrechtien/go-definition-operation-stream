@@ -113,7 +113,7 @@ values:
 		t.Fatal(`an unclosed ''' must fail`)
 	}
 	// double quotes, also three of them, are content
-	doc, err = Parse("fromjson: '''\n    {\"a\": \"\"}\n    \"\"\"\n    '''\n")
+	doc, err = Parse("fromJSON: '''\n    {\"a\": \"\"}\n    \"\"\"\n    '''\n")
 	if err != nil || !reflect.DeepEqual(doc.Steps[0].Values, []string{"{\"a\": \"\"}\n\"\"\""}) {
 		t.Fatalf("got %v, %v", doc, err)
 	}
@@ -244,7 +244,7 @@ func TestConstValues(t *testing.T) {
 }
 
 func TestConstBlocks(t *testing.T) {
-	src := "def:\n    a=1\n    cfg=fromyaml: '''\n        k: v\n        l:\n          - 1\n        '''\n    b=2\nvalues: 1"
+	src := "def:\n    a=1\n    cfg=fromYAML: '''\n        k: v\n        l:\n          - 1\n        '''\n    b=2\nvalues: 1"
 	doc, err := Parse(src)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func TestConstBlocks(t *testing.T) {
 		t.Fatalf("consts: %+v", doc.Consts)
 	}
 	c := doc.Consts[1].Chain
-	if c == nil || c.Op != "fromyaml" || !c.Block || len(c.Values) != 1 || c.Values[0] != "k: v\nl:\n  - 1" {
+	if c == nil || c.Op != "fromYAML" || !c.Block || len(c.Values) != 1 || c.Values[0] != "k: v\nl:\n  - 1" {
 		t.Errorf("cfg: %+v", c)
 	}
 }

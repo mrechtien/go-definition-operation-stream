@@ -36,7 +36,7 @@ func TestParallel(t *testing.T) {
 		{"single one by one", "range: 1..5\nparallel: receivers = \"single\"; lanes = 1\n    map: 'a' + str(it)\n    map: 'b' + str(it)\ngather", "a1|a3|a5|b2|b4"},
 		{"single without branches", "range: 1..10\nparallel: lanes = 3; receivers = \"single\"\ngather\nsum", "55"},
 		{"routing with filter", "values: 1; 2; 3; 4; 5; 6\nparallel: receivers = \"all\"\n    filter: it % 2 == 0\n        map: 'even ' + str(it)\n    filter: it % 2 == 1\n        map: 'odd ' + str(it)\ngather\nsort\njoin", "even 2, even 4, even 6, odd 1, odd 3, odd 5"},
-		{"routing with select", "fromjson: {\"users\": [{\"name\": \"ann\"}, {\"name\": \"bob\"}], \"orders\": [{\"id\": 7}]}\nparallel: receivers = \"all\"\n    select: .users[].name\n        map: 'user ' + it\n    select: .orders[].id\n        map: 'order ' + str(it)\ngather\nsort\njoin", "order 7, user ann, user bob"},
+		{"routing with select", "fromJSON: {\"users\": [{\"name\": \"ann\"}, {\"name\": \"bob\"}], \"orders\": [{\"id\": 7}]}\nparallel: receivers = \"all\"\n    select: .users[].name\n        map: 'user ' + it\n    select: .orders[].id\n        map: 'order ' + str(it)\ngather\nsort\njoin", "order 7, user ann, user bob"},
 		{"nested blocks", "range: 1..4\nparallel: lanes = 2\nmap: it * 2\nparallel: lanes = 3\nmap: it + 1\ngather\nmap: it * 10\ngather\nsum", "240"},
 		{"in a sub-chain", "range: 1..2\n    parallel: lanes = 2\n    map: it * 10\nsum", "30"},
 		{"gather with a sub-chain", "range: 1..3\nparallel: lanes = 2\nmap: it\ngather\n    map: it * 2\nsum", "12"},

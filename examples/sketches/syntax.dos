@@ -31,7 +31,7 @@ http: url = "{{def.host}}/items/{{ctx.id}}"
 print
 gather
 # back in one stream: the item as YAML text, parsed
-fromyaml
+fromYAML
 
 # per key: insert it, then tell how it went (a ctx value is $ctx_<name>
 # in a shell line)

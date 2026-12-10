@@ -54,7 +54,7 @@ this shape:
  produce / retrieve   range, values, read, exec, http         items enter the stream
          │
          ▼
- change / select      map, select, set, flatten, fromjson     transform or pick data, per item
+ change / select      map, select, set, flatten, fromJSON     transform or pick data, per item
          │
          ▼
  enrich               sidechain, with exec, http, ... below   add a named value next to it

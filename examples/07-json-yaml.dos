@@ -1,12 +1,12 @@
 #
-# fromjson and fromyaml parse each item, or the text given after the colon:
+# fromJSON and fromYAML parse each item, or the text given after the colon:
 # then they need no source before them. select picks parts of the result.
 #
 #   defops run examples/07-json-yaml.dos
 #
 
 # given YAML
-fromyaml: '''
+fromYAML: '''
     services:
       - name: api
         replicas: 3
@@ -21,5 +21,5 @@ set: ctx.name = it.name
     - ctx.replicas = it.replicas
 # parse each service's config as JSON
 map: it.config
-fromjson
+fromJSON
 map: ctx.name + ": " + str(ctx.replicas) + " replicas" + (it.port != nil ? ", port " + str(it.port) : "")

@@ -615,7 +615,7 @@ func TestTUIDefsPageShowsValues(t *testing.T) {
 }
 
 func TestTUIEditsConstBlocks(t *testing.T) {
-	m := newTestTUI(t, "def:", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    n=2", "values: 1")
+	m := newTestTUI(t, "def:", "    cfg=fromYAML: '''", "        a: 1", "        '''", "    n=2", "values: 1")
 	m.press("f4", "down")
 	if u, _ := m.focused(); u.From != 1 || u.To != 4 {
 		t.Fatalf("the block belongs to its constant: %+v", u)
@@ -625,7 +625,7 @@ func TestTUIEditsConstBlocks(t *testing.T) {
 		t.Fatalf("the block's line: %+v", m.ed.cur())
 	}
 	m.press("end", "alt+enter", "b: 2", "enter")
-	wantLines(t, m, "def:", "    cfg=fromyaml: '''", "        a: 1", "        b: 2", "        '''", "    n=2", "values: 1")
+	wantLines(t, m, "def:", "    cfg=fromYAML: '''", "        a: 1", "        b: 2", "        '''", "    n=2", "values: 1")
 	if m.pv.Defs["cfg"] == nil {
 		t.Fatalf("values: %+v (%v)", m.pv.Defs, m.pvErr)
 	}
@@ -634,13 +634,13 @@ func TestTUIEditsConstBlocks(t *testing.T) {
 	}
 	// a new constant with a block: Enter after ''' opens its text
 	m.press("G", "alt+enter", "s=exec: '''", "enter", "echo hi", "enter")
-	wantLines(t, m, "def:", "    cfg=fromyaml: '''", "        a: 1", "        b: 2", "        '''", "    n=2", "    s=exec: '''", "        echo hi", "        '''", "values: 1")
+	wantLines(t, m, "def:", "    cfg=fromYAML: '''", "        a: 1", "        b: 2", "        '''", "    n=2", "    s=exec: '''", "        echo hi", "        '''", "values: 1")
 }
 
 func TestTUIFocusesConstants(t *testing.T) {
-	m := newTestTUI(t, "def:", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    n=2", "range: 1..2")
+	m := newTestTUI(t, "def:", "    cfg=fromYAML: '''", "        a: 1", "        '''", "    n=2", "range: 1..2")
 	m.press("f4", "down")
-	wantScreen(t, m, []string{"▸    2      cfg=fromyaml", "▸    4          '''", "     1  def:", "     5      n=2"}, nil)
+	wantScreen(t, m, []string{"▸    2      cfg=fromYAML", "▸    4          '''", "     1  def:", "     5      n=2"}, nil)
 
 	// ⇧⏎ on a constant with a ''' value: a new constant after its text
 	m.press("alt+enter")
@@ -648,16 +648,16 @@ func TestTUIFocusesConstants(t *testing.T) {
 		t.Fatalf("row %d: %+v", m.ed.row, r)
 	}
 	m.press("s=\"x\"", "enter")
-	wantLines(t, m, "def:", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
+	wantLines(t, m, "def:", "    cfg=fromYAML: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
 
 	// a and A add next to the focused constant, after def: the first
 	m.press("g", "a", "f=1", "enter")
-	wantLines(t, m, "def:", "    f=1", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
+	wantLines(t, m, "def:", "    f=1", "    cfg=fromYAML: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
 	if u, _ := m.focused(); u.From != 1 {
 		t.Errorf("the new constant is focused: %+v", u)
 	}
 	m.press("A", "e=0", "enter")
-	wantLines(t, m, "def:", "    e=0", "    f=1", "    cfg=fromyaml: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
+	wantLines(t, m, "def:", "    e=0", "    f=1", "    cfg=fromYAML: '''", "        a: 1", "        '''", "    s=\"x\"", "    n=2", "range: 1..2")
 
 	// d deletes the constant; the last one takes def: with it
 	m.press("down", "down", "d")

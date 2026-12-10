@@ -20,7 +20,7 @@ ops:
             - url = def.api + path
             - query = query
             - headers = merge: def.headers; {"user-agent": def.agent}
-        fromjson
+        fromJSON
 
 map: 1..def.users
 flatten
@@ -30,5 +30,5 @@ print: "user {{it.user}}: {{it.open}} open"
 max: it.open
 # a map as the body is sent as JSON, with POST
 http: url = def.api + "/posts"; body = {title: "most open todos", userId: it.user}
-fromjson
+fromJSON
 map: "created post {{it.id}} for user {{it.userId}}"

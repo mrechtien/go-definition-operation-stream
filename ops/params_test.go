@@ -14,7 +14,7 @@ func TestOpsParams(t *testing.T) {
 		{"inline list", decl + "values: 1\nops.wrap: s = \"a\"; pre = \"[\"; post = \"]\"", "[a]"},
 		{"value lines", decl + "values: 1\nops.wrap:\n    - s = \"a\"\n    - post = \"!\"", "<a!"},
 		{"operation line", decl + "values: 1\nops.wrap: s = exec: echo hi", "<hi>"},
-		{"operation line keeps its ;", "ops:\n    show: l; n = 0\n        map: [l, n]\nvalues: 1\nops.show: l = values: \"x\"; \"y\"; n = 2\ntojson", `[["x","y"],2]`},
+		{"operation line keeps its ;", "ops:\n    show: l; n = 0\n        map: [l, n]\nvalues: 1\nops.show: l = values: \"x\"; \"y\"; n = 2\ntoJSON", `[["x","y"],2]`},
 		{"an operation line sees the item", decl + "values: 5\nops.wrap: s = map: str(it * 10)", "<50>"},
 		{"template", decl + "values: 5\nops.wrap: s = \"n={{it}}\"", "<n=5>"},
 		{"a default reads the caller", "ops:\n    get: key = it.k\n        map: key\nvalues: {\"k\": 3}\nops.get", "3"},
@@ -58,10 +58,10 @@ func TestParamsByName(t *testing.T) {
 		{"in a sub-chain", "ops:\n    f: p\n        values: 1\n            map: p + it\nvalues: 0\nops.f: p = 10", "11"},
 		{"in a template", "ops:\n    f: p\n        map: \"p={{p}}\"\nvalues: 0\nops.f: p = 3", "p=3"},
 		{"in set and print", "ops:\n    f: p\n        set: ctx.x = p * 2\n        map: ctx.x\nvalues: 0\nops.f: p = 3", "6"},
-		{"as a position", "ops:\n    f: i\n        set: ctx.l = [1, 2, 3]\n            - ctx.l[i] = 0\n        map: ctx.l\nvalues: 0\nops.f: i = 1\ntojson", "[1,0,3]"},
+		{"as a position", "ops:\n    f: i\n        set: ctx.l = [1, 2, 3]\n            - ctx.l[i] = 0\n        map: ctx.l\nvalues: 0\nops.f: i = 1\ntoJSON", "[1,0,3]"},
 		{"passed on to another", "ops:\n    inner: x\n        map: x * 2\n    outer: p\n        ops.inner: x = p + 1\nvalues: 0\nops.outer: p = 4", "10"},
 		{"in a shell line", "ops:\n    f: p\n        set: ctx.c = \"c\"\n        exec: printf '%s' \"$p-$ctx_c-$it\"\nvalues: \"i\"\nops.f: p = \"x\"", "x-c-i"},
-		{"ctx starts empty", "ops:\n    f: p\n        map: ctx\nvalues: 0\nset: ctx.outer = 1\nops.f: p = 1\ntojson", "{}"},
+		{"ctx starts empty", "ops:\n    f: p\n        map: ctx\nvalues: 0\nset: ctx.outer = 1\nops.f: p = 1\ntoJSON", "{}"},
 	}
 	for _, c := range cases {
 		got, err := run(t, ops.Registry(), c.src, nil)
@@ -98,7 +98,7 @@ func TestParamsByName(t *testing.T) {
 }
 
 func TestExpressionConstants(t *testing.T) {
-	src := "def:\n    host=\"example.com\"\n    port=8080\n    url=\"https://{{def.host}}:{{def.port}}/api\"\n    next=def.port + 1\n    both=[def.host, def.next]\nvalues: 1\nmap: [def.url, def.next, def.both]\ntojson"
+	src := "def:\n    host=\"example.com\"\n    port=8080\n    url=\"https://{{def.host}}:{{def.port}}/api\"\n    next=def.port + 1\n    both=[def.host, def.next]\nvalues: 1\nmap: [def.url, def.next, def.both]\ntoJSON"
 	got, err := run(t, ops.Registry(), src, nil)
 	want := `["https://example.com:8080/api",8081,["example.com",8081]]`
 	if err != nil || got != want {

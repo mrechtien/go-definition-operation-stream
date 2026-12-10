@@ -25,7 +25,7 @@ func httpOps() []op.Def {
 	return []op.Def{{
 		Name: "http", Kind: op.Initiating, Effects: true, Input: op.Named,
 		Usage: `url = "<url>"; <param> = <value> ...`,
-		Doc:   "send an HTTP request per item and emit the response body as text (follow with fromjson); a status of 400 or more fails",
+		Doc:   "send an HTTP request per item and emit the response body as text (follow with fromJSON); a status of 400 or more fails",
 		Params: []op.Param{
 			{Name: "url", Type: op.Text, Required: true, Doc: "the URL, with or without a query"},
 			{Name: "method", Type: op.Text, Choices: httpMethods, Doc: "GET, or POST when there is a body"},
