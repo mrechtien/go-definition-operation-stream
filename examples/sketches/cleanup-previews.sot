@@ -19,9 +19,9 @@
 
 def:
     git="https://git.example.com/api/v3/repos/acme/app"
-    gitToken=$GIT_TOKEN
+    gitToken=${GIT_TOKEN:"git-token"}
     dns="https://dns.example.com/v1/zones/staging.example.com"
-    dnsToken=$DNS_TOKEN
+    dnsToken=${DNS_TOKEN:"dns-token"}
     # OPEN: written as JSON, {"authorization": ...}, this would be taken as
     # data and the {{ }} left as is; without quotes it is an expression
     dnsAuth={authorization: "Bearer {{def.dnsToken}}"}
@@ -47,13 +47,13 @@ ops:
 
 # 1. what runs here: docker prints one JSON line per container
 exec: docker ps --filter label=preview=true --format '{{json .}}'
-lines
-fromjson
-# docker gives the labels as one string: "preview=true,branch=feature-x"
-map: '''
-    let labels = fromPairs(map(split(it.Labels, ","), split(#, "=")));
-    {name: it.Names, branch: labels.branch, created: date(it.CreatedAt, "2006-01-02 15:04:05 -0700 MST")}
-    '''
+    lines
+    fromjson
+    # docker gives the labels as one string: "preview=true,branch=feature-x"
+    map: '''
+        let labels = fromPairs(map(split(it.Labels, ","), split(#, "=")));
+        {name: it.Names, branch: labels.branch, created: date(it.CreatedAt, "2006-01-02 15:04:05 -0700 MST")}
+        '''
 
 # 2. match: no open pull request, not protected, old enough
 filter: !(it.branch in def.branches) && !(it.branch in def.protected)
@@ -78,15 +78,16 @@ peek
     print: "dry run: would remove {{it.name}}, its DNS record and nginx site"
 filter: !def.dry
 
-# 6. remove: the container, the nginx site, the DNS record
+# 6. remove: the container, the nginx site, the DNS record; each peek
+# starts from the item again (inside one, exec replaces it)
 # OPEN: one failed removal stops the whole run; wanted: report it, go on
 peek
-    set: ctx.name = it.name
-        - ctx.branch = it.branch
-    exec: docker stop "$ctx_name" && docker rm "$ctx_name"
-    exec: rm -f "/etc/nginx/sites-enabled/$ctx_branch.conf"
+    exec: docker stop "$it_name" && docker rm "$it_name"
+peek
+    exec: rm -f "/etc/nginx/sites-enabled/$it_branch.conf"
+peek
     # look up the record's id, then delete it
-    http: url = def.dns + "/records"; query = {name: ctx.branch}; headers = def.dnsAuth
+    http: url = def.dns + "/records"; query = {name: it.branch}; headers = def.dnsAuth
     fromjson
     select: .records[].id
     http: url = def.dns + "/records/" + str(it); method = "DELETE"; headers = def.dnsAuth
