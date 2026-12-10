@@ -44,7 +44,6 @@ bin/defops edit                       # write a chain with completion and live p
 | `defops ops` | list the builtin operations and what they take |
 | `defops help` | show the usage |
 
-Each command but `cli` can be shortened to its first letter: `defops r`, `defops c`, `defops e`, ...
 
 ## A stream at a glance
 

@@ -40,8 +40,8 @@ func TestExamples(t *testing.T) {
 		{[]string{"run", "../../examples/10-includes.dos", "-def", "separator=\" / \""}, "HELLO! / WORLD!"},
 		{[]string{"run", "../../examples/lib/text.dos"}, "<A!>\n<B!>"},
 		{[]string{"run", "../../examples/08-repeat.dos"}, "rolled a 6"},
-		{[]string{"r", "../../examples/04-defs.dos", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
-		{[]string{"c", "../../examples/05-curl-json.dos"}, "ok"},
+		{[]string{"run", "../../examples/04-defs.dos", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
+		{[]string{"check", "../../examples/05-curl-json.dos"}, "ok"},
 		{[]string{"run", "../../examples/09-parallel.dos"}, "half 102\nsum 204"},
 		{[]string{"run", "../../examples/12-overview.dos"}, "<hello, ada!>, <hello, linus!>"},
 		{[]string{"run", "../../examples/12-overview.dos", "-def", "greeting=hi"}, "<hi, ada!>, <hi, linus!>"},
@@ -54,20 +54,12 @@ func TestExamples(t *testing.T) {
 	}
 }
 
-func TestShortCommands(t *testing.T) {
-	for _, short := range [][2]string{{"o", "ops"}, {"h", "help"}} {
-		got, err := defops(t, short[0])
-		want, _ := defops(t, short[1])
-		if err != nil || got != want || got == "" {
-			t.Errorf("defops %s: got %q, %v", short[0], got, err)
-		}
-	}
-}
 
 func TestErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{},
 		{"bogus"},
+		{"r", "../../examples/01-basics.dos"}, // no short forms
 		{"run"},
 		{"run", "../../examples/01-basics.dos", "extra"},
 		{"run", "../../examples/01-basics.dos", "-def", "undeclared=1"},

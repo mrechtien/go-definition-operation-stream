@@ -6,8 +6,6 @@
 //	defops check <file>
 //	defops edit  [file]
 //	defops ops
-//
-// Each command but cli can be shortened to its first letter.
 package main
 
 import (
@@ -38,7 +36,6 @@ const usage = `usage:
                                            with completion and live previews
   defops ops                                  list the builtin operations
   defops help                                 show this
-Each command but cli can be shortened to its first letter: defops r, c, e, o, h.
 `
 
 func main() {
@@ -53,7 +50,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return errors.New("missing command\n" + usage)
 	}
 	switch args[0] {
-	case "run", "r":
+	case "run":
 		return runCmd(args[1:], stdout, stderr, nil)
 	case "cli":
 		t, err := openTerminal()
@@ -62,7 +59,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		defer t.close()
 		return runCmd(args[1:], stdout, stderr, t)
-	case "check", "c":
+	case "check":
 		if len(args) != 2 {
 			return errors.New(usage)
 		}
@@ -76,12 +73,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintln(stdout, "ok")
 		return nil
-	case "edit", "e":
+	case "edit":
 		return editCmd(args[1:], os.Stdin, stdout, stderr)
-	case "ops", "o":
+	case "ops":
 		listOps(ops.Registry(), stdout)
 		return nil
-	case "help", "h", "-h", "--help":
+	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil
 	}

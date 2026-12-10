@@ -13,7 +13,6 @@ go run ./cmd/defops cli examples/sketches/cleanup-previews.dos   # run, and ask 
 go run ./cmd/defops check examples/05-curl-json.dos   # validate only
 go run ./cmd/defops edit                              # build a chain in a full-screen editor
 go run ./cmd/defops ops                               # list the operations
-go run ./cmd/defops r examples/01-basics.dos          # every command but cli also by its first letter: r, c, e, o, h
 ```
 
 Whatever reaches the end of the chain is printed: strings as they are, other
@@ -919,7 +918,7 @@ all the items before, so a result can be combined with it:
 
 ## Building a chain interactively
 
-`defops edit [file]` (or `defops e`) opens a full-screen editor for a document. The document is
+`defops edit [file]` opens a full-screen editor for a document. The document is
 on top and the preview of its output below it. Every change is checked
 against the whole document, exactly as `defops check` would check the file. A
 change that would make the document invalid is refused, and the editor stays
