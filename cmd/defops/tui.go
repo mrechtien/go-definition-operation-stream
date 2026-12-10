@@ -14,12 +14,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/lang"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/ops"
-	"github.com/mrechtien/fluent-shell-commands/spec"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // mode is what the keys act on.
@@ -37,7 +37,7 @@ const (
 	promptMode
 )
 
-// tui is the full-screen editor of `sot edit`: the document on top, the
+// tui is the full-screen editor of `defops edit`: the document on top, the
 // preview of its output below.
 type tui struct {
 	s     *lang.Session
@@ -129,7 +129,7 @@ func runTUI(path string) error {
 }
 
 // newSession starts a session whose commands and relative paths resolve
-// against the directory of path, like sot run does.
+// against the directory of path, like defops run does.
 func newSession(path string) *lang.Session {
 	dir := ""
 	if path != "" {
@@ -1416,7 +1416,7 @@ func (t *tui) run() tea.Cmd {
 	return tea.Exec(&runner{s: t.s}, func(err error) tea.Msg { return ranMsg{err} })
 }
 
-// runner runs the document with the terminal handed over, like sot run,
+// runner runs the document with the terminal handed over, like defops run,
 // and waits for Enter before the editor comes back.
 type runner struct {
 	s           *lang.Session

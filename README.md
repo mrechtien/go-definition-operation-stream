@@ -1,7 +1,7 @@
-# sot: Streaming Operation Tasks
+# DefOpS: definition operation streams
 
-sot runs small data pipelines written in a light, line-based format: the
-`.sot` file. Each line is an operation. Items flow through the lines from top
+DefOpS runs small data pipelines written in a light, line-based format: the
+`.dos` file. Each line is an operation. Items flow through the lines from top
 to bottom, so producing, filtering, transforming and collecting data, calling
 shell commands and HTTP APIs read like a list of steps:
 
@@ -15,31 +15,36 @@ sum
 
 That prints `270`: the squares of 3, 6, 9 and 12, added up.
 
-> **Status:** a working implementation in Go: the `sot` command line tool
+> **No, that's not a typo.** It's Def**Op**S, not DevOps, and `.dos` files
+> won't boot your old PC. The name is literal: **def**initions and
+> **op**erations, written in a fluent description language, run over a
+> **s**tream of events.
+
+> **Status:** a working implementation in Go: the `defops` command line tool
 > with a full-screen editor, the language described in
 > [docs/language.md](docs/language.md), and examples in
 > [examples/](examples/). The language is still evolving.
 
 ## Quick start
 
-sot needs Go 1.26 or later.
+DefOpS needs Go 1.26 or later.
 
 ```
-make build                         # builds bin/sot
-bin/sot run examples/01-basics.sot
-bin/sot edit                       # write a chain with completion and live previews
+make build                         # builds bin/defops
+bin/defops run examples/01-basics.dos
+bin/defops edit                       # write a chain with completion and live previews
 ```
 
 | Command | Does |
 |---|---|
-| `sot run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant. Prompts take their defaults |
-| `sot cli <file> [-def name=value ...]` | run it, and ask the prompts on the terminal |
-| `sot check <file>` | check the file without running anything |
-| `sot edit [file]` | edit in a full-screen editor, with completion and a live preview |
-| `sot ops` | list the builtin operations and what they take |
-| `sot help` | show the usage |
+| `defops run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant. Prompts take their defaults |
+| `defops cli <file> [-def name=value ...]` | run it, and ask the prompts on the terminal |
+| `defops check <file>` | check the file without running anything |
+| `defops edit [file]` | edit in a full-screen editor, with completion and a live preview |
+| `defops ops` | list the builtin operations and what they take |
+| `defops help` | show the usage |
 
-Each command but `cli` can be shortened to its first letter: `sot r`, `sot c`, `sot e`, ...
+Each command but `cli` can be shortened to its first letter: `defops r`, `defops c`, `defops e`, ...
 
 ## A stream at a glance
 
@@ -87,7 +92,7 @@ It prints `220`, the sum of the even squares. Since `peek` comes before
   (`range`, `values`, `read`, `exec`, `http`), works on each item (`map`,
   `filter`, `select`, `print`), asks the user (`prompt`), runs steps for
   their side effects (`peek`), stops early (`limit`, `first`) or ends the
-  chain with one result (`sum`, `count`, `collect`, `join`). `sot ops`
+  chain with one result (`sum`, `count`, `collect`, `join`). `defops ops`
   lists them all.
 - **Items.** What flows through the chain. In an expression, `it` is the
   current item. It is read-only: `map` is how an item changes.
@@ -111,16 +116,16 @@ keyword alone on a line, with one declaration per indented line below it.
 
 | Section | Declares | Used as |
 |---|---|---|
-| `inc:` | other `.sot` files to include, one `- path` per line | their constants and operations become this file's |
+| `inc:` | other `.dos` files to include, one `- path` per line | their constants and operations become this file's |
 | `def:` | constants, `name=value` | `def.<name>`, read-only, everywhere |
 | `ops:` | operations of your own: `name: param1; param2 = default`, with their steps indented below | `ops.<name>: param1 = value`, like a builtin |
 
-How they connect, in [examples/12-overview.sot](examples/12-overview.sot):
+How they connect, in [examples/12-overview.dos](examples/12-overview.dos):
 
 ```
 # other files: their constants and operations become this file's
 inc:
-    - lib/text.sot
+    - lib/text.dos
 
 # constants, read everywhere as def.<name>
 def:
@@ -141,13 +146,13 @@ map: join(it, def.separator)
 ```
 
 ```
-$ sot run examples/12-overview.sot
+$ defops run examples/12-overview.dos
 <hello, ada!>, <hello, linus!>
-$ sot run examples/12-overview.sot -def greeting=hi
+$ defops run examples/12-overview.dos -def greeting=hi
 <hi, ada!>, <hi, linus!>
 ```
 
-- **`inc:`** brings in [examples/lib/text.sot](examples/lib/text.sot). The
+- **`inc:`** brings in [examples/lib/text.dos](examples/lib/text.dos). The
   chain gets its operation `wrap` and its constant `separator`. An included
   file's own chain does not run.
 - **`def:`** declares `greeting`. Every step reads it as `def.greeting`, the

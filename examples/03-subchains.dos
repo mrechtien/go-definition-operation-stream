@@ -3,7 +3,7 @@
 # above it, on a copy of that item's ctx. What it puts into ctx stays inside;
 # its results continue down the outer chain.
 #
-#   sot run examples/03-subchains.sot
+#   defops run examples/03-subchains.dos
 #
 
 range: 1..4

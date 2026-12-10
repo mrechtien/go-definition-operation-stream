@@ -10,14 +10,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/lang"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
 )
 
 // newTestTUI opens an editor on a file with the given lines.
 func newTestTUI(t *testing.T, lines ...string) *tui {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "t.sot")
+	path := filepath.Join(t.TempDir(), "t.dos")
 	if len(lines) > 0 {
 		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -773,8 +773,8 @@ func TestTUIIncludes(t *testing.T) {
 	m := newTestTUI(t, "range: 1..3")
 	dir := filepath.Dir(m.path)
 	for name, src := range map[string]string{
-		"lib/math.sot":  "def:\n    k=2\nops:\n    twice\n        map: it * 2\n",
-		"lib/other.sot": "def:\n    j=1\n",
+		"lib/math.dos":  "def:\n    k=2\nops:\n    twice\n        map: it * 2\n",
+		"lib/other.dos": "def:\n    j=1\n",
 		"lib/notes.txt": "not offered",
 	} {
 		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
@@ -797,30 +797,30 @@ func TestTUIIncludes(t *testing.T) {
 		t.Fatalf("the only entry: %q", m.ed.text())
 	}
 	m.press("tab")
-	if m.menu == nil || len(m.menu.items) != 2 || m.menu.items[0].Value != "lib/math.sot" || m.menu.items[0].Description != "def: k · ops: twice" || m.menu.items[1].Description != "def: j" {
+	if m.menu == nil || len(m.menu.items) != 2 || m.menu.items[0].Value != "lib/math.dos" || m.menu.items[0].Description != "def: k · ops: twice" || m.menu.items[1].Description != "def: j" {
 		t.Fatalf("menu %+v", m.menu)
 	}
 	m.press("esc", "m", "tab", "enter")
-	wantLines(t, m, "inc:", "    - lib/math.sot", "range: 1..3")
-	wantScreen(t, m, []string{"includes: 1 file", "  lib/math.sot", "def: k", "ops: twice"}, nil)
+	wantLines(t, m, "inc:", "    - lib/math.dos", "range: 1..3")
+	wantScreen(t, m, []string{"includes: 1 file", "  lib/math.dos", "def: k", "ops: twice"}, nil)
 
 	// what it declares is used like the document's own
 	m.press("f2", "G", "a", "ops.twice", "enter")
 	wantScreen(t, m, []string{"= 2", "= 4", "= 6"}, nil)
 
 	// a, A and ⇧⏎ add paths next to the focused one
-	m.press("f5", "down", "alt+enter", "lib/other.sot", "enter")
-	wantLines(t, m, "inc:", "    - lib/math.sot", "    - lib/other.sot", "range: 1..3", "ops.twice")
+	m.press("f5", "down", "alt+enter", "lib/other.dos", "enter")
+	wantLines(t, m, "inc:", "    - lib/math.dos", "    - lib/other.dos", "range: 1..3", "ops.twice")
 }
 
 func TestTUIBrokenIncludeIsReported(t *testing.T) {
 	// a file whose include is gone still opens, to be fixed
-	m := newTestTUI(t, "inc:", "    - gone.sot", "range: 1..3")
-	if !m.isErr || !strings.Contains(m.msg, "line 2: inc: gone.sot: no such file") {
+	m := newTestTUI(t, "inc:", "    - gone.dos", "range: 1..3")
+	if !m.isErr || !strings.Contains(m.msg, "line 2: inc: gone.dos: no such file") {
 		t.Errorf("message %q", m.msg)
 	}
 	m.press("f5")
-	wantScreen(t, m, []string{"includes: error", "line 2: inc: gone.sot: no such file"}, nil)
+	wantScreen(t, m, []string{"includes: error", "line 2: inc: gone.dos: no such file"}, nil)
 }
 
 func TestTUIKeepsAParallelDraft(t *testing.T) {

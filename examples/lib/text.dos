@@ -1,8 +1,8 @@
 #
-# A small library of text operations, included by 10-includes.sot.
+# A small library of text operations, included by 10-includes.dos.
 # Run on its own, its chain shows what it offers:
 #
-#   sot run examples/lib/text.sot
+#   defops run examples/lib/text.dos
 #
 
 def:

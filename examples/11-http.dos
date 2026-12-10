@@ -2,15 +2,15 @@
 # HTTP without curl: who has the most open todos? Then a POST about it.
 # Needs network access to jsonplaceholder.typicode.com.
 #
-#   sot run examples/11-http.sot
-#   sot run examples/11-http.sot -def users=5
+#   defops run examples/11-http.dos
+#   defops run examples/11-http.dos -def users=5
 #
 
 def:
     api="https://jsonplaceholder.typicode.com"
     users=3
     # an expression: {{ }} puts a value into a "string"
-    agent="sot-example (users: {{def.users}})"
+    agent="defops-example (users: {{def.users}})"
     headers={"accept": "application/json"}
 
 ops:

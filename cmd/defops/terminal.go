@@ -11,9 +11,9 @@ import (
 	"sync"
 )
 
-// terminal asks the prompts of sot cli on the controlling terminal,
+// terminal asks the prompts of defops cli on the controlling terminal,
 // /dev/tty, so that a run's stdin and stdout stay free for data:
-// sot cli file > out.txt still asks.
+// defops cli file > out.txt still asks.
 type terminal struct {
 	mu  sync.Mutex
 	tty *os.File
@@ -23,7 +23,7 @@ type terminal struct {
 func openTerminal() (*terminal, error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, fmt.Errorf("sot cli asks on a terminal, and there is none (sot run takes the defaults instead): %w", err)
+		return nil, fmt.Errorf("defops cli asks on a terminal, and there is none (defops run takes the defaults instead): %w", err)
 	}
 	return &terminal{tty: tty, in: bufio.NewReader(tty)}, nil
 }

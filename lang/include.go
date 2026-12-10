@@ -6,14 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mrechtien/fluent-shell-commands/spec"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
 )
 
 // incHint says what an inc: line takes.
-const incHint = "inc: - a path, relative to this file or absolute, of a .sot file whose def: and ops: to use; ⇥ lists the files"
+const incHint = "inc: - a path, relative to this file or absolute, of a .dos file whose def: and ops: to use; ⇥ lists the files"
 
 // includePaths completes the path of an inc: line: directories, which end
-// in /, and .sot files, each described by what it declares. Relative paths
+// in /, and .dos files, each described by what it declares. Relative paths
 // start at the document's directory.
 func (s *Session) includePaths(text string) Completion {
 	typedDir, base := "", text
@@ -53,14 +53,14 @@ func (s *Session) includePaths(text string) Completion {
 			continue
 		case info.IsDir():
 			out.Candidates = append(out.Candidates, Candidate{Value: typedDir + name + "/", Description: "directory", Group: GroupFiles})
-		case strings.HasSuffix(name, ".sot"):
+		case strings.HasSuffix(name, ".dos"):
 			out.Candidates = append(out.Candidates, Candidate{Value: typedDir + name, Description: fileSummary(path), Group: GroupFiles})
 		}
 	}
 	return out
 }
 
-// fileSummary describes what the .sot file at path declares.
+// fileSummary describes what the .dos file at path declares.
 func fileSummary(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {

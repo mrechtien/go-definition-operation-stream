@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // httpMethods are the methods http sends; GET and HEAD only read.
@@ -169,7 +169,7 @@ func (r *request) send(ctx context.Context) (any, error) {
 	}
 	req.Header = r.headers
 	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", "sot")
+		req.Header.Set("User-Agent", "defops")
 	}
 	client := &http.Client{Jar: jar, Timeout: r.timeout}
 	resp, err := client.Do(req)

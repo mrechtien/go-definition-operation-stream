@@ -9,9 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/lang"
-	"github.com/mrechtien/fluent-shell-commands/spec"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
+	"github.com/mrechtien/go-definition-operation-stream/spec"
 )
 
 const (
@@ -116,7 +116,13 @@ func (t *tui) statusLine() string {
 	}
 	mode := map[mode]string{focusMode: "", editMode: " · EDIT", moveMode: " · MOVE", promptMode: ""}[t.mode]
 	view := map[lang.Section]string{lang.ChainSection: "F2 CHAIN", lang.OpsSection: "F3 OPS", lang.ConstsSection: "F4 DEF", lang.IncSection: "F5 INC"}[t.view]
-	return sgrReverse + sgrBold + padTo(fmt.Sprintf(" sot · %s · %s · effects in previews: %s%s", name, view, t.s.Effects, mode), t.w) + sgrReset
+	rest := fmt.Sprintf(" · %s · effects in previews: %s%s", view, t.s.Effects, mode)
+	// a long path gives way first, from the left: the end names the file
+	if room := t.w - len([]rune(" defops · ")) - len([]rune(rest)); room > 0 && len([]rune(name)) > room {
+		r := []rune(name)
+		name = "…" + string(r[len(r)-max(room-1, 0):])
+	}
+	return sgrReverse + sgrBold + padTo(" defops · "+name+rest, t.w) + sgrReset
 }
 
 // anchor is the part of the document area to keep in view.

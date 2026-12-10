@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/fluent-shell-commands/engine"
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/ops"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/engine"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/ops"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // runPrompts runs src in mode, answering the questions asked with answers
@@ -97,7 +97,7 @@ func TestPromptAsks(t *testing.T) {
 
 func TestPromptDefaults(t *testing.T) {
 	const noDefault = "values: 1\nprompt: ask = \"?\"; type = \"integer\"; into = \"d\"\nmap: ctx.d"
-	// sot run: nothing is asked, and a prompt without default is refused
+	// defops run: nothing is asked, and a prompt without default is refused
 	// before anything runs
 	got, asked, err := runPrompts(t, "values: 1; 2\nprompt: ask = \"?\"; type = \"integer\"; into = \"d\"; default = it * 10\nmap: ctx.d", op.PromptDefaults)
 	if err != nil || got != "10|20" || len(asked) != 0 {
@@ -107,14 +107,14 @@ func TestPromptDefaults(t *testing.T) {
 	if err != nil || got != "true" {
 		t.Errorf("without into, the answer goes to ctx.answer: %q, %v", got, err)
 	}
-	if _, _, err := runPrompts(t, noDefault, op.PromptDefaults); err == nil || !strings.Contains(err.Error(), "has no default, and sot run asks nothing") {
-		t.Errorf("no default in sot run: %v", err)
+	if _, _, err := runPrompts(t, noDefault, op.PromptDefaults); err == nil || !strings.Contains(err.Error(), "has no default, and defops run asks nothing") {
+		t.Errorf("no default in defops run: %v", err)
 	}
-	// previews and sot check: the document loads; a run stops at the prompt
+	// previews and defops check: the document loads; a run stops at the prompt
 	if _, err := engine.New(ops.Registry(), op.Env{Prompts: op.PromptPreview}).Load(noDefault); err != nil {
 		t.Errorf("no default loads for previews: %v", err)
 	}
-	if _, _, err := runPrompts(t, noDefault, op.PromptPreview); err == nil || !strings.Contains(err.Error(), "waits for an answer, and has no default: sot cli asks") {
+	if _, _, err := runPrompts(t, noDefault, op.PromptPreview); err == nil || !strings.Contains(err.Error(), "waits for an answer, and has no default: defops cli asks") {
 		t.Errorf("no default in a preview: %v", err)
 	}
 	// a default is checked like an answer

@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func defops(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	err := run(args, &out, &errOut)
+	return strings.TrimSpace(out.String()), err
+}
+
+// The examples double as end-to-end tests; 05 and 11 need the network and are only
+// checked.
+func TestExamples(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		// print runs only 4 times: limit stops the range early
+		{[]string{"run", "../../examples/01-basics.dos"}, "found 3\nfound 6\nfound 9\nfound 12\n270"},
+		{[]string{"run", "../../examples/02-shell.dos"}, "TH3,QUICK,BROWN,FOX,JUMPS,OV3R,LAZY,DOG,3ND"},
+		{[]string{"run", "../../examples/02-shell.dos", "-def", "text=b a b"}, "B,A"},
+		{[]string{"run", "-def", "text=x", "../../examples/02-shell.dos"}, "X"},
+		{[]string{"run", "../../examples/03-subchains.dos"}, "sum of squares: 1\nsum of squares: 5\nsum of squares: 14\nsum of squares: 30"},
+		{[]string{"run", "../../examples/04-defs.dos", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
+		{[]string{"check", "../../examples/05-curl-json.dos"}, "ok"},
+		{[]string{"check", "../../examples/11-http.dos"}, "ok"},
+		{[]string{"check", "../../examples/sketches/curl-json.dos"}, "ok"},
+		{[]string{"check", "../../examples/sketches/syntax.dos"}, "ok"},
+		{[]string{"check", "../../examples/sketches/input-from-a-command.dos"}, "ok"},
+		{[]string{"check", "../../examples/sketches/cleanup-previews.dos"}, "ok"},
+		{[]string{"run", "../../examples/sketches/iterating-and-mapping.dos"}, "key1 = value1 (in map2: value3)\nkey2 = value2\nkey3 = value3"},
+		{[]string{"run", "../../examples/06-collections.dos", "-def", "text=b a b c"}, "4 words, 3 different\nB A B C\na: 1\nb: 2\nc: 1"},
+		{[]string{"run", "../../examples/07-json-yaml.dos"}, "api: 3 replicas, port 8080\nworker: 2 replicas"},
+		{[]string{"run", "../../examples/10-includes.dos"}, "HELLO!, WORLD!"},
+		{[]string{"run", "../../examples/10-includes.dos", "-def", "separator=\" / \""}, "HELLO! / WORLD!"},
+		{[]string{"run", "../../examples/lib/text.dos"}, "<A!>\n<B!>"},
+		{[]string{"run", "../../examples/08-repeat.dos"}, "rolled a 6"},
+		{[]string{"r", "../../examples/04-defs.dos", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
+		{[]string{"c", "../../examples/05-curl-json.dos"}, "ok"},
+		{[]string{"run", "../../examples/09-parallel.dos"}, "half 102\nsum 204"},
+		{[]string{"run", "../../examples/12-overview.dos"}, "<hello, ada!>, <hello, linus!>"},
+		{[]string{"run", "../../examples/12-overview.dos", "-def", "greeting=hi"}, "<hi, ada!>, <hi, linus!>"},
+	}
+	for _, c := range cases {
+		got, err := defops(t, c.args...)
+		if err != nil || got != c.want {
+			t.Errorf("defops %s:\n got %q, %v\nwant %q", strings.Join(c.args, " "), got, err, c.want)
+		}
+	}
+}
+
+func TestShortCommands(t *testing.T) {
+	for _, short := range [][2]string{{"o", "ops"}, {"h", "help"}} {
+		got, err := defops(t, short[0])
+		want, _ := defops(t, short[1])
+		if err != nil || got != want || got == "" {
+			t.Errorf("defops %s: got %q, %v", short[0], got, err)
+		}
+	}
+}
+
+func TestErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"bogus"},
+		{"run"},
+		{"run", "../../examples/01-basics.dos", "extra"},
+		{"run", "../../examples/01-basics.dos", "-def", "undeclared=1"},
+		{"run", "../../examples/01-basics.dos", "-def", "no-equals"},
+		{"check", "does-not-exist.dos"},
+	} {
+		if _, err := defops(t, args...); err == nil {
+			t.Errorf("defops %v: expected an error", args)
+		}
+	}
+}

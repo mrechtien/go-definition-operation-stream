@@ -1,8 +1,8 @@
 #
 # Reusable operations, declared with ops:.
 #
-#   sot run examples/04-defs.sot
-#   sot run examples/04-defs.sot -def size=5
+#   defops run examples/04-defs.dos
+#   defops run examples/04-defs.dos -def size=5
 #
 
 def:

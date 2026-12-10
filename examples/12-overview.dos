@@ -1,13 +1,13 @@
 #
 # The three sections at a glance, as in the README.
 #
-#   sot run examples/12-overview.sot
-#   sot run examples/12-overview.sot -def greeting=hi
+#   defops run examples/12-overview.dos
+#   defops run examples/12-overview.dos -def greeting=hi
 #
 
 # other files: their constants and operations become this file's
 inc:
-    - lib/text.sot
+    - lib/text.dos
 
 # constants, read everywhere as def.<name>
 def:

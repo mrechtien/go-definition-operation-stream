@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
-	"github.com/mrechtien/fluent-shell-commands/op"
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
+	"github.com/mrechtien/go-definition-operation-stream/op"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // The kinds of answer of prompt's type param.
@@ -28,14 +28,14 @@ func prompts() []op.Def {
 	return []op.Def{{
 		Name: "prompt", Kind: op.Intermediate, Input: op.Named,
 		Usage: `ask = "<question>"; type = "<kind>" | options = <list or map>; into = "<ctx name>" (default "answer")`,
-		Doc:   "ask a question per item and put the answer into ctx; the item passes on unchanged. sot cli asks on the terminal; sot run and previews take the default",
+		Doc:   "ask a question per item and put the answer into ctx; the item passes on unchanged. defops cli asks on the terminal; defops run and previews take the default",
 		Params: []op.Param{
 			{Name: "ask", Type: op.Text, Required: true, Doc: `the question, per item: "remove {{it.name}}?"`},
 			{Name: "type", Type: op.Text, Choices: []string{promptYesNo, promptYesNoAll, promptString, promptInteger, promptFloat, promptBool}, Doc: "the kind of answer, a literal; yes/no and yes/no/all/quit give true or false (all and quit answer the rest too); or give options"},
 			{Name: "options", Type: op.Any, Doc: `the answers to choose from instead of a type: a list, answered by number or text (["staging", "production"]), or a map, answered by key ({"1": "remove it", "2": "keep it"})`},
 			{Name: "multiple", Type: op.Bool, Doc: "with a list of options, several answers at once, separated by commas; the answer is a list"},
 			{Name: "into", Type: op.Text, Default: `"answer"`, Doc: `the ctx name that gets the answer, a literal: into = "remove" sets ctx.remove; by default ctx.answer`},
-			{Name: "default", Type: op.Any, Doc: "the answer for a plain Enter, and wherever nothing is asked (sot run, previews), per item"},
+			{Name: "default", Type: op.Any, Doc: "the answer for a plain Enter, and wherever nothing is asked (defops run, previews), per item"},
 			{Name: "valid", Type: op.Predicate, Doc: "a condition the answer must meet, with # as the answer: # > 0 && # <= 30"},
 			{Name: "retry", Type: op.Bool, Default: "true", Doc: "ask again after a wrong answer; false makes it an error"},
 		},
@@ -92,7 +92,7 @@ func buildPrompt(arg op.Arg, env op.Env) (stream.Stage, error) {
 		return nil, fmt.Errorf("param into: %w", err)
 	}
 	if _, ok := params["default"]; !ok && env.Prompts == op.PromptDefaults {
-		return nil, errors.New("has no default, and sot run asks nothing: give default = <answer>, or run it with sot cli, which asks")
+		return nil, errors.New("has no default, and defops run asks nothing: give default = <answer>, or run it with defops cli, which asks")
 	}
 	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
 		answer, err := p.answer(ctx, it)
@@ -124,7 +124,7 @@ func (p *prompter) answer(ctx context.Context, it stream.Item) (any, error) {
 	}
 	if p.env.Prompts != op.PromptAsk {
 		if !hasDefault {
-			return nil, errors.New("waits for an answer, and has no default: sot cli asks")
+			return nil, errors.New("waits for an answer, and has no default: defops cli asks")
 		}
 		v, _, err := p.check(ctx, it, eval.Text(def), choices)
 		if err != nil {

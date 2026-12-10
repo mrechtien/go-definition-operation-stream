@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mrechtien/fluent-shell-commands/stream"
+	"github.com/mrechtien/go-definition-operation-stream/stream"
 )
 
 // Kind is the role an operation plays in a pipeline.
@@ -348,13 +348,13 @@ type Env struct {
 type PromptMode int
 
 const (
-	// PromptDefaults takes each prompt's default and asks nothing, as sot
+	// PromptDefaults takes each prompt's default and asks nothing, as defops
 	// run does; a prompt without a default is an error when the document
 	// loads.
 	PromptDefaults PromptMode = iota
-	// PromptAsk asks on the terminal, as sot cli does.
+	// PromptAsk asks on the terminal, as defops cli does.
 	PromptAsk
-	// PromptPreview takes the defaults, as sot check and editor previews
+	// PromptPreview takes the defaults, as defops check and editor previews
 	// do; a prompt without one is no error when the document loads, but
 	// stops a run when it is reached.
 	PromptPreview

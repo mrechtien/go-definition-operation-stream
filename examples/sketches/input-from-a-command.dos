@@ -1,8 +1,8 @@
 #
 # Sketch: input from a command, mapped to a request per item.
-# The host is made up: sot check validates the file, it does not run.
+# The host is made up: defops check validates the file, it does not run.
 #
-#   sot check examples/sketches/input-from-a-command.sot
+#   defops check examples/sketches/input-from-a-command.dos
 #
 
 # one item per line of output

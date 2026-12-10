@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrechtien/fluent-shell-commands/lang"
+	"github.com/mrechtien/go-definition-operation-stream/lang"
 )
 
 func TestSectionsOf(t *testing.T) {

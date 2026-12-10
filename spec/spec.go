@@ -1,4 +1,4 @@
-// Package spec reads the .sot document format into plain data. It checks
+// Package spec reads the .dos document format into plain data. It checks
 // structure only; what a step means is decided by the engine and the
 // operations.
 //
@@ -43,7 +43,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrechtien/fluent-shell-commands/eval"
+	"github.com/mrechtien/go-definition-operation-stream/eval"
 )
 
 // Keywords that declare instead of adding an operation to the chain. Each

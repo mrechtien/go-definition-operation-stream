@@ -2,7 +2,7 @@
 # Sketch: iterating and mapping, with maps declared as constants.
 # Runs offline:
 #
-#   sot run examples/sketches/iterating-and-mapping.sot
+#   defops run examples/sketches/iterating-and-mapping.dos
 #
 
 def:

@@ -6,15 +6,15 @@
 # its branch has no open pull request, it isn't protected and it is older
 # than maxAge. The operator confirms each removal.
 #
-# The hosts are made up: sot check validates the file, it does not run.
+# The hosts are made up: defops check validates the file, it does not run.
 #
-#   sot check examples/sketches/cleanup-previews.sot
-#   sot cli examples/sketches/cleanup-previews.sot -def dry=false
+#   defops check examples/sketches/cleanup-previews.dos
+#   defops cli examples/sketches/cleanup-previews.dos -def dry=false
 #
-# sot cli asks before each removal; sot run takes the prompt's default, no,
+# defops cli asks before each removal; defops run takes the prompt's default, no,
 # so it removes nothing.
 #
-# Marked with OPEN: what sot can't express yet, or only clumsily.
+# Marked with OPEN: what DefOpS can't express yet, or only clumsily.
 #
 
 def:
