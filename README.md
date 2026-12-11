@@ -40,7 +40,7 @@ bin/defops edit                       # write a chain with completion and live p
 | `defops run <file> [name=value ...] [-- args ...]` | run the file's chain; `name=value` overrides a constant, and the args after `--` go to the constant declared as `$@`. Prompts take their defaults |
 | `defops cli <file> [name=value ...] [-- args ...]` | run it, and ask the prompts on the terminal |
 | `defops check <file>` | check the file without running anything |
-| `defops edit [file]` | edit in a full-screen editor, with completion and a live preview |
+| `defops edit [file] [name=value ...]` | edit in a full-screen editor, with completion and a live preview; `name=value` are values for previews, never saved |
 | `defops ops` | list the builtin operations and what they take |
 | `defops help` | show the usage |
 

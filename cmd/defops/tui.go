@@ -113,9 +113,10 @@ type previewMsg struct {
 
 type ranMsg struct{ err error }
 
-func runTUI(path string) error {
+func runTUI(path string, values map[string]string) error {
 	t := &tui{w: 80, h: 24}
 	t.s = newSession(path)
+	t.s.Values = values
 	if path != "" {
 		if err := t.load(path); err != nil {
 			return err
@@ -324,6 +325,8 @@ func (t *tui) focusKey(msg tea.KeyPressMsg) tea.Cmd {
 		return t.save("")
 	case "ctrl+r":
 		return t.run()
+	case "v":
+		t.startValue()
 	case ":":
 		t.startPrompt("command", "")
 	case "?":
@@ -1311,6 +1314,12 @@ func (t *tui) promptKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		t.mode = focusMode
 		text := strings.TrimSpace(t.prompt.text())
+		if name, ok := strings.CutPrefix(t.promptFor, valuePrompt); ok {
+			if text == "" {
+				return t.valueCommand(name)
+			}
+			return t.valueCommand(name + "=" + text)
+		}
 		if t.promptFor == "save" {
 			if text == "" {
 				return nil
@@ -1376,6 +1385,8 @@ func (t *tui) command(text string) tea.Cmd {
 		return t.preview()
 	case "run":
 		return t.run()
+	case "value":
+		return t.valueCommand(arg)
 	case "clear":
 		t.s.Clear()
 		t.focus = 0
@@ -1412,6 +1423,49 @@ func (t *tui) save(path string) tea.Cmd {
 }
 
 // run runs the document for real in the terminal, then comes back.
+// valuePrompt starts what promptFor is while asking for the value
+// previews give a constant; the constant's name follows.
+const valuePrompt = "value "
+
+// startValue asks for the value previews and runs give the focused
+// constant: the session keeps it, the document never has it.
+func (t *tui) startValue() {
+	name, ok := t.focusedConst()
+	if !ok {
+		t.info("v gives a constant a value for previews and ^R: focus one in def: (F4)")
+		return
+	}
+	t.startPrompt(valuePrompt+name, t.s.Values[name])
+}
+
+// focusedConst returns the name of the constant the focus is on, in the
+// view of def:.
+func (t *tui) focusedConst() (string, bool) {
+	u, ok := t.focused()
+	if t.view != lang.ConstsSection || !ok || isHeadRow(u) {
+		return "", false
+	}
+	// on a comment, the constant it is about: the line below it
+	lines, i := t.s.Lines(), u.From
+	for i < len(lines)-1 && strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
+		i++
+	}
+	name, _, _ := strings.Cut(strings.TrimSpace(lines[i]), "=")
+	name = strings.TrimSpace(name)
+	return name, eval.ValidName(name)
+}
+
+// valueCommand runs :value with arg, and previews again.
+func (t *tui) valueCommand(arg string) tea.Cmd {
+	msg, err := valueCommand(t.s, arg)
+	if err != nil {
+		t.fail(err)
+		return nil
+	}
+	t.info(msg)
+	return t.preview()
+}
+
 func (t *tui) run() tea.Cmd {
 	return tea.Exec(&runner{s: t.s}, func(err error) tea.Msg { return ranMsg{err} })
 }

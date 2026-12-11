@@ -301,6 +301,7 @@ ops:
   | Value | Is |
   |---|---|
   | `"a string"`, `123`, `-1.5`, `true`, `[1, 2]`, `{"k": "v"}` | a literal, see [Literals](#values) |
+  | nothing: `src` alone, without `=` | required: each run must be given a value, `src=/home/` after the file. It is text, as written, like `$NAME` |
   | `def.n * 2`, `"{{def.host}}:{{def.port}}"`, `{url: def.api, n: def.n}` | an expression, worked out when the run starts with the constants above it (`it` and `ctx` are empty) |
   | `$NAME`, `${NAME}` | the environment variable `NAME` when the run starts, as a string; an unset one is an error |
   | `${NAME:<default>}` | the same, with a default for when `NAME` is unset or empty: a literal, `${PORT:8080}`, `${HOST:"localhost"}`, `${TAGS:["a", "b"]}`. The default gives the variable's kind: with `${PORT:8080}`, `PORT` must be a number. Unlike the shell's `${NAME:-default}`, no `-`: a negative number goes after a blank, `${OFFSET: -1}` |
@@ -324,7 +325,24 @@ ops:
   declared, and a list is written as JSON: `hosts='["a", "b"]'`. Arguments
   after `--` go to the constant declared as `$@`, each one an element, so
   a command gets them as they were typed (`exec` with `- args = def.extra`);
-  with no such constant, they are an error. Steps read a constant as `def.<name>` (in a shell line,
+  with no such constant, they are an error.
+
+  A constant declared by its name alone has no value of its own: each run
+  must be given one. `defops run` without it stops before anything runs
+  and lists the missing ones, each with the `#` lines right above it in
+  `def:` as its description; `defops cli` asks for them on the terminal;
+  `defops check` passes. In the editor, previews take a value from the
+  editor's session instead, never from the file (see
+  [editor.md](editor.md)).
+
+  ```
+  def:
+      # the folder to back up, such as /home/
+      src
+      # where the backups go: a folder below /backup
+      dest
+      keep=3
+  ``` Steps read a constant as `def.<name>` (in a shell line,
   `$def_<name>`), everywhere: in the chain, in sub-chains and in declared
   operations.
   Constants are read-only, and they are not in `ctx`.
@@ -1104,7 +1122,7 @@ all the items before, so a result can be combined with it:
 
 ## Building a chain interactively
 
-`defops edit [file]` opens a full-screen editor for a document, with the
+`defops edit [file] [name=value ...]` opens a full-screen editor for a document, with the
 document on top and a live preview of its output below it. Every change is
 checked as `defops check` would check the file, and commands with effects
 run in previews only when allowed. [editor.md](editor.md) describes it.

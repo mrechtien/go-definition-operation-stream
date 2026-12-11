@@ -173,6 +173,11 @@ func (p Pending) Err() error {
 // Const is a constant declaration; Value is its raw text.
 type Const struct {
 	Name string
+	// Required is set for a constant declared by its name alone, without a
+	// value: each run must be given one.
+	Required bool
+	// Doc is the text of the # lines right above it, without the #.
+	Doc string
 	// Value is a literal: a number, "a string", true or false, JSON, or
 	// $ENV_VAR; or, if Expr is set, an expression worked out when a run
 	// starts, with the constants above it. It is empty when Chain computes
@@ -383,6 +388,8 @@ type node struct {
 	// blocks the text of the ''' values that constants open, by index
 	lines  []int
 	blocks map[int]string
+	// docs are the # lines right above each of step.Values, for def:
+	docs map[int]string
 }
 
 // block is a block value being read.
@@ -437,6 +444,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 	var open *block  // the open ''' value, if any
 	var list *spread // the [ or { value that goes on below, if any
 	var blocks []Span
+	var note []string // the # lines right above the line being read
 	lastLine := 0
 
 	for i, raw := range strings.Split(src, "\n") {
@@ -458,8 +466,15 @@ func ParseDraft(src string) (*Document, Pending, error) {
 			continue
 		}
 		if text == "" || strings.HasPrefix(text, "#") {
+			if text == "" {
+				note = nil
+			} else {
+				note = append(note, strings.TrimSpace(strings.TrimPrefix(text, "#")))
+			}
 			continue
 		}
+		above := note
+		note = nil
 		if list != nil {
 			// a line of a [ or { value: read on, up to the one that closes it
 			list.lines = append(list.lines, line)
@@ -482,6 +497,12 @@ func ParseDraft(src string) (*Document, Pending, error) {
 				return nil, Pending{}, fmt.Errorf("line %d: def: one name=value per line, without -", num)
 			}
 			value := strings.TrimSpace(text)
+			if len(above) > 0 {
+				if consts.docs == nil {
+					consts.docs = map[int]string{}
+				}
+				consts.docs[len(consts.step.Values)] = strings.Join(above, " ")
+			}
 			consts.step.Values = append(consts.step.Values, value)
 			consts.lines = append(consts.lines, num)
 			if OpensBlock(value) {
@@ -722,8 +743,8 @@ func document(top []*node) (*Document, Pending, error) {
 				line := n.lines[i]
 				name, value, ok := strings.Cut(a, "=")
 				name = strings.TrimSpace(name)
-				if !ok {
-					return nil, Pending{}, fmt.Errorf("line %d: def: expected name=value, got %q", line, a)
+				if !ok && !eval.ValidName(name) {
+					return nil, Pending{}, fmt.Errorf("line %d: def: expected name=value, or a name alone for a constant each run must be given, got %q", line, a)
 				}
 				if err := eval.CheckName(name); err != nil {
 					return nil, Pending{}, fmt.Errorf("line %d: def: %w", line, err)
@@ -732,6 +753,10 @@ func document(top []*node) (*Document, Pending, error) {
 					return nil, Pending{}, fmt.Errorf("line %d: def: %q is declared twice", line, name)
 				}
 				seen[name] = true
+				if !ok {
+					doc.Consts = append(doc.Consts, Const{Name: name, Required: true, Doc: n.docs[i], Line: line})
+					continue
+				}
 				var text *string
 				if hasBlock {
 					text = &block
@@ -740,6 +765,7 @@ func document(top []*node) (*Document, Pending, error) {
 				if err != nil {
 					return nil, Pending{}, err
 				}
+				k.Doc = n.docs[i]
 				doc.Consts = append(doc.Consts, k)
 			}
 		case KeywordIncludes:

@@ -315,6 +315,62 @@ func plural(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
+// Declared reports whether the document declares the constant name.
+func (p *Program) Declared(name string) bool {
+	for _, c := range p.consts {
+		if c.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Required returns the constants declared without a value, which each run
+// must be given.
+func (p *Program) Required() []spec.Const {
+	var out []spec.Const
+	for _, c := range p.consts {
+		if c.Required {
+			out = append(out, c.Const)
+		}
+	}
+	return out
+}
+
+// Missing returns the required constants that overrides gives no value.
+func (p *Program) Missing(overrides map[string]any) []spec.Const {
+	var out []spec.Const
+	for _, c := range p.Required() {
+		if _, given := overrides[c.Name]; !given {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// MissingError is a run without a value for each required constant.
+type MissingError struct{ Consts []spec.Const }
+
+func (e *MissingError) Error() string {
+	if len(e.Consts) == 1 {
+		c := e.Consts[0]
+		msg := fmt.Sprintf("the constant %s has no value: give it after the file, %s=<value>", c.Name, c.Name)
+		if c.Doc != "" {
+			msg += " (" + c.Doc + ")"
+		}
+		return msg
+	}
+	var b strings.Builder
+	b.WriteString("these constants have no value: give each after the file, name=<value>")
+	for _, c := range e.Consts {
+		b.WriteString("\n  " + c.Name)
+		if c.Doc != "" {
+			b.WriteString(": " + c.Doc)
+		}
+	}
+	return b.String()
+}
+
 func (p *Program) checkOverrides(overrides map[string]any) error {
 	declared := map[string]bool{}
 	for _, c := range p.consts {
@@ -335,6 +391,9 @@ func (p *Program) checkOverrides(overrides map[string]any) error {
 func (p *Program) Defs(ctx context.Context, overrides map[string]any) (map[string]any, error) {
 	if err := p.checkOverrides(overrides); err != nil {
 		return nil, err
+	}
+	if missing := p.Missing(overrides); len(missing) > 0 {
+		return nil, &MissingError{Consts: missing}
 	}
 	log := p.logger()
 	ctx = eval.WithDir(ctx, p.dir)
@@ -511,6 +570,8 @@ func (p *Program) Override(name, text string) (any, error) {
 		}
 		var like any
 		switch {
+		case c.Required:
+			like = "" // text, as an environment variable
 		case c.stage != nil || c.Expr:
 		case c.Value == spec.ArgsRef:
 			like = []any{}

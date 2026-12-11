@@ -42,6 +42,10 @@ full-screen editor instead (? there lists its keys).
                       whether previews run operations with effects (exec):
                       ask once per command (default), always, or never
   :run                run the document for real, without sample or cache
+  :value [name[=value]]
+                      a constant's value for previews and :run, kept for the
+                      session, never saved; name alone takes it away,
+                      nothing lists them
   :save [file]        write the document to file (default: the loaded one)
   :load <file>        replace the document with a file
   :clear              start over with an empty document (:u brings it back)
@@ -249,6 +253,16 @@ func (r *repl) command(cmd string) (quit bool) {
 		fmt.Fprintf(r.out, "  effects in previews: %s\n", r.s.Effects)
 	case "run":
 		r.run()
+	case "value":
+		msg, err := valueCommand(r.s, arg)
+		if err != nil {
+			fmt.Fprintf(r.out, "  :value: %v\n", err)
+			return false
+		}
+		fmt.Fprintln(r.out, "  "+msg)
+		if arg != "" {
+			r.preview()
+		}
 	case "save":
 		r.save(arg)
 	case "load":
@@ -427,21 +441,63 @@ func (r *repl) load(path string) error {
 }
 
 func editCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	if len(args) > 1 {
-		return errors.New("expected at most one file\n" + usage)
-	}
 	path := ""
-	if len(args) == 1 {
-		path = args[0]
+	if len(args) > 0 && !strings.Contains(args[0], "=") {
+		path, args = args[0], args[1:]
+	}
+	// name=value after the file: values for previews, as for a run
+	var values map[string]string
+	for _, a := range args {
+		if !strings.Contains(a, "=") {
+			return errors.New("expected at most one file, then name=value for previews\n" + usage)
+		}
+		name, text, err := eval.ParseOverride(a)
+		if err != nil {
+			return fmt.Errorf("%s: %w", a, err)
+		}
+		if values == nil {
+			values = map[string]string{}
+		}
+		values[name] = text
 	}
 	if f, ok := stdin.(*os.File); ok && isTerminal(f) {
-		return runTUI(path)
+		return runTUI(path, values)
 	}
 	r, err := newRepl(path, stdout, stderr)
 	if err != nil {
 		return err
 	}
+	r.s.Values = values
 	return scripted(r, stdin)
+}
+
+// valueCommand runs :value with arg: name=value gives a constant a value
+// for previews and runs, name alone takes it away, nothing lists them.
+// It returns what to tell.
+func valueCommand(s *lang.Session, arg string) (string, error) {
+	if arg == "" {
+		if len(s.Values) == 0 {
+			return "no values for previews: :value name=value gives a constant one (v on its line in def:, in the editor)", nil
+		}
+		var parts []string
+		for _, name := range slices.Sorted(maps.Keys(s.Values)) {
+			parts = append(parts, name+"="+s.Values[name])
+		}
+		return "values for previews: " + strings.Join(parts, ", "), nil
+	}
+	name, text, set := strings.Cut(arg, "=")
+	name = strings.TrimSpace(name)
+	if !set {
+		if err := eval.CheckName(name); err != nil {
+			return "", err
+		}
+		s.ClearValue(name)
+		return name + ": no value for previews", nil
+	}
+	if err := s.SetValue(name, text); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s=%s in previews and runs, for this session (never saved)", name, text), nil
 }
 
 // scripted reads the lines from input that is not a terminal, e.g. a pipe.

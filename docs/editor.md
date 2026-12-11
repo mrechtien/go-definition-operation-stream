@@ -83,7 +83,19 @@ goes to its constants, and the last constant line cannot be removed. A
 `def:` left without constants goes away. Below the document, the def: view
 shows the constants' values instead of the chain's items, in their order:
 `name = value`, strings in quotes, and for one an operation line works out,
-which operation and line. F5 works like F4 for `inc:`: its row shows when
+which operation and line.
+
+**Values for previews.** A constant declared without a value (`src` alone
+under `def:`) has none in previews either, so the preview says which ones
+it needs instead of running. v on a constant in F4 (or on the comment above
+it) asks for a value: what previews and Ctrl-R give it, written as after
+the file on the command line, `src=/home/` without the `src=`. An empty
+answer takes it away. It works the same for a constant that has its own
+value, to preview another one. The values belong to the editor's session:
+they are never written to the file, and the def: view marks them as
+`(preview value)`. `:value src=/home/` does the same as v, `:value src`
+takes the value away, `:value` lists them, and
+`defops edit backup.dos src=/home/ dest=/tmp/b` starts with them. F5 works like F4 for `inc:`: its row shows when
 there is none, at the top of the file; each path is a unit of its own; Tab
 completes paths relative to the file (directories, and `.dos` files with
 what each declares, the file itself left out). Below the document, F5 lists
@@ -106,8 +118,9 @@ focus mode; an edit or a move ends first.
 | Tab, Shift-Tab | indent it one level in or out, as far as the levels that fit there |
 | z, Z | undo, redo |
 | y, n | allow or refuse a command with effects in previews, when the preview asks |
-| Ctrl-S, Ctrl-R | save; run the document for real in the terminal (Enter comes back) |
-| `:` | a command: `:w [file]`, `:load <file>`, `:effects ask\|on\|off`, `:run`, `:clear`, `:q`, `:q!` |
+| Ctrl-S, Ctrl-R | save; run the document for real in the terminal (Enter comes back), with the values for previews |
+| v | in F4, on a constant: its value for previews and Ctrl-R, never saved (see above) |
+| `:` | a command: `:w [file]`, `:load <file>`, `:effects ask\|on\|off`, `:value [name[=value]]`, `:run`, `:clear`, `:q`, `:q!` |
 | F1 (?), F2, F3, F4, F5 | the keys; the chain; `ops:`; `def:`; `inc:` |
 | q | quit (with unsaved changes, press q twice) |
 

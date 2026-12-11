@@ -188,7 +188,7 @@ func TestInvalidDocuments(t *testing.T) {
 		"not a command":     "range 1..3\n",
 		"bad command name":  "1st: x\n",
 		"bad indentation":   "a\n    b\n  c\n",
-		"bad const":         "def:\n    a\ncount\n",
+		"bad const":         "def:\n    a b\ncount\n",
 		"bad const name":    "def:\n    1a=1\ncount\n",
 		"duplicate const":   "def:\n    a=1\n    a=2\ncount\n",
 		"def twice":         "def:\n    a=1\ndef:\n    b=2\ncount\n",
@@ -426,5 +426,29 @@ func TestEnvRefs(t *testing.T) {
 	}
 	if _, err := Parse("def:\n    p=${PORT:x}\nvalues: 1"); err == nil || !strings.Contains(err.Error(), "line 2: def: p:") {
 		t.Errorf("a constant says where: %v", err)
+	}
+}
+
+func TestRequiredConsts(t *testing.T) {
+	doc, err := Parse("# about the file\ndef:\n    # the folder\n    # to back up\n    src\n\n    # not about dest\n\n    dest\n    # how many\n    keep=3\nvalues: 1\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Const{
+		{Name: "src", Required: true, Doc: "the folder to back up", Line: 5},
+		{Name: "dest", Required: true, Line: 9},
+		{Name: "keep", Value: "3", Doc: "how many", Line: 11},
+	}
+	if !reflect.DeepEqual(doc.Consts, want) {
+		t.Errorf("got %+v", doc.Consts)
+	}
+	for src, want := range map[string]string{
+		"def:\n    a b\nvalues: 1":          "expected name=value, or a name alone",
+		"def:\n    src\n    src\nvalues: 1": `"src" is declared twice`,
+		"def:\n    it\nvalues: 1":           "it",
+	} {
+		if _, err := Parse(src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", src, err, want)
+		}
 	}
 }

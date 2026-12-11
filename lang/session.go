@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -66,6 +67,11 @@ type Session struct {
 	// Path is the file the document is kept in, if any: it is not offered
 	// as a file to include.
 	Path string
+	// Values are what previews and runs give constants, by name, written
+	// as on the command line (name=value): a value for each required one,
+	// or another for one that has its own. They belong to the session and
+	// are never written to the document.
+	Values map[string]string
 
 	mu       sync.Mutex               // guards approved and memo: previews may run in the background
 	approved map[string]bool          // steps with effects the user allowed
@@ -277,7 +283,44 @@ func (s *Session) RunTo(stdout, stderr io.Writer) (stream.Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.Stream(nil)
+	values, err := overrides(p, s.Values)
+	if err != nil {
+		return nil, err
+	}
+	return p.Stream(values)
+}
+
+// SetValue gives the constant name the value text in previews and runs,
+// written as on the command line, name=text. Only the session keeps it.
+func (s *Session) SetValue(name, text string) error {
+	if err := eval.CheckName(name); err != nil {
+		return err
+	}
+	if s.Values == nil {
+		s.Values = map[string]string{}
+	}
+	s.Values[name] = text
+	return nil
+}
+
+// ClearValue takes away the value SetValue gave the constant name.
+func (s *Session) ClearValue(name string) { delete(s.Values, name) }
+
+// overrides reads the session's values for p, leaving out those of
+// constants it does not declare (any more).
+func overrides(p *engine.Program, values map[string]string) (map[string]any, error) {
+	out := map[string]any{}
+	for name, text := range values {
+		if !p.Declared(name) {
+			continue
+		}
+		v, err := p.Override(name, text)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = v
+	}
+	return out, nil
 }
 
 // Preview is a sample of what the document produces.
@@ -331,11 +374,11 @@ func (s *Session) Preview(ctx context.Context) (Preview, error) {
 // current policy and sample size, to run later. It may run on another
 // goroutine while the session changes.
 func (s *Session) Previewer() func(context.Context) (Preview, error) {
-	text, policy, n := s.Text(), s.Effects, s.SampleSize
-	return func(ctx context.Context) (Preview, error) { return s.preview(ctx, text, policy, n) }
+	text, policy, n, values := s.Text(), s.Effects, s.SampleSize, maps.Clone(s.Values)
+	return func(ctx context.Context) (Preview, error) { return s.preview(ctx, text, policy, n, values) }
 }
 
-func (s *Session) preview(ctx context.Context, text string, policy Policy, n int) (Preview, error) {
+func (s *Session) preview(ctx context.Context, text string, policy Policy, n int, values map[string]string) (Preview, error) {
 	doc, pending, err := spec.ParseDraft(text)
 	if err != nil || pending.Block > 0 || (len(doc.Steps) == 0 && len(doc.Consts) == 0) {
 		return Preview{}, err
@@ -351,9 +394,13 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 	if err != nil {
 		return Preview{}, err
 	}
+	given, err := overrides(p, values)
+	if err != nil {
+		return Preview{Consts: doc.Consts}, err
+	}
 	if len(doc.Steps) == 0 {
 		// no chain yet: only the constants
-		defs, err := p.Defs(ctx, nil)
+		defs, err := p.Defs(ctx, given)
 		var blocked *BlockedError
 		if errors.As(err, &blocked) {
 			return Preview{Blocked: blocked, Consts: doc.Consts}, nil
@@ -369,7 +416,7 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 	// a repeat (repeatIf) starts the sample over: it shows the last run
 	// the constants are worked out first, as each run starts: a command
 	// of theirs passes the same gate as the chain's
-	out := p.Runs(nil, func(run int, defs map[string]any) *eval.Context {
+	out := p.Runs(given, func(run int, defs map[string]any) *eval.Context {
 		c = eval.NewContext(nil)
 		pv, cut, repeating = Preview{Repeats: run, Consts: doc.Consts, Defs: defs}, -1, run > 0
 		printed.Reset()
@@ -398,7 +445,7 @@ func (s *Session) preview(ctx context.Context, text string, policy Policy, n int
 		return Preview{Blocked: blocked, Printed: pv.Printed, Stderr: pv.Stderr, Repeats: pv.Repeats, Consts: doc.Consts, Defs: pv.Defs}, nil
 	}
 	if err != nil {
-		return Preview{}, err
+		return Preview{Consts: doc.Consts}, err
 	}
 	return pv, nil
 }

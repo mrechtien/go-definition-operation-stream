@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mrechtien/go-defops/engine"
 	"github.com/mrechtien/go-defops/eval"
 	"github.com/mrechtien/go-defops/lang"
 	"github.com/mrechtien/go-defops/spec"
@@ -402,6 +404,8 @@ func (t *tui) previewState() string {
 		return fmt.Sprintf("includes: %d files", len(inc))
 	case t.running:
 		return "preview: running…"
+	case errors.As(t.pvErr, new(*engine.MissingError)):
+		return "preview: needs values"
 	case t.pvErr != nil:
 		return "preview: error"
 	case t.pv.Blocked != nil:
@@ -434,6 +438,21 @@ func (t *tui) previewLines() []string {
 	}
 	for _, l := range splitLines(t.pv.Stderr) {
 		out = append(out, sgrRed+"! "+l+sgrReset)
+	}
+	var missing *engine.MissingError
+	if errors.As(t.pvErr, &missing) {
+		out = append(out, sgrYellow+"  previews need a value for each constant declared without one: v on its line in def: (F4) gives one, kept for this session, never saved"+sgrReset)
+		if t.view == lang.ConstsSection {
+			return append(out, t.constLines()...)
+		}
+		for _, c := range missing.Consts {
+			line := "    " + c.Name
+			if c.Doc != "" {
+				line += dimmed("    " + c.Doc)
+			}
+			out = append(out, line)
+		}
+		return out
 	}
 	if t.pvErr != nil {
 		out = append(out, sgrRed+"  "+t.pvErr.Error()+sgrReset)
@@ -484,11 +503,24 @@ func (t *tui) constLines() []string {
 	}
 	for _, k := range t.pv.Consts {
 		value := dimmed("…")
-		if v, ok := t.pv.Defs[k.Name]; ok {
+		given, isGiven := t.s.Values[k.Name]
+		switch v, ok := t.pv.Defs[k.Name]; {
+		case ok:
 			value = constText(v)
+		case isGiven:
+			value = given
+		case k.Required:
+			value = sgrYellow + "?" + sgrReset
+		case k.Value != "" && !k.Expr && k.Chain == nil && !strings.HasPrefix(k.Value, "$"):
+			value = k.Value // a literal, as written, when no run worked it out
 		}
 		line := "  " + padTo(k.Name, width) + " = " + strings.ReplaceAll(value, "\n", " ⏎ ")
-		if k.Chain != nil {
+		switch {
+		case isGiven:
+			line += dimmed("    (preview value: v changes it)")
+		case k.Required:
+			line += dimmed("    (required: v gives it a value for previews)")
+		case k.Chain != nil:
 			line += dimmed(fmt.Sprintf("    (%s, line %d)", k.Chain.Op, k.Line))
 		}
 		out = append(out, line)
@@ -523,6 +555,9 @@ func (t *tui) messageLine(cursorY, cursorX *int, y int) string {
 		label := ":"
 		if t.promptFor == "save" {
 			label = "save as: "
+		}
+		if name, ok := strings.CutPrefix(t.promptFor, valuePrompt); ok {
+			label = name + " for previews and ^R, not saved (empty: none) = "
 		}
 		*cursorY, *cursorX = y, len(label)+t.prompt.col
 		return label + t.prompt.text()
@@ -627,6 +662,7 @@ const tuiHelp = `  Views (any time but during an edit or a move)
     #           comment the unit out, with its sub-chain; # again puts it back
     ⇥  ⇧⇥       indent in / out          z  Z    undo / redo
     ^S save   ^R run for real   y/n allow a command in previews   q quit
+    v           in def: (F4), the focused constant's value for previews and ^R (kept for the session, never saved)
   Edit
     ⏎ accept    esc cancel (back to the last ⇧⏎)
     ⇧⏎ (⌥⏎)  keep what is there, add a "- " value line or a line of a ''' text
@@ -637,6 +673,7 @@ const tuiHelp = `  Views (any time but during an edit or a move)
     ⇥  ⇧⇥  with nothing to complete: the unit's level; in a ''' text, the line's
   Commands (:)
     :w [file]  :load <file>  :effects ask|on|off  :run  :clear  :q  :q!
+    :value [name[=value]]  a constant's value for previews and ^R (name alone: none; nothing: list them)
 `
 
 // includes returns what the document includes, read again only when the

@@ -250,3 +250,37 @@ func TestReplShowsNames(t *testing.T) {
 		t.Errorf("the preview shows what a sidechain bound:\n%s", out)
 	}
 }
+
+// TestReplValues checks :value, and the values defops edit takes after the
+// file: what previews give constants, never part of the document.
+func TestReplValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v.dos")
+	if err := os.WriteFile(path, []byte("def:\n    src\nvalues: 1\nmap: def.src + \"!\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	in := strings.NewReader(":preview\n:value src=b\n:value\n:value src\n")
+	if err := editCmd([]string{path, "src=a"}, in, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"= a!",
+		"src=b in previews and runs, for this session (never saved)",
+		"= b!",
+		"values for previews: src=b",
+		"src: no value for previews",
+		"the constant src has no value",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "src=") {
+		t.Errorf("the file got a value:\n%s", b)
+	}
+	for _, args := range [][]string{{path, "other.dos"}, {path, "1x=2"}} {
+		if err := editCmd(args, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+			t.Errorf("defops edit %v: expected an error", args)
+		}
+	}
+}

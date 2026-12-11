@@ -855,3 +855,49 @@ func TestTUINotesSidechains(t *testing.T) {
 		t.Errorf("only on the sidechain: %q", m.messageLine(new(int), new(int), 0))
 	}
 }
+
+// TestPreviewValues checks the values previews give constants: a required
+// one has none until v gives it one, which the document never holds.
+func TestPreviewValues(t *testing.T) {
+	m := newTestTUI(t, "def:", "    # the folder to back up", "    src", "    keep=3", "values: 1", "map: def.src + \"/\" + str(def.keep)")
+	wantScreen(t, m, []string{"previews need a value for each constant declared without one", "src    the folder to back up"}, nil)
+
+	m.press("f4")
+	wantScreen(t, m, []string{"src  = ?", "(required: v gives it a value for previews)", "keep = 3"}, nil)
+	m.press("down", "v")
+	if m.mode != promptMode || !strings.Contains(screen(m), "src for previews and ^R, not saved") {
+		t.Fatalf("v on src asks for its value:\n%s", screen(m))
+	}
+	m.press("/home", "enter")
+	m.do(m.preview())
+	wantScreen(t, m, []string{`src  = "/home"`, "(preview value: v changes it)"}, []string{"= ?"})
+	if strings.Contains(m.s.Text(), "/home") || m.dirty() {
+		t.Errorf("a preview value goes into the document:\n%s", m.s.Text())
+	}
+	m.press("f2")
+	m.do(m.preview())
+	wantScreen(t, m, []string{"= /home/3"}, nil)
+
+	// a value for a constant with its own, and :value to list and clear
+	m.press(":", "value keep=7", "enter")
+	m.do(m.preview())
+	wantScreen(t, m, []string{"= /home/7"}, nil)
+	m.press(":", "value", "enter")
+	if !strings.Contains(m.msg, "values for previews: keep=7, src=/home") {
+		t.Errorf(":value lists them: %q", m.msg)
+	}
+	m.press(":", "value src", "enter")
+	m.do(m.preview())
+	wantScreen(t, m, []string{"previews need a value"}, nil)
+
+	// v only on a constant
+	m.press("v")
+	if m.mode != focusMode || !strings.Contains(m.msg, "focus one in def: (F4)") {
+		t.Errorf("v outside def:: %v, %q", m.mode, m.msg)
+	}
+	m.press("f4", "down", "down", "down", "v", "backspace", "enter")
+	m.do(m.preview())
+	if _, ok := m.s.Values["keep"]; ok {
+		t.Errorf("an empty value takes it away: %v", m.s.Values)
+	}
+}

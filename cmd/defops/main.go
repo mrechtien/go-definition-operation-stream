@@ -4,7 +4,7 @@
 //	defops run   <file> [name=value ...] [-v | -debug] [-- args ...]
 //	defops cli   <file> [name=value ...] [-v | -debug] [-- args ...]
 //	defops check <file> [-v | -debug]
-//	defops edit  [file]
+//	defops edit  [file] [name=value ...]
 //	defops ops [-md]
 package main
 
@@ -33,14 +33,16 @@ const usage = `usage:
   defops run   <file> [name=value ...]        run the file's chain; prompts take their defaults
   defops cli   <file> [name=value ...]        run it and ask the prompts on the terminal
   defops check <file>                         validate a file without running it
-  defops edit  [file]                         edit a chain in a full-screen editor,
-                                           with completion and live previews
+  defops edit  [file] [name=value ...]        edit a chain in a full-screen editor,
+                                           with completion and live previews;
+                                           name=value are values for previews
   defops ops [-md]                            list the builtin operations;
                                            -md as the Markdown of docs/operations.md
   defops help                                 show this
 
 name=value overrides a constant from def: for the run (-def name=value
-does the same). Arguments after -- go to the constant declared as
+does the same); a constant declared by its name alone needs one, which
+cli asks for. Arguments after -- go to the constant declared as
 name=$@, as a list: defops run backup.dos src=/home/ -- --dry-run
 
 run, cli and check log warnings to stderr; -v adds the phases of loading
@@ -190,6 +192,31 @@ func fileAndArgs(fs *flag.FlagSet, args []string) (path string, overrides, rest 
 	return positional[0], positional[1:], rest, nil
 }
 
+// askMissing asks for the value of each required constant that values
+// does not have, and adds it.
+func askMissing(ctx context.Context, p *engine.Program, values map[string]any, ask func(context.Context, string) (string, error)) error {
+	for _, c := range p.Missing(values) {
+		question := c.Name
+		if c.Doc != "" {
+			question += " (" + c.Doc + ")"
+		}
+		for {
+			text, err := ask(ctx, question+": ")
+			if err != nil {
+				return fmt.Errorf("%s: %w", c.Name, err)
+			}
+			if strings.TrimSpace(text) == "" {
+				continue // a value is required
+			}
+			if values[c.Name], err = p.Override(c.Name, text); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	return nil
+}
+
 // runCmd runs a file. With a terminal, its prompts ask there (defops cli);
 // without one, they take their defaults (defops run).
 func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *terminal) error {
@@ -229,13 +256,19 @@ func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *termina
 			return err
 		}
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if t != nil {
+		// defops cli asks for the required constants not given
+		if err := askMissing(ctx, p, values, t.ask); err != nil {
+			return err
+		}
+	}
 	s, err := p.Stream(values)
 	if err != nil {
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	out := bufio.NewWriter(stdout)
 	defer out.Flush()
 	var werr error

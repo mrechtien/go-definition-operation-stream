@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mrechtien/go-defops/op"
 )
 
 func defops(t *testing.T, args ...string) (string, error) {
@@ -254,5 +258,52 @@ func TestLogValue(t *testing.T) {
 		if got := logValue(in); got != want {
 			t.Errorf("logValue(%q) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+// TestRequired checks constants declared without a value: run lists the
+// missing ones, cli asks for them.
+func TestRequired(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "req.dos")
+	src := "def:\n    # the folder to back up\n    src\n    dest\n    keep=3\nvalues: 1\nmap: [def.src, def.dest, def.keep]\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := defops(t, "run", file)
+	if err == nil || !strings.Contains(err.Error(), "these constants have no value: give each after the file, name=<value>\n  src: the folder to back up\n  dest") {
+		t.Errorf("run without them: %v", err)
+	}
+	_, err = defops(t, "run", file, "src=a")
+	if err == nil || !strings.Contains(err.Error(), "the constant dest has no value: give it after the file, dest=<value>") {
+		t.Errorf("run without one: %v", err)
+	}
+	got, err := defops(t, "run", file, "src=/home/", `dest="a b"`, "-def", "keep=4")
+	if err != nil || got != `["/home/","a b",4]` {
+		t.Errorf("run with them: %q, %v", got, err)
+	}
+	if got, err := defops(t, "check", file); err != nil || got != "ok" {
+		t.Errorf("check: %q, %v", got, err)
+	}
+
+	// cli asks, again after an empty answer
+	var asked []string
+	answers := []string{"", "/src", "12"}
+	ask := func(_ context.Context, q string) (string, error) {
+		asked = append(asked, q)
+		a := answers[0]
+		answers = answers[1:]
+		return a, nil
+	}
+	p, err := newEngine(file, op.Env{}).LoadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]any{}
+	if err := askMissing(context.Background(), p, values, ask); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"src (the folder to back up): ", "src (the folder to back up): ", "dest: "}
+	if !reflect.DeepEqual(asked, want) || values["src"] != "/src" || values["dest"] != "12" {
+		t.Errorf("asked %q, got %v", asked, values)
 	}
 }
