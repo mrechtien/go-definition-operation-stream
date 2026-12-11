@@ -249,3 +249,53 @@ func TestPeekShortForm(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitch(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"the first case that holds", "range: 1..4\nswitch\n    case: it > 2\n        map: \"big\"\n    case: it > 1\n        map: \"mid\"\n    default\n        map: \"small\"", "small|mid|big|big"},
+		{"no case: unchanged", "range: 1..3\nswitch\n    case: it == 2\n        map: it * 10", "1|20|3"},
+		{"a case without steps passes it on", "range: 1..3\nswitch\n    case: it == 2\n    default\n        filter: false", "2"},
+		{"a case may emit several", "values: 1; 2\nswitch\n    case: it == 2\n        values: \"a\"; \"b\"", "1|a|b"},
+		{"the order of the items stays", "range: 1..5\nswitch\n    case: it % 2 == 0\n        map: -it\n    default\n        map: it * 100", "100|-2|300|-4|500"},
+		{"set goes on after it", "set: ctx.n = 0\nrange: 1..4\nswitch\n    case: it % 2 == 0\n        set: ctx.n += 1\n    default\n        set: ctx.n += 10\nmap: ctx.n", "10|11|21|22"},
+		{"cases read ctx", "set: ctx.limit = 2\nrange: 1..3\nswitch\n    case: it > ctx.limit\n        map: \"over\"", "1|2|over"},
+		{"the constants", "def:\n    big=2\nrange: 1..3\nswitch\n    case: it >= def.big\n        map: \"big\"", "1|big|big"},
+		{"a sidechain's name", "values: 3\nsidechain: n\n    map: n * 2\nswitch\n    case: n == 6\n        map: \"six\"", "six"},
+		{"inside a sidechain", "values: 3\nsidechain: n\n    switch\n        case: n > 1\n            map: \"many\"\nmap: n", "many"},
+		{"a declared operation's params", "ops:\n    size: limit\n        switch\n            case: it > limit\n                map: \"big\"\n            default\n                map: \"small\"\nrange: 1..3\nops.size: limit = 1", "small|big|big"},
+		{"nested", "range: 1..4\nswitch\n    case: it > 2\n        switch\n            case: it == 4\n                map: \"four\"\n    default\n        map: 0", "0|0|3|four"},
+		{"sub-chains of the steps", "values: 1\nswitch\n    default\n        values: 2; 3\n            map: it * 10", "20|30"},
+		{"an aggregate runs per item", "range: 1..3\nswitch\n    default\n        count", "1|1|1"},
+		{"a block expression", "range: 1..3\nswitch\n    case: '''\n        it == 1 ||\n        it == 3\n        '''\n        map: 0", "0|2|0"},
+	}
+	for _, c := range cases {
+		got, err := run(t, ops.Registry(), c.src, nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+
+	errs := []struct{ name, src, want string }{
+		{"no cases", "values: 1\nswitch", "line 2: switch: expects cases indented below it"},
+		{"a value", "values: 1\nswitch: it\n    default", "switch: takes no values"},
+		{"another step below it", "values: 1\nswitch\n    map: it", "line 3: map: is not a clause of switch: below it go case: and default:"},
+		{"a case elsewhere", "values: 1\ncase: it > 1", "line 2: case: is written only directly below switch"},
+		{"a default elsewhere", "values: 1\npeek\n    default", "line 3: default: is written only directly below switch"},
+		{"a case below a case", "values: 1\nswitch\n    case: true\n        case: true", "line 4: case: is written only directly below switch"},
+		{"a case without expression", "values: 1\nswitch\n    case:\n        map: 1", "line 3: case: expects an expression"},
+		{"a default with a value", "values: 1\nswitch\n    default: 1", "line 3: default: takes no values"},
+		{"default before a case", "values: 1\nswitch\n    default\n    case: true", "line 3: default comes last, once"},
+		{"two defaults", "values: 1\nswitch\n    default\n    default", "line 3: default comes last, once"},
+		{"an unknown name", "values: 1\nswitch\n    case: nope", `line 3: case: "nope": unknown name`},
+		{"an error in the steps", "values: 1\nswitch\n    default\n        map: nope", `line 4: map: "nope": unknown name`},
+		{"a name of a case after it", "values: 1\nswitch\n    default\n        sidechain: n\n            map: 1\nmap: n", `line 6: map: "n": unknown name`},
+		{"not a boolean", "values: 1\nswitch\n    case: it", "line 3: case: \"it\": expected a boolean"},
+		{"- lines of a case", "values: 1\nswitch\n    case: true\n        - x", "line 3: case: takes one value"},
+	}
+	for _, c := range errs {
+		_, err := run(t, ops.Registry(), c.src, nil)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", c.name, err, c.want)
+		}
+	}
+}

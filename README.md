@@ -205,6 +205,10 @@ Five kinds of data are in play while a chain runs:
   sub-chain, but what they emit is dropped: the item itself passes on
   unchanged, so `exec` or `http` there only act. One step can go on its
   line: `peek: exec: echo "$it" >> seen.log`.
+- **Choosing, with switch:** `case: <expr>` lines below `switch`, each
+  with its steps below it, and a `default` last. An item runs through the
+  steps of the first case it meets; with no case for it, it passes on
+  unchanged.
 - **Aside, with sidechain:** `sidechain: size` runs the lines indented
   below it per item too, and keeps what they emit under the name `size`,
   next to `it`. Inside, what flows is `size`, and `it` stays the item. If

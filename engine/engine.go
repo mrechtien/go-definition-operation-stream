@@ -649,6 +649,9 @@ func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 		}
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
+	if def.Under != "" {
+		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: fmt.Errorf("is written only directly below %s, as one of its clauses", def.Under)}
+	}
 	if def.Wraps && s.Inline != "" {
 		if s, err = wrapped(s); err != nil {
 			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
@@ -941,6 +944,59 @@ func (a *arg) Block() (stream.Stage, error) {
 	}
 	a.many = a.c.many
 	return b, nil
+}
+
+func (a *arg) Clauses() ([]op.Clause, error) {
+	var out []op.Clause
+	for _, s := range a.step.Children {
+		fail := func(err error) error { return &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err} }
+		def, ok := a.c.reg.Lookup(s.Op)
+		if !ok || def.Under != a.step.Op {
+			return nil, fail(fmt.Errorf("is not a clause of %s: below it go %s", a.step.Op, a.c.clausesOf(a.step.Op)))
+		}
+		if s.ValueLines() > 0 {
+			if err := def.ValueLinesError(); err != nil {
+				return nil, fail(err)
+			}
+		}
+		text, err := elementsOf(s, def.Input)
+		if err != nil {
+			return nil, fail(err)
+		}
+		cl := op.Clause{Op: s.Op, Pos: spec.At(s.File, s.Line)}
+		switch {
+		case len(text) == 0:
+		case def.Input != op.Expression:
+			return nil, fail(errors.New("takes no values"))
+		default:
+			e, err := eval.Compile(text[0], a.c.visible()...)
+			if err != nil {
+				return nil, fail(err)
+			}
+			cl.When = e.Bool
+		}
+		if len(s.Children) > 0 {
+			if cl.Body, err = a.c.level(s.Children, false); err != nil {
+				return nil, err
+			}
+			if a.many == nil {
+				a.many = a.c.many
+			}
+		}
+		out = append(out, cl)
+	}
+	return out, nil
+}
+
+// clausesOf lists the clauses of the operation name, for messages.
+func (c *compiler) clausesOf(name string) string {
+	var out []string
+	for _, d := range c.reg.Defs() {
+		if d.Under == name {
+			out = append(out, d.Name+":")
+		}
+	}
+	return strings.Join(out, " and ")
 }
 
 func (a *arg) Params() map[string]op.Value { return a.params }

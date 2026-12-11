@@ -154,3 +154,24 @@ func TestHighlightPeekLine(t *testing.T) {
 		}
 	}
 }
+
+func TestHighlightSwitch(t *testing.T) {
+	lines := []string{
+		`switch`,
+		`    case: it > 1`,
+		`        map: "big"`,
+		`    default`,
+	}
+	want := []string{
+		`[op switch]`,
+		`    [op case][p :] [it it] [p >] [lit 1]`,
+		`        [op map][p :] [str "big"]`,
+		`    [op default]`,
+	}
+	got := lang.Highlight(ops.Registry(), lines)
+	for i, l := range lines {
+		if m := marked(l, got[i]); m != want[i] {
+			t.Errorf("line %d:\n got %s\nwant %s", i+1, m, want[i])
+		}
+	}
+}

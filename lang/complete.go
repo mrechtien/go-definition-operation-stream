@@ -122,7 +122,7 @@ func (c completer) constLine(text string) Completion {
 	}
 	if _, _, isOp, _ := spec.OperationValue(value, 0); isOp {
 		sub := c
-		sub.indent = 1 // no keywords: a value is not a declaration
+		sub.inline = true // no keywords: a value is not a declaration
 		out := sub.line(value)
 		if out.Hint == "" || strings.Contains(out.Hint, "is not an operation") {
 			out.Hint = constHint
@@ -145,6 +145,9 @@ type completer struct {
 	doc     *spec.Document
 	pending spec.Pending
 	indent  int
+	// inline is set for an operation line written after a colon, as a
+	// constant's value or after peek:, not on a line of its own
+	inline bool
 }
 
 // inDef reports whether a line at this indentation goes into the body of
@@ -194,7 +197,18 @@ func (c completer) operations(prefix string) Completion {
 			out.Candidates = append(out.Candidates, Candidate{Value: value, Description: desc, Group: group})
 		}
 	}
+	parent := ""
+	if !c.inline {
+		parent = c.parent()
+	}
+	clauses := false
 	for _, d := range c.s.reg.Defs() {
+		clauses = clauses || d.Under == parent && parent != ""
+	}
+	for _, d := range c.s.reg.Defs() {
+		if d.Under != parent && (clauses || d.Under != "") {
+			continue // below switch only its clauses, and those only there
+		}
 		value := d.Name
 		if d.Usage != "" {
 			value += ": "
@@ -203,6 +217,9 @@ func (c completer) operations(prefix string) Completion {
 		if d.Name == prefix {
 			out.Hint = usageHint(d)
 		}
+	}
+	if clauses {
+		return out
 	}
 	for _, o := range c.defs() {
 		if c.inDef() && o.Name == c.doc.EndsInDef {
@@ -214,7 +231,7 @@ func (c completer) operations(prefix string) Completion {
 		}
 		add(spec.DefCall+o.Name+": ", "declared op, "+engine.ParamList(engine.OpParams(&o)), GroupOps)
 	}
-	if c.indent == 0 {
+	if c.indent == 0 && !c.inline {
 		add(spec.KeywordConsts+":", "declare constants, one name=value per indented line", GroupKeywords)
 		if !c.has(spec.KeywordIncludes) {
 			add(spec.KeywordIncludes+":", "include the def: and ops: of other files, one - path per indented line", GroupKeywords)
@@ -288,7 +305,7 @@ func (c completer) input(name, text string) Completion {
 // below it.
 func (c completer) wrapped(name, text string) Completion {
 	sub := c
-	sub.indent = max(c.indent, 1) // no keywords: the line is a step
+	sub.inline = true // no keywords: the line is a step
 	out := sub.line(text)
 	if out.Hint == "" || strings.Contains(out.Hint, "is not an operation") {
 		out.Hint = fmt.Sprintf("%s: <operation line>, run per item for its effects, such as %s: exec: mkdir -p out; or nothing after the colon, and the steps indented below it", name, name)
@@ -558,6 +575,38 @@ func (c completer) sideNames() []ctxName {
 	return unique(outer)
 }
 
+// sameLevel returns st and, for an operation with clauses such as switch,
+// the steps of its clauses, which go on with the level it is in.
+func (c completer) sameLevel(st spec.Step) []spec.Step {
+	out := []spec.Step{st}
+	for _, cl := range st.Children {
+		if d, ok := c.s.reg.Lookup(cl.Op); ok && d.Under == st.Op {
+			for _, b := range cl.Children {
+				out = append(out, c.sameLevel(b)...)
+			}
+		}
+	}
+	return out
+}
+
+// parent returns the operation of the step that a new line at the
+// completer's indentation goes below, or "" at the top of a chain or body.
+func (c completer) parent() string {
+	steps := c.doc.Steps
+	if c.inDef() {
+		_, steps = c.defBody(c.doc.EndsInDef)
+	}
+	parent := ""
+	for len(steps) > 0 {
+		last := steps[len(steps)-1]
+		if c.indent <= last.Indent {
+			break
+		}
+		parent, steps = last.Op, last.Children
+	}
+	return parent
+}
+
 // visible returns the ctx names a new line at the completer's indentation
 // can rely on: the `set` names of the steps before it in its chain and the
 // chains around it. Inside a def, only its own sets: its ctx starts empty.
@@ -569,11 +618,13 @@ func (c completer) visible() []ctxName {
 	}
 	for len(steps) > 0 {
 		for _, st := range steps {
-			if st.Op != "set" {
-				continue
-			}
-			for _, n := range setNames(st) {
-				names = append(names, ctxName{n, fmt.Sprintf("set, line %d", st.Line)})
+			for _, st := range c.sameLevel(st) {
+				if st.Op != "set" {
+					continue
+				}
+				for _, n := range setNames(st) {
+					names = append(names, ctxName{n, fmt.Sprintf("set, line %d", st.Line)})
+				}
 			}
 		}
 		last := steps[len(steps)-1]

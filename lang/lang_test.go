@@ -910,3 +910,34 @@ func TestPreviewReadsNoStdin(t *testing.T) {
 		t.Errorf("a preview reads no stdin: %v", err)
 	}
 }
+
+func TestCompleteSwitch(t *testing.T) {
+	s := newSession(t, "range: 1..3", "switch")
+	if got := candidates(complete(s, "    ")); !reflect.DeepEqual(got, []string{"case: ", "default"}) {
+		t.Errorf("below switch: %v", got)
+	}
+	if got := candidates(complete(s, "    de")); !reflect.DeepEqual(got, []string{"default"}) {
+		t.Errorf("below switch, de: %v", got)
+	}
+	if got := candidates(complete(s, "de")); slices.Contains(got, "default") || !slices.Contains(got, "def:") {
+		t.Errorf("not below switch: %v", got)
+	}
+	s = newSession(t, "range: 1..3", "switch", "    case: it > 1", "        set: ctx.big = true")
+	if got := candidates(complete(s, "        ")); slices.Contains(got, "case: ") || !slices.Contains(got, "map: ") {
+		t.Errorf("below a case, its steps: %v", got)
+	}
+	if got := candidates(complete(s, "    ")); !reflect.DeepEqual(got, []string{"case: ", "default"}) {
+		t.Errorf("the next case: %v", got)
+	}
+	if got := candidates(complete(s, "map: ctx.")); !reflect.DeepEqual(got, []string{"big"}) {
+		t.Errorf("a set in a case goes on after the switch: %v", got)
+	}
+	if got := candidates(complete(s, "    case: i")); !slices.Contains(got, "it") {
+		t.Errorf("a case's expression: %v", got)
+	}
+	// an operation line after a colon is never a clause
+	s = newSession(t, "range: 1..3", "switch", "    default")
+	if got := candidates(complete(s, "peek: ")); slices.Contains(got, "case: ") || !slices.Contains(got, "map: ") {
+		t.Errorf("after peek: %v", got)
+	}
+}

@@ -767,6 +767,48 @@ form, as before.
 - To keep what the steps return, under a name next to `it`, use
   `sidechain` (see [Sidechains](#sidechains)).
 
+**Choosing: switch.** `switch` runs, for each item, the steps of the first
+case it fits:
+
+```
+set: ctx.failed = 0
+exec: ls "$def_dir"
+lines
+switch
+    case: hasSuffix(it, ".tmp")
+        peek: exec: rm "$def_dir/$it"
+        filter: false
+    case: hasSuffix(it, ".log")
+        sidechain: size
+            exec: wc -c < "$def_dir/$it"
+        map: "{{it}}: {{trim(size)}} bytes"
+    case: it == "README"
+    default
+        set: ctx.failed += 1
+        map: "unknown: {{it}}"
+map: it + " (unknown so far: {{ctx.failed}})"
+```
+
+- **Cases:** each `case: <expr>` is a condition, which sees what a `filter`
+  there would: `it`, `ctx`, the constants, params and sidechain names.
+  `default` takes no expression and comes last, if at all. Below `switch`
+  go only `case` and `default`, and they go nowhere else.
+- **First one wins:** the cases are tried in order. Only the first one whose
+  expression is true for the item runs, or `default` if none is.
+- **What comes out:** the item goes into the case's steps, and what they
+  emit goes on after the `switch`: nothing, if they filter it out; several
+  items, if they make several. A case without steps passes the item on, and
+  so does a `switch` without a case for it.
+- **Order:** each item is done before the next one starts, so the items come
+  out in the order they went in.
+- **The same ctx:** unlike a sub-chain, the steps of a case go on with the
+  `ctx` of the chain the `switch` is in. What they `set` is there after the
+  `switch`, for the steps after it and for the next items. The names
+  sidechains bind in a case stay in the case.
+- **Per item:** the steps of a case run once for each item that comes in,
+  as in `peek`. So `count` there counts that one item, and `sort` has only
+  it to sort.
+
 **Asking: prompt.** `prompt` asks a question per item and puts the answer
 into `ctx`, as `ctx.answer` unless `into` names another. The item passes on
 unchanged, so what follows decides with the answer:
@@ -990,6 +1032,8 @@ fanout: receivers = "single"
 
 With `"all"`, a branch's first step decides what goes on in it, so items can be
 routed: `filter` by a condition, `select` by the parts of a structured item.
+To send each item to the first branch whose condition it meets, in order,
+use `switch`.
 
 ```
 fanout:

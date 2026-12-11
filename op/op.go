@@ -140,6 +140,11 @@ type Def struct {
 	// indented steps written for the line are that step's. Wraps implies
 	// Nested.
 	Wraps bool
+	// Under names the operation this one is a clause of, such as case and
+	// default of switch: it is written only on a line indented directly
+	// below that operation, which reads it with Arg.Clauses. It is not a
+	// step of its own, and its Build is not called.
+	Under string
 	// Many, if set, reports whether a use of the operation may emit several
 	// items for one it receives, such as lines or flatten (op.Always). A
 	// sidechain whose steps include one is noted: it may turn one item into
@@ -327,12 +332,31 @@ type Arg interface {
 	// with the level it is in, such as the steps of parallel's lanes.
 	// ErrNoSteps if there are none. Only called by Nested operations.
 	Block() (stream.Stage, error)
+	// Clauses builds the lines indented below the operation as its clauses
+	// (Def.Under), in order: each with its expression and the steps
+	// indented below it. The steps run on the stream they are given and go
+	// on with the level the operation is in, as Block's do. Only called by
+	// Nested operations.
+	Clauses() ([]Clause, error)
 	// Pos describes where the step is written, for error messages.
 	Pos() string
 	// Scope returns the names an expression of the step may read by
 	// themselves: the params of the declared operation whose body it is in,
 	// and the names of the sidechains around it and before it.
 	Scope() []string
+}
+
+// Clause is a line indented below an operation that takes clauses, such
+// as a case of switch, with the steps indented below it.
+type Clause struct {
+	// Op is the clause's operation: case, default.
+	Op string
+	// When is its expression, worked out per item; nil if it has none.
+	When func(ctx context.Context, it stream.Item) (bool, error)
+	// Body runs the steps indented below it; nil if there are none.
+	Body stream.Stage
+	// Pos describes where it is written, for error messages.
+	Pos string
 }
 
 // Env is what the runtime offers operations. It holds no per-run data.
@@ -391,8 +415,8 @@ func NewRegistry() *Registry { return &Registry{defs: map[string]Def{}} }
 // Register adds defs; a name may be registered only once.
 func (r *Registry) Register(defs ...Def) error {
 	for _, d := range defs {
-		if d.Name == "" || d.Build == nil {
-			return fmt.Errorf("operation %q: name and Build are required", d.Name)
+		if d.Name == "" || d.Build == nil && d.Under == "" {
+			return fmt.Errorf("operation %q: name and Build are required (but for a clause, Under)", d.Name)
 		}
 		if d.Name == "true" || d.Name == "false" || !unicode.IsLetter(rune(d.Name[0])) {
 			// so that a constant's value is never taken for an operation

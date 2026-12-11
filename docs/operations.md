@@ -101,6 +101,22 @@ Takes params, name = \<value>.
 | `predicate` | true or false · required · an expression that must be true for the item: it.status == 200 |
 | `message` | a string · required · what the run stops with, per item: "status {{it.status}} for {{it.url}}" |
 
+### case
+
+`case: <expr>`
+
+A case of the switch it is indented directly below: if the expression is true for an item, and no case above it was, the steps indented below it run for the item; without steps, it passes on unchanged.
+
+Takes an expression, evaluated per item; written only on a line indented directly below switch.
+
+### default
+
+`default`
+
+The last clause of the switch it is indented directly below: the steps indented below it run for an item no case took.
+
+Written only on a line indented directly below switch.
+
 ### distinct
 
 `distinct: [key expr]`
@@ -307,6 +323,14 @@ Takes an expression, evaluated per item; stateful: it needs more than the curren
 Split each value at the separator (default: whitespace).
 
 Takes values: literals or constants (def.\<name>), split at ;.
+
+### switch
+
+`switch`
+
+Run, per item, the steps below the first case indented below it whose expression is true for it, or else those below default; with no case for it, the item passes on unchanged. The steps go on with the chain's ctx, so what they set stays after the switch.
+
+Takes the steps indented below it.
 
 ### takeWhile
 

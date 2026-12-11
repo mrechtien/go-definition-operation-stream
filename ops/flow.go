@@ -28,6 +28,19 @@ func flow() []op.Def {
 			Build: buildSidechain,
 		},
 		{
+			Name: "switch", Kind: op.Intermediate, Arity: op.NoValues, Nested: true,
+			Doc:   "run, per item, the steps below the first case indented below it whose expression is true for it, or else those below default; with no case for it, the item passes on unchanged. The steps go on with the chain's ctx, so what they set stays after the switch",
+			Build: buildSwitch,
+		},
+		{
+			Name: "case", Kind: op.Intermediate, Arity: op.OneValue, Input: op.Expression, Under: "switch", Usage: "<expr>",
+			Doc: "a case of the switch it is indented directly below: if the expression is true for an item, and no case above it was, the steps indented below it run for the item; without steps, it passes on unchanged",
+		},
+		{
+			Name: "default", Kind: op.Intermediate, Arity: op.NoValues, Under: "switch",
+			Doc: "the last clause of the switch it is indented directly below: the steps indented below it run for an item no case took",
+		},
+		{
 			Name: "pause", Kind: op.Intermediate, Arity: op.OneValue, Input: op.Values, Usage: "<ms> | <min>..<max>",
 			Doc:   "wait before passing each item on: so many milliseconds, or a random number of them from min to max",
 			Build: buildPause,
@@ -104,6 +117,53 @@ func buildSidechain(arg op.Arg, _ op.Env) (stream.Stage, error) {
 				yield(stream.Item{Value: item.Value, Names: item.Names.Bind(name, nil)})
 			}
 			return err
+		}
+	}), nil
+}
+
+// buildSwitch runs, per item, the first clause that takes it: a case
+// whose expression is true for it, or the default. Its steps run on the
+// item with the chain's ctx; a clause without steps, or no clause, passes
+// the item on.
+func buildSwitch(arg op.Arg, _ op.Env) (stream.Stage, error) {
+	if len(arg.Elements()) > 0 {
+		return nil, errors.New("takes no values: the cases go on the lines indented below it, case: <expr>, each with the steps that run for it below it")
+	}
+	clauses, err := arg.Clauses()
+	if err != nil {
+		return nil, err
+	}
+	if len(clauses) == 0 {
+		// lines indented below it may still come, in an editor
+		return nil, op.Pending(errors.New("expects cases indented below it, case: <expr>, each with the steps that run for it below it, and maybe a default last"))
+	}
+	for i, c := range clauses {
+		switch {
+		case c.Op == "case" && c.When == nil:
+			return nil, op.Pending(fmt.Errorf("%s: case: expects an expression, true for the items it takes, such as it > 0", c.Pos))
+		case c.Op == "default" && i < len(clauses)-1:
+			return nil, fmt.Errorf("%s: default comes last, once: the cases after it would never run", c.Pos)
+		}
+	}
+	return stream.FlatMap(func(_ context.Context, it stream.Item) stream.Stream {
+		return func(ctx context.Context, yield func(stream.Item) bool) error {
+			for _, c := range clauses {
+				if c.When != nil {
+					ok, err := c.When(ctx, it)
+					if err != nil {
+						return fmt.Errorf("%s: case: %w", c.Pos, err)
+					}
+					if !ok {
+						continue
+					}
+				}
+				if c.Body == nil {
+					break
+				}
+				return c.Body(stream.Items(it))(ctx, yield)
+			}
+			yield(it)
+			return nil
 		}
 	}), nil
 }
