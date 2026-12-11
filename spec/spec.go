@@ -330,7 +330,9 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 
 // Operation is a reusable operation. Inside it, ctx holds only its Params.
 type Operation struct {
-	Name   string
+	Name string
+	// Doc are the # lines right above its declaration, as Step.Doc.
+	Doc    []string
 	Params []string
 	// Defaults are the values, as written, of the params declared with
 	// one, name = value; the others must be given.
@@ -359,7 +361,10 @@ type Step struct {
 	TextValues []int
 	// Children are the steps indented below this one.
 	Children []Step
-	Line     int
+	// Doc are the # lines right above it, without the #: what it is for.
+	// Some may be steps commented out rather than words about it.
+	Doc  []string
+	Line int
 	// Indent is the width of the step's indentation (a tab counts as 4).
 	Indent int
 	// File is the included file it comes from, or "" for the document.
@@ -482,11 +487,11 @@ func ParseDraft(src string) (*Document, Pending, error) {
 				continue
 			}
 			blocks = append(blocks, Span{list.start, num})
-			num, line = list.start, list.joined()
+			num, line, above = list.start, list.joined(), list.above
 			text = strings.TrimLeft(line, " \t")
 			list = nil
 		} else if OpensBrackets(text) {
-			list = &spread{start: num, first: line, open: Brackets(nil, text)}
+			list = &spread{start: num, first: line, open: Brackets(nil, text), above: above}
 			continue
 		}
 		indent := indentation(line[:len(line)-len(text)])
@@ -497,7 +502,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 				return nil, Pending{}, fmt.Errorf("line %d: def: one name=value per line, without -", num)
 			}
 			value := strings.TrimSpace(text)
-			if len(above) > 0 {
+			if above = described(above); len(above) > 0 {
 				if consts.docs == nil {
 					consts.docs = map[int]string{}
 				}
@@ -551,6 +556,7 @@ func ParseDraft(src string) (*Document, Pending, error) {
 		if err != nil {
 			return nil, Pending{}, err
 		}
+		step.Doc = above
 		for stack[len(stack)-1].indent >= indent {
 			stack = stack[:len(stack)-1]
 		}
@@ -596,6 +602,8 @@ func ParseDraft(src string) (*Document, Pending, error) {
 // opens it.
 type spread struct {
 	start int
+	// above are the # lines right above its first line
+	above []string
 	first string
 	lines []string
 	// open are the brackets not closed yet
@@ -644,6 +652,19 @@ func dedent(lines []string) string {
 		out[i] = l
 	}
 	return strings.Join(out, "\n")
+}
+
+// described drops the lines of a constant's comment that are a constant
+// commented out, name=value, rather than words about it.
+func described(lines []string) []string {
+	var out []string
+	for _, l := range lines {
+		if name, _, ok := strings.Cut(l, "="); ok && eval.ValidName(strings.TrimSpace(name)) && !strings.Contains(name, " ") {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // parseOperation reads `word`, `word:`, `word: text`, or a word whose line opens a block.
@@ -834,7 +855,7 @@ func parseOperationDecl(n *node) (Operation, error) {
 	if err != nil {
 		return Operation{}, fmt.Errorf("line %d: %w", s.Line, err)
 	}
-	o := Operation{Name: s.Op, Line: s.Line, Steps: steps(n.children)}
+	o := Operation{Name: s.Op, Line: s.Line, Steps: steps(n.children), Doc: s.Doc}
 	seen := map[string]bool{}
 	for _, p := range params {
 		if name, value, ok := CutParam(p); ok {

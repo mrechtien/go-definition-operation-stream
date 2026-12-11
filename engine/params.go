@@ -138,7 +138,7 @@ func (c *compiler) value(p op.Param, text string, s spec.Step) (*value, error) {
 		}
 		return nil, fmt.Errorf("param %s: %w", p.Name, err)
 	}
-	v.run, v.op = located(st, line), line.Op
+	v.run, v.op = located(st, line, c.about(s)), line.Op
 	return v, nil
 }
 

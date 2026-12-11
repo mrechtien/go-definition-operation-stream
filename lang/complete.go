@@ -225,11 +225,15 @@ func (c completer) operations(prefix string) Completion {
 		if c.inDef() && o.Name == c.doc.EndsInDef {
 			continue // an op cannot call itself
 		}
+		about := ""
+		if doc := engine.Doc(c.s.reg, o.Doc); doc != "" {
+			about = " · " + doc
+		}
 		if len(o.Params) == 0 {
-			add(spec.DefCall+o.Name, "declared op, no params", GroupOps)
+			add(spec.DefCall+o.Name, "declared op, no params"+about, GroupOps)
 			continue
 		}
-		add(spec.DefCall+o.Name+": ", "declared op, "+engine.ParamList(engine.OpParams(&o)), GroupOps)
+		add(spec.DefCall+o.Name+": ", "declared op, "+engine.ParamList(engine.OpParams(&o))+about, GroupOps)
 	}
 	if c.indent == 0 && !c.inline {
 		add(spec.KeywordConsts+":", "declare constants, one name=value per indented line", GroupKeywords)

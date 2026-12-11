@@ -941,3 +941,16 @@ func TestCompleteSwitch(t *testing.T) {
 		t.Errorf("after peek: %v", got)
 	}
 }
+
+func TestCompleteDeclaredOpDoc(t *testing.T) {
+	s := newSession(t, "ops:", "    # copy a file to the backup", "    copy: f", "        exec: cp \"$f\" b", "    # map: it", "    same", "        map: it")
+	c := complete(s, "ops.")
+	var got []string
+	for _, cand := range c.Candidates {
+		got = append(got, cand.Value+" "+cand.Description)
+	}
+	want := []string{"ops.copy:  declared op, params: f · copy a file to the backup", "ops.same declared op, no params"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q", got)
+	}
+}

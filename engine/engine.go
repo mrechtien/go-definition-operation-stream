@@ -216,7 +216,7 @@ func (e *Engine) Compile(doc *spec.Document) (_ *Program, err error) {
 		if debugging(log) {
 			st = traced(log, st, *k.Chain)
 		}
-		consts[i].stage = located(st, *k.Chain)
+		consts[i].stage = located(st, *k.Chain, About{})
 	}
 	chain, err := c.steps(doc.Steps)
 	if err != nil {
@@ -456,10 +456,34 @@ type StepError struct {
 	Line int
 	Op   string
 	Err  error
+	// About is what the comments of the document say about the step.
+	About
+}
+
+// About is what the comments of a document tell about a step: those right
+// above it, and those right above the nearest block around it that has
+// some, such as a peek, a case or the declaration of an operation.
+type About struct {
+	Doc    string
+	Within string
+	// WithinFile and WithinLine are where that block is.
+	WithinFile string
+	WithinLine int
 }
 
 func (e *StepError) Error() string {
-	return fmt.Sprintf("%s: %s: %v", spec.At(e.File, e.Line), e.Op, e.Err)
+	msg := fmt.Sprintf("%s: %s: %v", spec.At(e.File, e.Line), e.Op, e.Err)
+	var notes []string
+	if e.Doc != "" {
+		notes = append(notes, "# "+e.Doc)
+	}
+	if e.Within != "" {
+		notes = append(notes, "in "+spec.At(e.WithinFile, e.WithinLine)+": # "+e.Within)
+	}
+	if len(notes) > 0 {
+		msg += " (" + strings.Join(notes, "; ") + ")"
+	}
+	return msg
 }
 func (e *StepError) Unwrap() error { return e.Err }
 
@@ -625,6 +649,9 @@ type compiler struct {
 	flow  string
 	// last describes the step compiled last, for the level it is on
 	last stepInfo
+	// outer are the blocks around the steps being compiled, innermost
+	// last
+	outer []frame
 	// many is the first step of the level compiled last that may emit
 	// several items per item, or nil; defMany is that of each declared
 	// operation's body
@@ -672,13 +699,13 @@ func (c *compiler) level(steps []spec.Step, perItem bool) (stream.Stage, error) 
 	for _, s := range steps {
 		st, nested, err := c.step(s)
 		if err != nil {
-			return nil, err
+			return nil, c.describe(err, s)
 		}
 		info := c.last
 		if debugging(c.env.Log) {
 			st = traced(c.env.Log, st, s)
 		}
-		stages = append(stages, located(st, s))
+		stages = append(stages, located(st, s, c.about(s)))
 		switch {
 		case info.aggregate:
 			many = nil
@@ -690,7 +717,11 @@ func (c *compiler) level(steps []spec.Step, perItem bool) (stream.Stage, error) 
 			c.names = append(slices.Clone(c.names), info.binds)
 		}
 		if len(s.Children) > 0 && !nested {
-			sub, err := c.steps(s.Children)
+			var sub stream.Stage
+			err := c.within(s, func() (err error) {
+				sub, err = c.steps(s.Children)
+				return err
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -856,10 +887,13 @@ func (c *compiler) def(name string) (stream.Stage, error) {
 	c.building[name] = true
 	defer delete(c.building, name)
 	// a body sees its params, nothing of its caller's
-	scope, names, base, flow := c.scope, c.names, c.base, c.flow
-	c.scope, c.names, c.base, c.flow = c.defs[name].Params, nil, 0, ""
-	st, err := c.steps(c.defs[name].Steps)
-	c.scope, c.names, c.base, c.flow = scope, names, base, flow
+	d := c.defs[name]
+	scope, names, base, flow, outer := c.scope, c.names, c.base, c.flow, c.outer
+	c.scope, c.names, c.base, c.flow = d.Params, nil, 0, ""
+	// what its steps are about: its declaration's comment, not the caller's
+	c.outer = []frame{{c.docOf(d.Doc), d.File, d.Line}}
+	st, err := c.steps(d.Steps)
+	c.scope, c.names, c.base, c.flow, c.outer = scope, names, base, flow, outer
 	if err != nil {
 		return nil, fmt.Errorf("op %s: %w", name, err)
 	}
@@ -960,7 +994,7 @@ func wrapped(s spec.Step) (spec.Step, error) {
 		return s, err
 	}
 	line.File, line.Indent = s.File, s.Indent+1
-	line.Block, line.Values, line.TextValues, line.Children = s.Block, s.Values, s.TextValues, s.Children
+	line.Block, line.Values, line.TextValues, line.Children, line.Doc = s.Block, s.Values, s.TextValues, s.Children, s.Doc
 	return spec.Step{Op: s.Op, Line: s.Line, File: s.File, Indent: s.Indent, Children: []spec.Step{line}}, nil
 }
 
@@ -980,7 +1014,7 @@ func lineParams(s spec.Step) (text, params []string) {
 
 // located tags runtime errors with the step they come from, unless an
 // upstream step already did.
-func located(st stream.Stage, s spec.Step) stream.Stage {
+func located(st stream.Stage, s spec.Step, about About) stream.Stage {
 	return func(in stream.Stream) stream.Stream {
 		out := st(in)
 		return func(ctx context.Context, yield func(stream.Item) bool) error {
@@ -989,9 +1023,74 @@ func located(st stream.Stage, s spec.Step) stream.Stage {
 			if err == nil || errors.As(err, &located) || errors.Is(err, context.Canceled) {
 				return err
 			}
-			return &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
+			return &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err, About: about}
 		}
 	}
+}
+
+// frame is a block that the steps being compiled are in: a step with a
+// sub-chain or a body, a clause, or a declared operation.
+type frame struct {
+	doc  string
+	file string
+	line int
+}
+
+// within runs compile with the block of s around the steps it compiles.
+func (c *compiler) within(s spec.Step, compile func() error) error {
+	c.outer = append(c.outer, frame{c.docOf(s.Doc), s.File, s.Line})
+	defer func() { c.outer = c.outer[:len(c.outer)-1] }()
+	return compile()
+}
+
+// about is what the comments tell about s, where it is compiled.
+func (c *compiler) about(s spec.Step) About {
+	a := About{Doc: c.docOf(s.Doc)}
+	for i := len(c.outer) - 1; i >= 0; i-- {
+		f := c.outer[i]
+		if f.doc != "" && (f.line != s.Line || f.file != s.File) {
+			a.Within, a.WithinFile, a.WithinLine = f.doc, f.file, f.line
+			break
+		}
+	}
+	return a
+}
+
+// describe adds what the comments tell about s to err, if it is the error
+// of s itself, and not one of a step inside it, which tells its own.
+func (c *compiler) describe(err error, s spec.Step) error {
+	se, ok := err.(*StepError)
+	if !ok || se.Line != s.Line || se.File != s.File || se.About != (About{}) || errors.As(se.Err, new(*StepError)) {
+		return err
+	}
+	se.About = c.about(s)
+	return se
+}
+
+func (c *compiler) docOf(lines []string) string { return Doc(c.reg, lines) }
+
+// Doc joins the lines of a comment above a step or a declaration (spec.Step.Doc)
+// into what it says about it, leaving out those that are steps commented
+// out: an operation line of reg (op: ..., op alone, ops.<name>) or a -
+// line.
+func Doc(reg *op.Registry, lines []string) string {
+	var out []string
+	for _, l := range lines {
+		word := l
+		if i := strings.IndexAny(l, ": "); i >= 0 {
+			word = l[:i]
+		}
+		_, known := reg.Lookup(word)
+		_, called := spec.CalledDef(word)
+		switch {
+		case l == "", l == "-", strings.HasPrefix(l, "- "), l == "'''":
+		case called:
+		case known && (len(word) == len(l) || l[len(word)] == ':'):
+		default:
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 // arg is the op.Arg handed to operations.
@@ -1009,7 +1108,11 @@ type arg struct {
 func (a *arg) Branches() ([]stream.Stage, error) {
 	var out []stream.Stage
 	for _, s := range a.step.Children {
-		b, err := a.c.level([]spec.Step{s}, false)
+		var b stream.Stage
+		err := a.c.within(a.step, func() (err error) {
+			b, err = a.c.level([]spec.Step{s}, false)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -1025,7 +1128,11 @@ func (a *arg) Block() (stream.Stage, error) {
 	if len(a.step.Children) == 0 {
 		return nil, op.ErrNoSteps
 	}
-	b, err := a.c.level(a.step.Children, false)
+	var b stream.Stage
+	err := a.c.within(a.step, func() (err error) {
+		b, err = a.c.level(a.step.Children, false)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1036,7 +1143,14 @@ func (a *arg) Block() (stream.Stage, error) {
 func (a *arg) Clauses() ([]op.Clause, error) {
 	var out []op.Clause
 	for _, s := range a.step.Children {
-		fail := func(err error) error { return &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err} }
+		fail := func(err error) error {
+			var described error
+			a.c.within(a.step, func() error {
+				described = a.c.describe(&StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}, s)
+				return nil
+			})
+			return described
+		}
 		def, ok := a.c.reg.Lookup(s.Op)
 		if !ok || def.Under != a.step.Op {
 			return nil, fail(fmt.Errorf("is not a clause of %s: below it go %s", a.step.Op, a.c.clausesOf(a.step.Op)))
@@ -1063,7 +1177,13 @@ func (a *arg) Clauses() ([]op.Clause, error) {
 			cl.When = e.Bool
 		}
 		if len(s.Children) > 0 {
-			if cl.Body, err = a.c.level(s.Children, false); err != nil {
+			err := a.c.within(a.step, func() error {
+				return a.c.within(s, func() (err error) {
+					cl.Body, err = a.c.level(s.Children, false)
+					return err
+				})
+			})
+			if err != nil {
 				return nil, err
 			}
 			if a.many == nil {
@@ -1096,7 +1216,11 @@ func (a *arg) Compile() (stream.Stage, error) {
 	if len(a.step.Children) == 0 {
 		return nil, op.ErrNoSteps
 	}
-	body, err := a.c.steps(a.step.Children)
+	var body stream.Stage
+	err := a.c.within(a.step, func() (err error) {
+		body, err = a.c.steps(a.step.Children)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

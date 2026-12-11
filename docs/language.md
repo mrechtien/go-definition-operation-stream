@@ -41,6 +41,27 @@ sum
   (`exec`, `http`); `defops ops` lists them all.
 - **Indentation:** operations indented below an operation form a sub-chain of
   it. See [Sub-chains and ctx](#sub-chains-and-ctx).
+- **Comments that describe:** the `#` lines right above a step, a
+  declaration under `ops:` or a constant under `def:`, with no blank line in
+  between, say what it is for. When a step fails, the message says it too,
+  with what is above the nearest block around the step that has a comment:
+  a step with a sub-chain, `peek`, `switch`, a `case`, `sidechain`,
+  `fanout`, `parallel`, or the declaration of the operation it is in.
+
+  ```
+  # rotate the old backups
+  peek
+      # move .1 to .2
+      exec: mv "$it.1" "$it.2"
+  ```
+
+  fails as `line 4: exec: command "mv …": exit status 1 (# move .1 to .2;
+  in line 2: # rotate the old backups)`. A comment line that is a step
+  commented out (`# map: it`, `# count`, `# - x`, `# ops.copy`) is not part
+  of a description, so a description does not start with an operation's
+  name and a colon: `# sort: newest first` reads as a step. The editor shows
+  the comment above a declared operation when it completes `ops.`, and for a
+  constant, `defops run` and `defops cli` show it when a value is missing.
 
 ### What an operation takes
 

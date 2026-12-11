@@ -452,3 +452,22 @@ func TestRequiredConsts(t *testing.T) {
 		}
 	}
 }
+
+func TestStepDocs(t *testing.T) {
+	doc, err := Parse("ops:\n    # copy\n    # a file\n    copy: f\n        # run it\n        exec: cp\n# the numbers\nvalues: 1\n\n# far\n\nmap: it\n# a list\nmap: [\n    # inside\n    1,\n]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Operations[0].Doc; !reflect.DeepEqual(got, []string{"copy", "a file"}) {
+		t.Errorf("operation: %q", got)
+	}
+	if got := doc.Operations[0].Steps[0].Doc; !reflect.DeepEqual(got, []string{"run it"}) {
+		t.Errorf("its step: %q", got)
+	}
+	want := [][]string{{"the numbers"}, nil, {"a list"}}
+	for i, s := range doc.Steps {
+		if !reflect.DeepEqual(s.Doc, want[i]) {
+			t.Errorf("step %d (%s): %q, want %q", i, s.Op, s.Doc, want[i])
+		}
+	}
+}
