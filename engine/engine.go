@@ -87,7 +87,9 @@ type Program struct {
 	consts    []constant
 	lookupEnv func(string) (string, bool)
 	// dir is the folder expressions read relative paths against
-	dir   string
+	dir string
+	// args are the arguments after -- on the command line, for $@
+	args  []string
 	chain stream.Stage
 	log   *slog.Logger
 	// Notes point out what may not be meant, such as a sidechain that may
@@ -229,7 +231,7 @@ func (e *Engine) Compile(doc *spec.Document) (_ *Program, err error) {
 		return nil, err
 	}
 	log.Info("compiled", "took", time.Since(began).Round(time.Microsecond), "notes", len(c.notes))
-	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, dir: e.env.Dir, chain: chain, log: log, Notes: c.notes}, nil
+	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, dir: e.env.Dir, args: e.env.Args, chain: chain, log: log, Notes: c.notes}, nil
 }
 
 // Stream returns the output of the document's chain. overrides replace
@@ -436,6 +438,13 @@ func (p *Program) constValue(ctx context.Context, c constant, above map[string]a
 		}
 		return nil, fmt.Errorf("%s: def: %s: %w", spec.At(c.File, c.Line), c.Name, err)
 	}
+	if c.Value == spec.ArgsRef {
+		args := make([]any, len(p.args))
+		for i, a := range p.args {
+			args[i] = a
+		}
+		return args, nil
+	}
 	if strings.HasPrefix(c.Value, "$") {
 		ref, err := spec.ParseEnvRef(c.Value)
 		if err != nil {
@@ -479,7 +488,19 @@ func envKind(ref spec.EnvRef) (any, error) {
 	return eval.ParseLiteral(ref.Default)
 }
 
-// Override reads the text of a -def override, name=text, the way the
+// ArgsConst returns the name of the constant that takes the arguments
+// after -- on the command line, declared as $@, or "" if there is none.
+func (p *Program) ArgsConst() string {
+	for _, c := range p.consts {
+		if c.Value == spec.ArgsRef {
+			return c.Name
+		}
+	}
+	return ""
+}
+
+// Override reads the text of an override, name=text (after the file or
+// with -def on the command line), the way the
 // constant it overrides takes it: a constant declared as a string takes
 // the text as written (in quotes or not); any other, a literal of its kind
 // (one worked out when the run starts, any literal).
@@ -491,6 +512,8 @@ func (p *Program) Override(name, text string) (any, error) {
 		var like any
 		switch {
 		case c.stage != nil || c.Expr:
+		case c.Value == spec.ArgsRef:
+			like = []any{}
 		case strings.HasPrefix(c.Value, "$"):
 			ref, err := spec.ParseEnvRef(c.Value)
 			if err == nil {
@@ -514,7 +537,7 @@ func (p *Program) Override(name, text string) (any, error) {
 		}
 		v, err := eval.FromText(like, text)
 		if err != nil {
-			return nil, fmt.Errorf("-def %s: %w", name, err)
+			return nil, fmt.Errorf("%s=%s: %w", name, text, err)
 		}
 		return v, nil
 	}

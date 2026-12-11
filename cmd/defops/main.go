@@ -1,8 +1,8 @@
 // Command defops runs DefOpS (definition operation streams): chains of operations, shell
 // commands among them, described in .dos files.
 //
-//	defops run   <file> [-def name=value ...] [-v | -debug]
-//	defops cli   <file> [-def name=value ...] [-v | -debug]
+//	defops run   <file> [name=value ...] [-v | -debug] [-- args ...]
+//	defops cli   <file> [name=value ...] [-v | -debug] [-- args ...]
 //	defops check <file> [-v | -debug]
 //	defops edit  [file]
 //	defops ops [-md]
@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -29,14 +30,18 @@ import (
 )
 
 const usage = `usage:
-  defops run   <file> [-def name=value ...]   run the file's chain; prompts take their defaults
-  defops cli   <file> [-def name=value ...]   run it and ask the prompts on the terminal
+  defops run   <file> [name=value ...]        run the file's chain; prompts take their defaults
+  defops cli   <file> [name=value ...]        run it and ask the prompts on the terminal
   defops check <file>                         validate a file without running it
   defops edit  [file]                         edit a chain in a full-screen editor,
                                            with completion and live previews
   defops ops [-md]                            list the builtin operations;
                                            -md as the Markdown of docs/operations.md
   defops help                                 show this
+
+name=value overrides a constant from def: for the run (-def name=value
+does the same). Arguments after -- go to the constant declared as
+name=$@, as a list: defops run backup.dos src=/home/ -- --dry-run
 
 run, cli and check log warnings to stderr; -v adds the phases of loading
 and running, -debug the details of each step and every item it emits.
@@ -144,12 +149,26 @@ func checkCmd(args []string, stdout, stderr io.Writer) error {
 }
 
 // oneFile parses args with fs, flags before and after the file, and
-// returns the file.
+// returns the file, which comes alone.
 func oneFile(fs *flag.FlagSet, args []string) (string, error) {
+	path, overrides, rest, err := fileAndArgs(fs, args)
+	if err == nil && (len(overrides) > 0 || rest != nil) {
+		err = errors.New("expected exactly one file\n" + usage)
+	}
+	return path, err
+}
+
+// fileAndArgs parses args with fs, flags before and after the file, and
+// returns the file, the name=value overrides after it, and the arguments
+// after --, nil if there is no --.
+func fileAndArgs(fs *flag.FlagSet, args []string) (path string, overrides, rest []string, err error) {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, rest = args[:i], append([]string{}, args[i+1:]...)
+	}
 	var positional []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
-			return "", err
+			return "", nil, nil, err
 		}
 		if fs.NArg() == 0 {
 			break
@@ -157,10 +176,18 @@ func oneFile(fs *flag.FlagSet, args []string) (string, error) {
 		positional = append(positional, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(positional) != 1 {
-		return "", errors.New("expected exactly one file\n" + usage)
+	if len(positional) == 0 {
+		return "", nil, nil, errors.New("expected a file\n" + usage)
 	}
-	return positional[0], nil
+	for _, a := range positional[1:] {
+		if !strings.Contains(a, "=") {
+			return "", nil, nil, fmt.Errorf("after the file, expected name=value to override a constant, got %q: one file at a time", a)
+		}
+		if _, _, err := eval.ParseOverride(a); err != nil {
+			return "", nil, nil, fmt.Errorf("%s: %w", a, err)
+		}
+	}
+	return positional[0], positional[1:], rest, nil
 }
 
 // runCmd runs a file. With a terminal, its prompts ask there (defops cli);
@@ -169,17 +196,22 @@ func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *termina
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	vars := varFlags{}
-	fs.Var(vars, "def", "override a constant from def:, name=value (repeatable)")
+	fs.Var(vars, "def", "override a constant from def:, name=value (repeatable); the same as name=value after the file")
 	logger := logFlags(fs, stderr)
-	path, err := oneFile(fs, args)
+	path, overrides, rest, err := fileAndArgs(fs, args)
 	if err != nil {
 		return err
+	}
+	for _, o := range overrides {
+		if err := vars.Set(o); err != nil {
+			return err
+		}
 	}
 	log, err := logger()
 	if err != nil {
 		return err
 	}
-	env := op.Env{Stdin: piped(stdin), Stdout: stdout, Stderr: stderr, Log: log}
+	env := op.Env{Stdin: piped(stdin), Stdout: stdout, Stderr: stderr, Log: log, Args: rest}
 	if t != nil {
 		env.Prompts, env.Ask = op.PromptAsk, t.ask
 	}
@@ -188,13 +220,16 @@ func runCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, t *termina
 		return err
 	}
 	logNotes(log, path, p.Notes)
-	overrides := map[string]any{}
+	if len(rest) > 0 && p.ArgsConst() == "" {
+		return fmt.Errorf("%s: no constant takes the arguments after --: declare one under def: as name=$@", path)
+	}
+	values := map[string]any{}
 	for name, text := range vars {
-		if overrides[name], err = p.Override(name, text); err != nil {
+		if values[name], err = p.Override(name, text); err != nil {
 			return err
 		}
 	}
-	s, err := p.Stream(overrides)
+	s, err := p.Stream(values)
 	if err != nil {
 		return err
 	}

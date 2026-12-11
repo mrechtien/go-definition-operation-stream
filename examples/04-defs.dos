@@ -2,7 +2,7 @@
 # Reusable operations, declared with ops:.
 #
 #   defops run examples/04-defs.dos
-#   defops run examples/04-defs.dos -def size=5
+#   defops run examples/04-defs.dos size=5
 #
 
 def:

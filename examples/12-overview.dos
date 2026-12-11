@@ -2,7 +2,7 @@
 # The three sections at a glance, as in the README.
 #
 #   defops run examples/12-overview.dos
-#   defops run examples/12-overview.dos -def greeting=hi
+#   defops run examples/12-overview.dos greeting=hi
 #
 
 # other files: their constants and operations become this file's

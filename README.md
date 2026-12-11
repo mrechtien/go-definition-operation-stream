@@ -37,8 +37,8 @@ bin/defops edit                       # write a chain with completion and live p
 
 | Command | Does |
 |---|---|
-| `defops run <file> [-def name=value ...]` | run the file's chain; `-def` overrides a constant. Prompts take their defaults |
-| `defops cli <file> [-def name=value ...]` | run it, and ask the prompts on the terminal |
+| `defops run <file> [name=value ...] [-- args ...]` | run the file's chain; `name=value` overrides a constant, and the args after `--` go to the constant declared as `$@`. Prompts take their defaults |
+| `defops cli <file> [name=value ...] [-- args ...]` | run it, and ask the prompts on the terminal |
 | `defops check <file>` | check the file without running anything |
 | `defops edit [file]` | edit in a full-screen editor, with completion and a live preview |
 | `defops ops` | list the builtin operations and what they take |
@@ -150,7 +150,7 @@ map: join(it, def.separator)
 ```
 $ defops run examples/12-overview.dos
 <hello, ada!>, <hello, linus!>
-$ defops run examples/12-overview.dos -def greeting=hi
+$ defops run examples/12-overview.dos greeting=hi
 <hi, ada!>, <hi, linus!>
 ```
 
@@ -158,7 +158,7 @@ $ defops run examples/12-overview.dos -def greeting=hi
   chain gets its operation `wrap` and its constant `separator`. An included
   file's own chain does not run.
 - **`def:`** declares `greeting`. Every step reads it as `def.greeting`, the
-  body of `greet` included, and `-def greeting=hi` overrides it for a run.
+  body of `greet` included, and `greeting=hi` overrides it for a run.
   A constant's value can be a literal, an expression of the constants above
   it, or an operation line, such as `token=exec: cat token.txt`.
 - **`ops:`** declares `greet` with one param, `mark`, whose default is `"."`.
@@ -183,7 +183,7 @@ Five kinds of data are in play while a chain runs:
 | `it` | the current item | from one step to the next | the step working on it | `map`, which hands a new item on |
 | a sidechain's name | a value bound to the item, next to `it` | with the item, from the sidechain to the end of its level | the steps after the sidechain, and the chains below them | nothing; the next aggregation ends it |
 | `ctx.<name>` | named values of a chain level | one `ctx` per chain level and run | every step of that level | `set` |
-| `def.<name>` | a constant | worked out once, when a run starts | every step, in every file | nothing; `-def` overrides it for a run |
+| `def.<name>` | a constant | worked out once, when a run starts | every step, in every file | nothing; `name=value` after the file overrides it for a run |
 | a param | a setting of a declared operation | one call, for one item | the operation's body only | nothing: it is read-only |
 
 - **Down the chain:** each step takes the items of the step above and hands

@@ -3,7 +3,7 @@
 # this file (or absolute); an included file's own chain does not run.
 #
 #   defops run examples/10-includes.dos
-#   defops run examples/10-includes.dos -def separator=" / "
+#   defops run examples/10-includes.dos separator=" / "
 #
 
 inc:

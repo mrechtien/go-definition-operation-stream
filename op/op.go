@@ -373,6 +373,9 @@ type Env struct {
 	// document: its phases at info level, details and the items each step
 	// emits at debug level. nil logs nothing.
 	Log *slog.Logger
+	// Args are the arguments after -- on the command line, which a
+	// constant declared as $@ takes.
+	Args []string
 	// Dir is the working directory for commands and relative file paths.
 	Dir string
 	// Shell runs commands, e.g. []string{"sh", "-c"}.

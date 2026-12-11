@@ -7,7 +7,7 @@
 
 def:
     base="http://hostname"
-    # a switch to make it complicated, -def switch=5 sets it
+    # a switch to make it complicated, switch=5 sets it
     switch=0
 
 # a shell line in one line: curl and jq as they are

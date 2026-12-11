@@ -3,7 +3,7 @@
 # Needs network access to jsonplaceholder.typicode.com.
 #
 #   defops run examples/11-http.dos
-#   defops run examples/11-http.dos -def users=5
+#   defops run examples/11-http.dos users=5
 #
 
 def:

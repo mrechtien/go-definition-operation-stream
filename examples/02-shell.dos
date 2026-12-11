@@ -2,7 +2,7 @@
 # Shell commands as sources and mappers.
 #
 #   defops run examples/02-shell.dos
-#   defops run examples/02-shell.dos -def text="to be or not to be"
+#   defops run examples/02-shell.dos text="to be or not to be"
 #
 
 def:

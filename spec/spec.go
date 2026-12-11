@@ -196,6 +196,10 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // reservedWords are values, never operation names.
 var reservedWords = map[string]bool{"true": true, "false": true}
 
+// ArgsRef is the value of a constant that takes the arguments after -- on
+// the command line, as a list of strings: extra=$@.
+const ArgsRef = "$@"
+
 // EnvRef is a constant read from an environment variable: $NAME, ${NAME},
 // or ${NAME:<default>}.
 type EnvRef struct {
@@ -282,6 +286,8 @@ func constValue(name, value string, line int, block *string) (Const, error) {
 		if _, err := eval.JSON(value); err == nil {
 			return k, nil
 		}
+	case value == ArgsRef:
+		return k, nil
 	case strings.HasPrefix(value, "$"):
 		if _, err := ParseEnvRef(value); err != nil {
 			return Const{}, fmt.Errorf("line %d: def: %s: %w", line, name, err)

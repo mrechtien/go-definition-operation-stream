@@ -79,6 +79,57 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// TestArgs checks the overrides written after the file, name=value, and
+// the arguments after --, which the constant declared as $@ takes.
+func TestArgs(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "args.dos")
+	src := "def:\n    text=\"hello\"\n    n=2\n    extra=$@\nvalues: 1\nmap: [def.text, def.n, def.extra]\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{file}, `["hello",2,[]]`},
+		{[]string{file, "text=a b", "n=5"}, `["a b",5,[]]`},
+		{[]string{file, "text=x=y"}, `["x=y",2,[]]`},
+		{[]string{"-def", "n=3", file, "text=z"}, `["z",3,[]]`},
+		{[]string{file, "n=3", "-v=false", "text=z"}, `["z",3,[]]`},
+		{[]string{file, "--", "--dry-run", "a b", "n=9"}, `["hello",2,["--dry-run","a b","n=9"]]`},
+		{[]string{file, "n=4", "--"}, `["hello",4,[]]`},
+		{[]string{file, `extra=["x"]`}, `["hello",2,["x"]]`},
+	}
+	for _, c := range cases {
+		got, err := defops(t, append([]string{"run"}, c.args...)...)
+		if err != nil || got != c.want {
+			t.Errorf("defops run %s:\n got %q, %v\nwant %q", strings.Join(c.args, " "), got, err, c.want)
+		}
+	}
+
+	plain := filepath.Join(t.TempDir(), "plain.dos")
+	if err := os.WriteFile(plain, []byte("values: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"run", file, "other.dos"}, `after the file, expected name=value to override a constant, got "other.dos"`},
+		{[]string{"run", file, "1x=2"}, `1x=2: invalid name "1x"`},
+		{[]string{"run", file, "nope=1"}, `unknown constant "nope"`},
+		{[]string{"run", file, "n=abc"}, "n=abc: abc is not a value"},
+		{[]string{"run", plain, "--", "x"}, "no constant takes the arguments after --: declare one under def: as name=$@"},
+		{[]string{"check", file, "n=1"}, "expected exactly one file"},
+		{[]string{"run", "--", "x"}, "expected a file"},
+	} {
+		_, err := defops(t, c.args...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("defops %s: got %v, want %q", strings.Join(c.args, " "), err, c.want)
+		}
+	}
+}
+
 // TestOperationsDoc keeps docs/operations.md in step with the operations'
 // definitions: make docs writes it.
 func TestOperationsDoc(t *testing.T) {

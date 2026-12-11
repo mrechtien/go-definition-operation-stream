@@ -9,7 +9,7 @@
 # The hosts are made up: defops check validates the file, it does not run.
 #
 #   defops check examples/sketches/cleanup-previews.dos
-#   defops cli examples/sketches/cleanup-previews.dos -def dry=false
+#   defops cli examples/sketches/cleanup-previews.dos dry=false
 #
 # defops cli asks before each removal; defops run takes the prompt's default, no,
 # so it removes nothing.
@@ -28,7 +28,7 @@ def:
     chat="https://chat.example.com/hooks/ops"
     maxAge="72h"
     protected=["main", "develop"]
-    # a dry run only tells what it would do: -def dry=false removes
+    # a dry run only tells what it would do: dry=false removes
     dry=true
     # the branches of the open pull requests, fetched when a run starts
     prs=ops.gitList: path = "/pulls"; query = {state: "open"}

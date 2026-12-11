@@ -11,7 +11,7 @@ operations fold them into one result. Shell commands are operations like any oth
 
 ```sh
 go run ./cmd/defops run examples/01-basics.dos
-go run ./cmd/defops run examples/02-shell.dos -def text="a b a"
+go run ./cmd/defops run examples/02-shell.dos text="a b a"
 go run ./cmd/defops cli examples/sketches/cleanup-previews.dos   # run, and ask the prompts on the terminal
 go run ./cmd/defops check examples/05-curl-json.dos   # validate only
 go run ./cmd/defops edit                              # build a chain in a full-screen editor
@@ -304,6 +304,7 @@ ops:
   | `def.n * 2`, `"{{def.host}}:{{def.port}}"`, `{url: def.api, n: def.n}` | an expression, worked out when the run starts with the constants above it (`it` and `ctx` are empty) |
   | `$NAME`, `${NAME}` | the environment variable `NAME` when the run starts, as a string; an unset one is an error |
   | `${NAME:<default>}` | the same, with a default for when `NAME` is unset or empty: a literal, `${PORT:8080}`, `${HOST:"localhost"}`, `${TAGS:["a", "b"]}`. The default gives the variable's kind: with `${PORT:8080}`, `PORT` must be a number. Unlike the shell's `${NAME:-default}`, no `-`: a negative number goes after a blank, `${OFFSET: -1}` |
+  | `$@` | the arguments after `--` on the command line, a list of strings, `[]` without any: `defops run backup.dos -- --dry-run -v` gives `["--dry-run", "-v"]` |
   | `exec: date +%Y`, `map: def.n * 2`, `ops.load` | an operation line, which works out the value when the run starts: its one item, or a list of all its items; none is an error |
   | `fromYAML: '''`, `fromJSON: '''`, `exec: '''` | an operation line that opens a `'''` value: the lines below it, up to `'''`, are its text. This is how multi-line YAML, JSON or a script goes into a constant |
 
@@ -312,13 +313,18 @@ ops:
   bare word is neither: a string is written in quotes. Constants are worked out in the order they
   are declared, so an operation line reads the constants above it, not those
   below. A command there has effects like any other: previews ask first.
-  `defops run -def name=value` overrides a constant (its operation line then
-  does not run), and only declared names can be overridden. The value takes
+  `defops run <file> name=value` overrides a constant (its operation line
+  then does not run), and only declared names can be overridden. Each
+  `name=value` after the file is one override, as many as needed;
+  `-def name=value` does the same, before or after the file. The value takes
   the kind of the constant: for one declared as a `"string"` (or a `$NAME`
   without a default of another kind), the text as written, so quotes are
-  optional and `-def version=1.10` stays the text `1.10`; for any other, a
-  literal of its kind, so `-def size=abc` is an error when `size=2` is
-  declared. Steps read a constant as `def.<name>` (in a shell line,
+  optional and `version=1.10` stays the text `1.10`; for any other, a
+  literal of its kind, so `size=abc` is an error when `size=2` is
+  declared, and a list is written as JSON: `hosts='["a", "b"]'`. Arguments
+  after `--` go to the constant declared as `$@`, each one an element, so
+  a command gets them as they were typed (`exec` with `- args = def.extra`);
+  with no such constant, they are an error. Steps read a constant as `def.<name>` (in a shell line,
   `$def_<name>`), everywhere: in the chain, in sub-chains and in declared
   operations.
   Constants are read-only, and they are not in `ctx`.
@@ -649,8 +655,8 @@ one `- path` per line indented below it.
 - **Paths** are relative to the file that names them, or absolute (`~/` is
   the home directory).
 - **What comes in:** the file's `def:` constants and `ops:` operations, used
-  like the document's own: `def.<name>`, `ops.<name>`, `-def name=value` to
-  override one. A file's own chain does not run when it is included, so a
+  like the document's own: `def.<name>`, `ops.<name>`, `name=value` after
+  the file to override one. A file's own chain does not run when it is included, so a
   library can keep a chain that shows what it offers when it runs on its
   own.
 - **Nested:** an included file can include others, relative to itself. Each
@@ -1111,7 +1117,7 @@ line is a level, a message and its details as `name=value`:
 | Level | Turned on by | Logs |
 |---|---|---|
 | warn | always | notes on steps that may not be meant, e.g. a sidechain that may give several values per item |
-| info | `-v`, or `DEFOPS_LOG=info` | each phase: `load`, `parse`, `parsed`, `include`, `compile`, `compiled`, `constants`, `run` (one per repeat), `repeat`, and at the end `finish` or `fail`; a constant that takes its `${NAME:default}` (`default`, with why: the variable is not set or empty) or a `-def` value (`override`) |
+| info | `-v`, or `DEFOPS_LOG=info` | each phase: `load`, `parse`, `parsed`, `include`, `compile`, `compiled`, `constants`, `run` (one per repeat), `repeat`, and at the end `finish` or `fail`; a constant that takes its `${NAME:default}` (`default`, with why: the variable is not set or empty) or a `name=value` from the command line (`override`) |
 | debug | `-debug`, or `DEFOPS_LOG=debug` | also the declarations and steps as parsed, each constant's value, and every item each step emits, with the names bound to it and the ctx names that step changed; lines start with the time since defops started |
 
 ```
