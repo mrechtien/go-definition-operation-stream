@@ -285,6 +285,15 @@ func (h *highlighter) arg(opName, text string, at int, inline bool) {
 		h.paramList(text, at, false) // a param, on a - line
 		return
 	}
+	if d.Wraps && inline {
+		// an operation line, whose - lines follow
+		if line, _, isOp, _ := spec.OperationValue(text, 0); isOp {
+			lead := len(text) - len(strings.TrimLeft(text, " "))
+			h.lastOp = line.Op
+			h.operationLine(strings.TrimSpace(text), at+lead)
+		}
+		return
+	}
 	if d.Binds {
 		// the name, read like it after it
 		name := strings.TrimSpace(text)

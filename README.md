@@ -79,8 +79,7 @@ any order. The same shape as a chain:
 ```
 range: 1..10
 map: it * it
-peek
-    exec: echo "$it" >> squares.log
+peek: exec: echo "$it" >> squares.log
 filter: it % 2 == 0
 sum
 ```
@@ -204,7 +203,8 @@ Five kinds of data are in play while a chain runs:
   environment variables (see below). Its output becomes the next item.
 - **Aside, with peek:** the lines indented below `peek` run per item like a
   sub-chain, but what they emit is dropped: the item itself passes on
-  unchanged, so `exec` or `http` there only act.
+  unchanged, so `exec` or `http` there only act. One step can go on its
+  line: `peek: exec: echo "$it" >> seen.log`.
 - **Aside, with sidechain:** `sidechain: size` runs the lines indented
   below it per item too, and keeps what they emit under the name `size`,
   next to `it`. Inside, what flows is `size`, and `it` stays the item. If

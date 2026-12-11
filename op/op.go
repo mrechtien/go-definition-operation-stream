@@ -134,6 +134,12 @@ type Def struct {
 	// item sidechain received, with the name bound to what they emitted.
 	// The steps after it read the name. Binds implies Nested.
 	Binds bool
+	// Wraps is set for peek: it takes an operation line after its colon,
+	// as the one step of its body. `peek: exec: mkdir x` is peek with
+	// `exec: mkdir x` indented below it; the `- ` lines, block value and
+	// indented steps written for the line are that step's. Wraps implies
+	// Nested.
+	Wraps bool
 	// Many, if set, reports whether a use of the operation may emit several
 	// items for one it receives, such as lines or flatten (op.Always). A
 	// sidechain whose steps include one is noted: it may turn one item into

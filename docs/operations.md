@@ -204,11 +204,11 @@ Takes values: literals or constants (def.\<name>), split at ;.
 
 ### peek
 
-`peek`
+`peek: [<operation line>]`
 
-Run the steps indented below it per item, for their effects (exec, http, print, ...): what they emit is dropped, and the item passes on unchanged once they are done.
+Run the steps indented below it per item, or the one operation line after its colon, for their effects (exec, http, print, ...): what they emit is dropped, and the item passes on unchanged once they are done.
 
-Takes the steps indented below it.
+Takes values: literals or constants (def.\<name>), split at ;; takes the steps indented below it.
 
 ### print
 

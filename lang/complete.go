@@ -250,6 +250,9 @@ func (c completer) input(name, text string) Completion {
 		return Completion{Hint: fmt.Sprintf("%q is not an operation", name)}
 	}
 	hint := usageHint(d)
+	if d.Wraps {
+		return c.wrapped(name, text)
+	}
 	switch d.Input {
 	case op.Named:
 		return c.named(name, d.Params, text)
@@ -278,6 +281,19 @@ func (c completer) input(name, text string) Completion {
 		return Completion{Hint: name + " takes no values"}
 	}
 	return Completion{Hint: hint + `; literal values, not expressions: "strings", numbers, true/false, JSON, separated by ; (compute values with map)`}
+}
+
+// wrapped completes what follows the colon of peek: an operation line,
+// completed like one in the chain, or nothing, with the steps indented
+// below it.
+func (c completer) wrapped(name, text string) Completion {
+	sub := c
+	sub.indent = max(c.indent, 1) // no keywords: the line is a step
+	out := sub.line(text)
+	if out.Hint == "" || strings.Contains(out.Hint, "is not an operation") {
+		out.Hint = fmt.Sprintf("%s: <operation line>, run per item for its effects, such as %s: exec: mkdir -p out; or nothing after the colon, and the steps indented below it", name, name)
+	}
+	return out
 }
 
 // expression completes the names of an expression: it, ctx and defs, the
@@ -627,12 +643,27 @@ func (s *Session) lastOperation() (string, bool) {
 			continue
 		}
 		name, _, _ := strings.Cut(t, ":")
-		name = strings.TrimSpace(name)
-		if spec.ValidOperation(name) {
-			return name, true
+		if spec.ValidOperation(strings.TrimSpace(name)) {
+			return lineOperation(s.reg, t), true
 		}
 	}
 	return "", false
+}
+
+// LineOperation returns the operation that the `- ` lines below an
+// operation line belong to: its own, or for peek: <operation line>, that
+// line's.
+func (s *Session) LineOperation(line string) string { return lineOperation(s.reg, line) }
+
+func lineOperation(reg *op.Registry, line string) string {
+	name, rest, _ := strings.Cut(strings.TrimSpace(line), ":")
+	name = strings.TrimSpace(name)
+	if d, ok := reg.Lookup(name); ok && d.Wraps {
+		if _, _, isOp, _ := spec.OperationValue(rest, 0); isOp {
+			return lineOperation(reg, rest)
+		}
+	}
+	return name
 }
 
 func setNames(st spec.Step) []string {

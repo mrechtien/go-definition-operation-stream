@@ -84,7 +84,9 @@ Values come in three forms:
    an operation's only value, or one of the `- ` values. The content's common
    indentation is removed; `#` and `-` lines inside are content, and so are
    double quotes, so JSON can be written as it is. In data (`values`), a
-   block is a string, the text as written.
+   block is a string, the text as written. In `peek: exec: '''`, the block
+   is the value of the operation line after `peek:` (see
+   [Operations](#operations)).
 
    ```
    exec: '''
@@ -732,6 +734,26 @@ peek
 map: it * 10
 ```
 
+One step fits on `peek`'s own line: `peek: <operation line>` is `peek` with
+that line indented below it, alone. What is written for the line belongs to
+its operation: the `- ` lines below it, a `'''` value opened at its end, and
+the steps indented below it, which run as that step's sub-chain:
+
+```
+peek: exec: curl -sf -X POST "$def_api/audit" -d "$it"
+peek: exec: mkdir -p "$1"
+    - args = [def.dir]
+peek: exec: '''
+    echo "$it" >> seen.log
+    '''
+peek: http: url = def.api + "/items"
+    print: "sent {{it}}"
+```
+
+The last one prints what `http` returns, inside the `peek`; the item after
+it is still the one before it. Several steps go below `peek`, the block
+form, as before.
+
 - **Per item:** the steps below `peek` run for each item, like a sub-chain:
   they see `it`, a copy of `ctx` and, in a declared operation, its params.
 - **Nothing comes back:** what they emit is dropped, and what they `set`
@@ -739,8 +761,9 @@ map: it * 10
   order of effects follows the items.
 - **Errors count:** an error in the steps below `peek` stops the run, like
   anywhere else.
-- `peek` takes no values and needs steps indented below it; the editor keeps
-  it as a draft until they are there.
+- `peek` takes no other values: an operation line after its colon, or
+  steps indented below it. Without either, the editor keeps it as a draft
+  until they are there.
 - To keep what the steps return, under a name next to `it`, use
   `sidechain` (see [Sidechains](#sidechains)).
 

@@ -623,8 +623,15 @@ func (c *compiler) isDef(name string) bool {
 	return ok
 }
 
+// errNoLineBlock is the error for a block value opened by an operation line
+// after the colon of an operation that takes none there.
+var errNoLineBlock = errors.New("takes no operation line after its colon (only peek does): a ''' value goes right after the colon")
+
 func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 	if called, ok := spec.CalledDef(s.Op); ok {
+		if s.Block && s.Inline != "" {
+			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: errNoLineBlock}
+		}
 		d, declared := c.defs[called]
 		if !declared {
 			// checkDefs reports it, once the rest of the document compiled
@@ -641,6 +648,14 @@ func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 			err = fmt.Errorf("unknown operation: an operation declared with ops: is called as %s%s", spec.DefCall, s.Op)
 		}
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
+	}
+	if def.Wraps && s.Inline != "" {
+		if s, err = wrapped(s); err != nil {
+			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
+		}
+	}
+	if s.Block && s.Inline != "" {
+		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: errNoLineBlock}
 	}
 	if s.ValueLines() > 0 {
 		if err := def.ValueLinesError(); err != nil {
@@ -699,6 +714,9 @@ func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 		se := &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: pending.Err}
 		c.incomplete = append(c.incomplete, se)
 		return stream.Fail(se), def.Nested, nil
+	}
+	if se, ok := errors.AsType[*StepError](err); ok && se.Line == s.Line && se.File == s.File {
+		return nil, false, se // the line after its colon, as in peek: map: x
 	}
 	if err != nil {
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
@@ -837,6 +855,23 @@ func elementsOf(s spec.Step, input op.Input) ([]string, error) {
 		out = []string{s.Inline}
 	}
 	return append(out, s.Values...), nil
+}
+
+// wrapped is the step a short form such as `peek: exec: mkdir x` stands
+// for: the operation, with the line after its colon as the one step of its
+// body (op.Def.Wraps). That step takes the values, block value and
+// indented steps written for the line.
+func wrapped(s spec.Step) (spec.Step, error) {
+	line, _, isOp, err := spec.OperationValue(s.Inline, s.Line)
+	if !isOp {
+		return s, fmt.Errorf("expects an operation line after its colon, such as %s: exec: mkdir -p out, or the steps indented below it; got %q", s.Op, s.Inline)
+	}
+	if err != nil {
+		return s, err
+	}
+	line.File, line.Indent = s.File, s.Indent+1
+	line.Block, line.Values, line.TextValues, line.Children = s.Block, s.Values, s.TextValues, s.Children
+	return spec.Step{Op: s.Op, Line: s.Line, File: s.File, Indent: s.Indent, Children: []spec.Step{line}}, nil
 }
 
 // lineParams splits the values of an operation that takes its text after

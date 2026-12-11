@@ -129,3 +129,28 @@ func TestHighlightExecParams(t *testing.T) {
 		}
 	}
 }
+
+func TestHighlightPeekLine(t *testing.T) {
+	lines := []string{
+		`peek: exec: rsync "$@" $it`,
+		`    - ok = [0, 24]`,
+		`peek: exec: '''`,
+		`    echo $it`,
+		`    '''`,
+		`peek: map: it`,
+	}
+	want := []string{
+		`[op peek][p :] [op exec][p :] rsync "$@" [it $it]`,
+		`    [p -] [param ok] [p =] [p [][lit 0][p ,] [lit 24][p ]]`,
+		`[op peek][p :] [op exec][p :] [p ''']`,
+		`    [str echo $it]`,
+		`    [p ''']`,
+		`[op peek][p :] [op map][p :] [it it]`,
+	}
+	got := lang.Highlight(ops.Registry(), lines)
+	for i, l := range lines {
+		if m := marked(l, got[i]); m != want[i] {
+			t.Errorf("line %d:\n got %s\nwant %s", i+1, m, want[i])
+		}
+	}
+}

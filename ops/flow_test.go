@@ -185,7 +185,7 @@ func TestPeek(t *testing.T) {
 
 	errs := map[string]string{
 		"no body":          "values: 1\npeek\nmap: it",
-		"no values":        "values: 1\npeek: x\n    print",
+		"no values":        "values: 1\npeek: '''\n    x\n    '''\n    print",
 		"error in body":    "values: 1\npeek\n    map: nope",
 		"error at runtime": "values: 1\npeek\n    exec: exit 3\nmap: it",
 	}
@@ -199,6 +199,53 @@ func TestPeek(t *testing.T) {
 		_, err := run(t, ops.Registry(), src, nil)
 		if err == nil || !strings.Contains(err.Error(), want[name]) {
 			t.Errorf("%s: got %v, want %q", name, err, want[name])
+		}
+	}
+}
+
+func TestPeekShortForm(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	q := "'''"
+	cases := []struct{ name, src, want, wrote string }{
+		{"the item passes on", "values: 1; 2\npeek: map: \"dropped\"\nmap: it * 10", "10|20", ""},
+		{"a filter drops nothing", "values: 1; 2; 3\npeek: filter: false\ncount", "3", ""},
+		{"exec", "values: \"a\"; \"b\"\npeek: exec: echo \"$it\" >> '" + log + "'\nmap: it", "a|b", "a\nb"},
+		{"exec params on - lines", "values: \"a\"\npeek: exec: printf '%s|%s' \"$1\" \"$2\" > '" + log + "'\n    - args = [it, it + \"!\"]\nmap: it", "a", "a|a!"},
+		{"a block value", "values: \"a\"\npeek: exec: " + q + "\n    printf '%s,' \"$it\" > '" + log + "'\n    printf '%s' \"$1\" >> '" + log + "'\n    " + q + "\n    - args = [\"x\"]\nmap: it", "a", "a,x"},
+		{"indented steps are the line's sub-chain", "values: 1\npeek: values: 2; 3\n    exec: echo \"$it\" >> '" + log + "'\nmap: it", "1", "2\n3"},
+		{"a declared operation", "ops:\n    f: p\n        exec: echo \"$p\" > '" + log + "'\nvalues: 1\npeek: ops.f: p = it + 1\nmap: it", "1", "2"},
+		{"peek of peek", "values: 1\npeek: peek: map: 5\nmap: it", "1", ""},
+		{"inside a sidechain", "values: 1\nsidechain: n\n    peek: exec: echo \"$n\" > '" + log + "'\n    map: n + 1\nmap: n", "2", "1"},
+	}
+	for _, c := range cases {
+		os.Remove(log)
+		got, err := run(t, ops.Registry(), c.src, nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %q, %v; want %q", c.name, got, err, c.want)
+			continue
+		}
+		if c.wrote != "" {
+			if wrote := runs(t, log); wrote != c.wrote {
+				t.Errorf("%s: wrote %q, want %q", c.name, wrote, c.wrote)
+			}
+		}
+	}
+
+	errs := []struct{ name, src, want string }{
+		{"not an operation line", "values: 1\npeek: 3", `line 2: peek: expects an operation line after its colon`},
+		{"an unknown operation", "values: 1\npeek: nope: 1", "line 2: nope: unknown operation"},
+		{"an error of the line", "values: 1\npeek: map: nope", `line 2: map: "nope": unknown name`},
+		{"a block value of its own", "values: 1\npeek: " + q + "\n    x\n    " + q, "takes no values"},
+		{"- lines of the block form", "values: 1\npeek\n    - x\n    print", "takes no values"},
+		{"an operation line's block elsewhere", "values: 1\nmap: exec: " + q + "\n    echo\n    " + q, "takes no operation line after its colon (only peek does)"},
+		{"a param of the line", "values: 1\npeek: exec: true\n    - nope = 1", "nope"},
+		{"one value lines of the line", "values: 1\npeek: map: it\n    - 2", "map: takes one value"},
+	}
+	for _, c := range errs {
+		_, err := run(t, ops.Registry(), c.src, nil)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", c.name, err, c.want)
 		}
 	}
 }

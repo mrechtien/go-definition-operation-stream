@@ -58,9 +58,9 @@ func (r erow) String() string {
 type editor struct {
 	rows     []erow
 	row, col int
-	// valueLines says why an operation takes no `- ` value lines; nil: all
-	// do
-	valueLines func(name string) error
+	// valueLines says why the operation of an operation line takes no
+	// `- ` value lines; nil: all do
+	valueLines func(line string) error
 }
 
 // errNoOperation is addLine's answer for a line that is not an operation,
@@ -500,7 +500,7 @@ func (e *editor) addValue() error {
 		return errors.New("an operation's body goes on lines of its own: ⏎ accepts it, then a adds them below it")
 	}
 	if e.valueLines != nil {
-		if err := e.valueLines(name); err != nil {
+		if err := e.valueLines(string(op.text)); err != nil {
 			return err
 		}
 	}

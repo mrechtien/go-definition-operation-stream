@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -359,6 +360,34 @@ func TestCompleteValueLines(t *testing.T) {
 	}
 }
 
+func TestCompletePeekLine(t *testing.T) {
+	s := newSession(t, "values: 1")
+	c := complete(s, "peek: ")
+	if !slices.Contains(candidates(c), "exec: ") || slices.Contains(candidates(c), "def:") || !strings.Contains(c.Hint, "peek: exec: mkdir") {
+		t.Errorf("after peek: %v, %q", candidates(c), c.Hint)
+	}
+	if got := candidates(complete(s, "peek: ex")); !reflect.DeepEqual(got, []string{"exec: "}) {
+		t.Errorf("peek: ex: %v", got)
+	}
+	if c := complete(s, "peek: exec: ech"); !c.Shell {
+		t.Errorf("the line's shell line: %+v", c)
+	}
+	if c := complete(s, "peek: map: i"); !slices.Contains(candidates(c), "it") {
+		t.Errorf("the line's expression: %+v", c)
+	}
+	// its - lines are the line's: exec's params
+	s = newSession(t, "values: 1", "peek: exec: rsync \"$@\"")
+	if got := candidates(complete(s, "    - ou")); !reflect.DeepEqual(got, []string{"output = "}) {
+		t.Errorf("- line of peek: exec: %v", got)
+	}
+	if got := s.LineOperation("peek: peek: exec: x"); got != "exec" {
+		t.Errorf("LineOperation: %q", got)
+	}
+	if got := s.LineOperation("peek"); got != "peek" {
+		t.Errorf("LineOperation of the block form: %q", got)
+	}
+}
+
 func TestUnitsOfGroupsValueLines(t *testing.T) {
 	lines := []string{
 		"set: ctx.a = 1",    // 0: an operation
@@ -609,6 +638,9 @@ func TestOpenBlock(t *testing.T) {
 		"map: [\n    1,\n]":               false,
 		"- x = {\n    a: [1,\n        2]": true,
 		"map: [1, 2]":                     false,
+		"peek: exec: '''":                 true,
+		"peek: exec: '''\n    a\n    '''": false,
+		"print: a: b":                     false,
 	} {
 		if got := lang.OpenBlock(text); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)

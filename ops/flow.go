@@ -18,8 +18,8 @@ import (
 func flow() []op.Def {
 	return []op.Def{
 		{
-			Name: "peek", Kind: op.Intermediate, Arity: op.NoValues, Nested: true,
-			Doc:   "run the steps indented below it per item, for their effects (exec, http, print, ...): what they emit is dropped, and the item passes on unchanged once they are done",
+			Name: "peek", Kind: op.Intermediate, Arity: op.NoValues, Nested: true, Wraps: true, Usage: "[<operation line>]",
+			Doc:   "run the steps indented below it per item, or the one operation line after its colon, for their effects (exec, http, print, ...): what they emit is dropped, and the item passes on unchanged once they are done",
 			Build: buildPeek,
 		},
 		{
@@ -51,12 +51,12 @@ func flow() []op.Def {
 // run.
 func buildPeek(arg op.Arg, _ op.Env) (stream.Stage, error) {
 	if args := arg.Elements(); len(args) > 0 {
-		return nil, fmt.Errorf("takes no values: the steps it runs go on the lines indented below it")
+		return nil, fmt.Errorf("takes no values: the steps it runs go on the lines indented below it, or one operation line after its colon, such as peek: exec: mkdir -p out")
 	}
 	body, err := arg.Compile()
 	if errors.Is(err, op.ErrNoSteps) {
 		// lines indented below it may still come, in an editor
-		return nil, op.Pending(errors.New("expects steps indented below it, run per item for their effects"))
+		return nil, op.Pending(errors.New("expects steps indented below it, run per item for their effects, or one operation line after its colon, such as peek: exec: mkdir -p out"))
 	}
 	if err != nil {
 		return nil, err

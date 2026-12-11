@@ -119,6 +119,28 @@ values:
 	}
 }
 
+func TestOperationLineBlock(t *testing.T) {
+	// an operation line after the colon opens a block for that line
+	doc, err := Parse("peek: exec: '''\n    echo \"$1\"\n    '''\n    - args = [1]\n    map: it\ncount\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := doc.Steps[0]
+	if s.Op != "peek" || s.Inline != "exec: '''" || !s.Block || !reflect.DeepEqual(s.Values, []string{"echo \"$1\"", "args = [1]"}) || len(s.Children) != 1 || doc.Steps[1].Op != "count" {
+		t.Fatalf("got %+v", doc.Steps)
+	}
+	// text that only looks like it does not
+	for _, src := range []string{"print: a ''' b", "exec: echo '''x'''", "map: \"a: '''\""} {
+		doc, err := Parse(src)
+		if err != nil || doc.Steps[0].Block {
+			t.Errorf("%s: got %+v, %v", src, doc, err)
+		}
+	}
+	if _, err := Parse("peek: exec: '''\n    echo\n"); err == nil {
+		t.Fatal(`an unclosed ''' must fail`)
+	}
+}
+
 func TestDeclarations(t *testing.T) {
 	doc, err := Parse(`
 def:

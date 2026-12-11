@@ -17,6 +17,9 @@
 //	operation: '''                  the same, as the operation's only value
 //	    ...
 //	    '''
+//	peek: exec: '''                 an operation line after the colon opens
+//	    ...                         one the same way (only peek takes an
+//	    '''                         operation line there)
 //	operation                       an operation without values
 //	    operation: ...              an indented operation starts a sub-chain
 //
@@ -336,7 +339,9 @@ type Step struct {
 	// follows the colon comes first.
 	Values []string
 	// Block is set when the operation's line opens a block value: the first
-	// of Values. The others are written on `- ` lines.
+	// of Values. The others are written on `- ` lines. Inline is then
+	// empty, unless an operation line after the colon opens the block,
+	// as in `peek: exec: '''`: Inline is that line.
 	Block bool
 	// TextValues are the indices of the Values written as ''' blocks:
 	// text as written, never a literal to read.
@@ -625,11 +630,17 @@ func parseOperation(text string, num int) (s Step, opensBlock bool, err error) {
 		return Step{}, false, fmt.Errorf("line %d: invalid operation name %q", num, name)
 	}
 	s = Step{Op: name, Line: num}
-	if strings.TrimSpace(rest) == blockQuote {
+	rest = strings.TrimSpace(rest)
+	if rest == blockQuote {
 		s.Block = true
 		return s, true, nil
 	}
-	s.Inline = strings.TrimSpace(rest)
+	s.Inline = rest
+	if _, opens, isOp, err := OperationValue(rest, num); isOp && opens && err == nil {
+		// an operation line that opens a block value, as peek's can
+		s.Block = true
+		return s, true, nil
+	}
 	return s, false, nil
 }
 

@@ -117,7 +117,9 @@ func (v *valueLines) next(l string) {
 		v.block = strings.TrimSpace(t[1:]) == `'''`
 	default:
 		_, rest, ok := strings.Cut(t, ":")
-		v.block = ok && strings.TrimSpace(rest) == `'''`
+		_, opens, isOp, _ := spec.OperationValue(t, 0)
+		// op: ''', name=op: ''' under def:, or peek: exec: '''
+		v.block = ok && strings.TrimSpace(rest) == `'''` || isOp && opens
 	}
 }
 

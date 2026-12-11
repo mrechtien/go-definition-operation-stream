@@ -799,9 +799,9 @@ func (t *tui) onlyWritten() bool {
 func (t *tui) beginEdit(from, to int, lines []string, fresh bool) {
 	t.mode, t.base, t.from, t.to, t.fresh, t.kept = editMode, t.s.Lines(), from, to, fresh, false
 	t.ed, t.menu, t.msg = newEditor(lines), nil, ""
-	t.ed.valueLines = func(name string) error {
+	t.ed.valueLines = func(line string) error {
 		t.s.MoveTo(t.from)
-		return t.s.ValueLines(name)
+		return t.s.ValueLines(t.s.LineOperation(line))
 	}
 	t.edited()
 }
