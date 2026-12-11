@@ -414,7 +414,7 @@ Operations such as `map`, `filter` and `sort` take an
 uses Go-like syntax.
 
 **Functions.** An expression can call functions: expr-lang's builtins, plus
-four of DefOpS's own. The ones used most:
+DefOpS's own. The ones used most:
 
 | For | Functions |
 |---|---|
@@ -427,6 +427,8 @@ four of DefOpS's own. The ones used most:
 | Encoding | `toJSON(x)`, `fromJSON(s)`, `toBase64(s)`, `fromBase64(s)` |
 | Time | `now()`, `date(s)`, `duration(s)` |
 | Formatting | `sprintf(format, args...)` |
+| Files | `exists(p)`, `isFile(p)`, `isDir(p)`, `glob(pattern)`, `stat(p)` |
+| Paths | `joinPath(a, b, ...)`, `baseName(p)`, `dirName(p)` |
 
 - `str(x)` (DefOpS's own) is the text form of `x`, the way values are printed
   everywhere: numbers as written, lists and maps as JSON. `string(x)` is
@@ -437,6 +439,27 @@ four of DefOpS's own. The ones used most:
   keys winning, and join lists. Both skip `nil`, so an optional part needs no
   `??`: `map: merge(it, {seen: true})` adds a key to a map item,
   `headers = merge(def.headers, ctx?.extra)` adds headers if there are any.
+- The file functions (DefOpS's own) look at the files, without a command:
+  `exists(p)` is true if there is anything at `p`, `isFile(p)` if it is a
+  file, `isDir(p)` if it is a folder (following links). `glob(pattern)` is
+  the list of the paths that match, sorted, such as `glob("logs/*.log")`;
+  none is `[]`. `stat(p)` is `{name, size, isDir, isFile, mode, modified}`,
+  with `mode` such as `"0644"` and `modified` a time `date()` reads; it is
+  `nil` if there is nothing at `p`, so `stat(p)?.size ?? 0` works.
+  A relative path is read against the document's folder, as `exec`, `read`
+  and `write` do, and a relative pattern gives relative paths.
+  They work wherever an expression does: in `filter`, a `case`, a param,
+  or a constant.
+
+  ```
+  switch
+      case: isDir(def.dest + "/home.1")
+          set: ctx.linkDest = ["--link-dest=" + def.dest + "/home.1"]
+      default
+          set: ctx.linkDest = []
+  ```
+- `joinPath(a, b, ...)`, `baseName(p)` and `dirName(p)` (DefOpS's own) work
+  on a path as text, like Go's `filepath.Join`, `Base` and `Dir`.
 - The functions with a predicate work on one list, inside an expression.
   In the predicate, `#` is the list's element and `.name` a field of it;
   both exist only there. Some of these functions share a name with an

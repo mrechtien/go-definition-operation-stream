@@ -86,8 +86,10 @@ func New(reg *op.Registry, env op.Env) *Engine {
 type Program struct {
 	consts    []constant
 	lookupEnv func(string) (string, bool)
-	chain     stream.Stage
-	log       *slog.Logger
+	// dir is the folder expressions read relative paths against
+	dir   string
+	chain stream.Stage
+	log   *slog.Logger
 	// Notes point out what may not be meant, such as a sidechain that may
 	// give several values per item; nothing that keeps it from running.
 	Notes []Note
@@ -227,7 +229,7 @@ func (e *Engine) Compile(doc *spec.Document) (_ *Program, err error) {
 		return nil, err
 	}
 	log.Info("compiled", "took", time.Since(began).Round(time.Microsecond), "notes", len(c.notes))
-	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, chain: chain, log: log, Notes: c.notes}, nil
+	return &Program{consts: consts, lookupEnv: e.env.LookupEnv, dir: e.env.Dir, chain: chain, log: log, Notes: c.notes}, nil
 }
 
 // Stream returns the output of the document's chain. overrides replace
@@ -333,6 +335,7 @@ func (p *Program) Defs(ctx context.Context, overrides map[string]any) (map[strin
 		return nil, err
 	}
 	log := p.logger()
+	ctx = eval.WithDir(ctx, p.dir)
 	defs := map[string]any{}
 	for _, k := range p.consts {
 		v, overridden := overrides[k.Name]
@@ -357,7 +360,7 @@ func (p *Program) Run(defs map[string]any, c *eval.Context) stream.Stream {
 	// The seed is a single empty item: sources emit once for it.
 	out := p.chain(stream.Items(stream.Item{}))
 	return func(ctx context.Context, yield func(stream.Item) bool) error {
-		return out(op.WithRun(eval.WithDefs(eval.WithCtx(ctx, c), defs)), yield)
+		return out(op.WithRun(eval.WithDir(eval.WithDefs(eval.WithCtx(ctx, c), defs), p.dir)), yield)
 	}
 }
 

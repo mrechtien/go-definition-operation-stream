@@ -85,6 +85,9 @@ var reservedWords = func() map[string]bool {
 	for _, f := range builtin.Builtins {
 		m[f.Name] = true
 	}
+	for _, f := range append(FileFunctions(), "joinPath", "baseName", "dirName") {
+		m[f] = true
+	}
 	return m
 }()
 

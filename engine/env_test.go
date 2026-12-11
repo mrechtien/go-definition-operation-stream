@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/mrechtien/go-defops/engine"
 	"github.com/mrechtien/go-defops/op"
 	"github.com/mrechtien/go-defops/ops"
+	"github.com/mrechtien/go-defops/stream"
 )
 
 // TestEnvDefaults checks that a constant read from an environment variable
@@ -77,5 +80,38 @@ func TestOverride(t *testing.T) {
 		if got, err := p.Override(c[0], c[1]); err == nil {
 			t.Errorf("-def %s=%s: got %#v, want an error", c[0], c[1], got)
 		}
+	}
+}
+
+// TestFileFunctionsReadTheDocumentsFolder checks that the file functions of
+// expressions read relative paths against the folder of the document (Dir),
+// in the chain, in constants and in a switch's cases.
+func TestFileFunctionsReadTheDocumentsFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "here.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := "def:\n    found=isFile(\"here.txt\")\nvalues: \"here.txt\"; \"gone.txt\"\nswitch\n    case: exists(it)\n        map: [it, def.found, glob(\"*.txt\")]\n    default\n        map: \"no \" + it"
+	p, err := engine.New(ops.Registry(), op.Env{Dir: dir}).Load(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.Stream(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := stream.Collect(context.Background(), s)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("got %v, %v", items, err)
+	}
+	want := []any{[]any{"here.txt", true, []any{"here.txt"}}, "no gone.txt"}
+	for i, it := range items {
+		if !reflect.DeepEqual(it.Value, want[i]) {
+			t.Errorf("item %d: got %#v, want %#v", i, it.Value, want[i])
+		}
+	}
+	defs, err := p.Defs(context.Background(), nil)
+	if err != nil || defs["found"] != true {
+		t.Errorf("a constant: got %v, %v", defs, err)
 	}
 }

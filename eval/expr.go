@@ -24,6 +24,7 @@ type Expr struct {
 	reqs  []string // ctx entries the expression requires
 	defs  []string // the constants it requires
 	names []string // the names it reads by themselves: params, sidechain names
+	files []string // the file functions it calls, made per run
 }
 
 // functions available in every expression, on top of expr's builtins.
@@ -166,7 +167,7 @@ func Compile(src string, params ...string) (*Expr, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid expression %q: %w", src, err)
 	}
-	prog, err := expr.Compile(expanded, functions...)
+	prog, err := expr.Compile(expanded, append(slices.Clone(functions), pathFunctions...)...)
 	if err != nil {
 		return nil, fmt.Errorf("invalid expression %q: %w", src, err)
 	}
@@ -187,7 +188,7 @@ func Compile(src string, params ...string) (*Expr, error) {
 		}
 		return nil, fmt.Errorf("%q: unknown name %q: use it, ctx.<name> or def.<name>", src, name)
 	}
-	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs, names: read}, nil
+	return &Expr{src: src, prog: prog, reqs: refs.required, defs: refs.defs, names: read, files: refs.files}, nil
 }
 
 // MustCompile is Compile for expressions known to be valid.
@@ -256,6 +257,9 @@ func (e *Expr) EvalOn(ctx context.Context, it stream.Item, x any) (any, error) {
 func (e *Expr) run(ctx context.Context, it stream.Item, c, given map[string]any) (any, error) {
 	defs := DefsOf(ctx)
 	env := map[string]any{It: ItOf(ctx, it), Ctx: c, Defs: defs}
+	for _, name := range e.files {
+		env[name] = fileFunctions[name](DirOf(ctx))
+	}
 	if len(e.names) > 0 {
 		names := NamesOf(ctx, it)
 		for _, name := range e.names {
@@ -353,6 +357,7 @@ func (c *refCollector) Visit(node *ast.Node) {
 
 type refs struct {
 	unknown  []string
+	files    []string // the file functions called
 	required []string
 	defs     []string
 }
@@ -368,5 +373,10 @@ func collect(root ast.Node) refs {
 		r.unknown = append(r.unknown, id)
 	}
 	r.required, r.defs = c.required, c.defs
+	for _, name := range FileFunctions() {
+		if c.callees[name] && !c.declared[name] {
+			r.files = append(r.files, name)
+		}
+	}
 	return r
 }
