@@ -280,6 +280,9 @@ func markdownOps(reg *op.Registry, w io.Writer) {
 		if d.Usage != "" {
 			facts = append(facts, "takes "+inputDoc(d.Input))
 		}
+		if d.LineParams() {
+			facts = append(facts, "takes params on the - lines below it, name = <value>, one per line")
+		}
 		if d.Nested {
 			facts = append(facts, "takes the steps indented below it")
 		}

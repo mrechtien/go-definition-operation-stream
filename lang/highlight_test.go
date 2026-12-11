@@ -108,3 +108,24 @@ func TestHighlight(t *testing.T) {
 		}
 	}
 }
+
+// TestHighlightExecParams checks that the - lines below exec read as its
+// params, while its line stays a shell line.
+func TestHighlightExecParams(t *testing.T) {
+	lines := []string{
+		`exec: rsync "$@" $it`,
+		`    - ok = [0, 24]`,
+		`    - args = [it]`,
+	}
+	want := []string{
+		`[op exec][p :] rsync "$@" [it $it]`,
+		`    [p -] [param ok] [p =] [p [][lit 0][p ,] [lit 24][p ]]`,
+		`    [p -] [param args] [p =] [p [][it it][p ]]`,
+	}
+	got := lang.Highlight(ops.Registry(), lines)
+	for i, l := range lines {
+		if m := marked(l, got[i]); m != want[i] {
+			t.Errorf("line %d:\n got %s\nwant %s", i+1, m, want[i])
+		}
+	}
+}

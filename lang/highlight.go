@@ -281,6 +281,10 @@ func (h *highlighter) arg(opName, text string, at int, inline bool) {
 		h.expression(text, at)
 		return
 	}
+	if d.LineParams() && !inline {
+		h.paramList(text, at, false) // a param, on a - line
+		return
+	}
 	if d.Binds {
 		// the name, read like it after it
 		name := strings.TrimSpace(text)

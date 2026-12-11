@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -42,11 +41,7 @@ func sources() []op.Def {
 			},
 			Build: buildRead,
 		},
-		{
-			Name: "exec", Kind: op.Initiating, Arity: op.OneValue, Input: op.Raw, Shell: true, Effects: true, Usage: "<shell line>",
-			Doc:   "run a shell line per item and emit its stdout; the item is its stdin, $it, $ctx_<name>, $def_<name> and params are in its environment",
-			Build: buildExec,
-		},
+		execDef(),
 	}
 }
 
@@ -240,29 +235,6 @@ func splitOn(sep []byte) bufio.SplitFunc {
 		}
 		return 0, nil, nil
 	}
-}
-
-func buildExec(arg op.Arg, env op.Env) (stream.Stage, error) {
-	line, err := oneArg(arg)
-	if err != nil {
-		return nil, fmt.Errorf(`expects one shell line (write several lines as a ''' block): %w`, err)
-	}
-	return stream.Map(func(ctx context.Context, it stream.Item) (stream.Item, error) {
-		argv := append(append([]string{}, env.Shell...), line)
-		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		cmd.Dir = env.Dir
-		cmd.Env = commandEnv(ctx, it)
-		if it.Value != nil {
-			cmd.Stdin = strings.NewReader(eval.Text(it.Value))
-		}
-		var stdout bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = env.Stderr
-		if err := cmd.Run(); err != nil {
-			return it, fmt.Errorf("command %q: %w", line, err)
-		}
-		return it.With(strings.TrimSuffix(stdout.String(), "\n")), nil
-	}), nil
 }
 
 // commandEnv is the process environment plus `it`, every ctx value, every

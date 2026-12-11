@@ -50,7 +50,7 @@ responsibilities apart: data, code and shell lines never mix.
 | Input | Operations | The text after the colon is |
 |---|---|---|
 | Values | `values`, `range`, `join`, `split`, `limit`, `skip`, `last`, `pause` | a list of literal values or constants (`def.<name>`), split at `;`. Values are never expressions. |
-| Raw | `exec` | one piece of text, taken as written (a shell line). Never split. |
+| Raw | `exec` | one piece of text, taken as written (a shell line). Never split. `exec` takes params on the `- ` lines below it, see [Shell commands](#shell-commands). |
 | Expression | `map`, `print`, `filter`, `set`, `sort`, `sum`, `groupBy`, ... | one expression, evaluated per item. Never split. |
 | Named | `http`, `read`, `parallel`, `fanout`, `repeatIf`, calls of declared operations (`ops.<name>`) | params, `name = <value>`, split at `;` or one per `- ` line. See [Params](#params). |
 
@@ -126,8 +126,8 @@ into a `'''` block.
 Forms 1 and 2 can be combined; the single-line values come first. Only
 operations that take several values have `- ` lines: `values`, `read`, `set`,
 `fromJSON`, `fromYAML`, `select`, the operations that take
-params (`http`, `read`, `parallel`, `fanout`, `repeatIf`) and calls of declared
-operations with params. `def:` and `ops:` are sections, not operations: they stand alone on
+params (`http`, `read`, `parallel`, `fanout`, `repeatIf`), calls of declared
+operations with params, and `exec`, whose `- ` lines are its params. `def:` and `ops:` are sections, not operations: they stand alone on
 their line, with each declaration on its own line below them. An operation that takes one value (`map`, `filter`, `exec`, `limit`,
 ...) takes it after the colon, or as a block opened there (`exec: '''`); one
 that takes none (`count`, `flatten`, ...) has nothing after its colon.
@@ -222,6 +222,8 @@ set: ctx.id = it.id
 An operation with more than one setting takes them by name: `http`, `read`,
 `parallel`, `fanout`, `repeatIf`, and every call of a declared operation. Each param is `name = <value>`, after the colon
 separated by `;`, or one per `- ` line; there are no positional values.
+`exec` keeps its shell line after the colon and takes its params on `- `
+lines only, one per line (see [Shell commands](#shell-commands)).
 
 ```
 http: url = def.api + "/todos"; query = {userId: 1}
@@ -644,7 +646,8 @@ one `- path` per line indented below it.
   `sh -c`. It is never split, so `;` works as in any shell:
   `exec: for i in 1 2 3; do echo "$i"; done`. Write longer scripts as a
   `'''` block.
-- **Input:** the item's value, as text, is the command's stdin.
+- **Input:** the item's value, as text, is the command's stdin, unless
+  the param `stdin` gives another (see [the params](#exec-params)).
 - **Environment:** the names of expressions are environment variables, with
   `_` for the `.`:
 
@@ -665,11 +668,51 @@ one `- path` per line indented below it.
   the item it runs for and stdin is what flows there.
 - **Output:** stdout becomes the item's new value, with a single trailing
   newline removed. Use `lines`, `split`, `fromJSON` or `fromYAML` to
-  reshape it.
+  reshape it. stderr goes to the terminal as the command writes it.
 - **Failure:** a non-zero exit stops the run with an error naming the step's
-  line.
+  line, unless the param `ok` lists it.
 
 Commands and relative paths resolve against the `.dos` file's directory.
+
+### exec params
+
+The shell line stays after the colon, or in a `'''` block opened there;
+`exec`'s params go on the `- ` lines below it, one per line, `name =
+<value>`, as for any operation that takes params. All are optional:
+
+```
+exec: rsync "$@"
+    - args = concat(def.flags, ["--link-dest={{it}}.1", def.src, it + ".0"])
+    - ok = [0, 24]
+    - output = "pass"
+```
+
+| Param | Default | Is |
+|---|---|---|
+| `args` | | a list: the shell line's `"$@"`, one argument per element as text, never split or quoted again; lists and maps come as JSON |
+| `ok` | `[0]` | the exit codes that count as success; any other stops the run. With `output = "full"`, the message has the start of stderr |
+| `output` | `"stdout"` | `stdout`: the item becomes stdout. `full`: the item becomes `{status, stdout, stderr}`, each text with a single trailing newline removed. `pass`: stdout and stderr go to the run's own as the command writes them, nothing is held, and the item passes on unchanged |
+| `stdin` | the item | what the command reads, as text; `stdin = ""` gives it nothing. In a sidechain the default is what flows there, while `it` in the param is the item it runs for |
+| `timeout` | | a duration such as `"5m"`: past it, the command is stopped and the run fails |
+
+- **Arguments are data.** `args` is how values with blanks, or a list
+  worked out per item, reach a command as separate arguments: the shell
+  line reads them as `"$@"`, `$1`, `$2`. Building them with `concat` and
+  conditions (`remote ? def.sshArgs : []`) keeps the shell line short.
+- **Checking with a command.** `ok` and `output = "full"` together give the
+  exit status as data, so a check does not stop the run:
+
+  ```
+  exec: test -d "$it.1"
+      - ok = [0, 1]
+      - output = "full"
+  map: it.status == 0
+  ```
+- **Long running commands.** With `output = "pass"`, what a command writes
+  shows as it comes, which suits `rsync -v` or a build. Like `print`, what
+  the lanes of `parallel` pass can interleave.
+- Each param is an expression worked out per item, so it may read `it`,
+  `ctx`, constants and the names sidechains bound before the step.
 
 ## Operations
 

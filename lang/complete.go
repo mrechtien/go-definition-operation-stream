@@ -85,7 +85,12 @@ func (s *Session) Complete(line string, cursor int) Completion {
 		if !ok {
 			return Completion{Hint: "a value line needs an operation above it"}
 		}
-		return c.input(name, strings.TrimPrefix(strings.TrimPrefix(rest, "-"), " "))
+		text := strings.TrimPrefix(strings.TrimPrefix(rest, "-"), " ")
+		if d, ok := s.reg.Lookup(name); ok && d.LineParams() {
+			// its text is after the colon, its params on - lines
+			return c.named(name, d.Params, text)
+		}
+		return c.input(name, text)
 	}
 	if name, _, ok := strings.Cut(rest, "="); ok && indent > 0 && eval.ValidName(strings.TrimSpace(name)) {
 		return c.constLine(rest) // name=value: a line of a def: block

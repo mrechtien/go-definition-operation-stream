@@ -88,22 +88,26 @@ func TestCompleteShell(t *testing.T) {
 		{"exec: echo $ctx_na", "ctx_na", []string{"ctx_name"}},
 		{"exec: echo $HOME/x", "$HOME/x", nil},
 		{"exec: '''\n    cat no", "no", []string{"notes.txt "}},
-		{"    - cat no", "no", []string{"notes.txt "}},
 	}
 	if _, err := s.Add("exec: echo"); err != nil {
 		t.Fatal(err)
 	}
 	s.MoveTo(1) // below the set, above the exec: "- " lines need an operation above, so test those last
-	for _, c := range cases[:len(cases)-1] {
+	for _, c := range cases {
 		got := s.Complete(c.line, len(c.line))
 		if !got.Shell || got.Prefix != c.prefix || !reflect.DeepEqual(candidateValues(got), c.want) {
 			t.Errorf("%q: prefix %q, %v (shell %v); want %q, %v", c.line, got.Prefix, candidateValues(got), got.Shell, c.prefix, c.want)
 		}
 	}
+	// below exec, - lines are its params, not shell lines
 	s.MoveTo(2)
-	last := cases[len(cases)-1]
-	if got := s.Complete(last.line, len(last.line)); !reflect.DeepEqual(candidateValues(got), last.want) {
-		t.Errorf("%q: %v, want %v", last.line, candidateValues(got), last.want)
+	for line, want := range map[string][]string{
+		"    - ou":        {"output = "},
+		"    - output = ": {`"stdout"`, `"full"`, `"pass"`},
+	} {
+		if got := s.Complete(line, len(line)); got.Shell || !reflect.DeepEqual(candidateValues(got), want) {
+			t.Errorf("%q: %v (shell %v), want %v", line, candidateValues(got), got.Shell, want)
+		}
 	}
 	if got := s.Complete("map: it", 7); got.Shell {
 		t.Error("an expression is not a shell line")

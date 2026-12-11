@@ -140,7 +140,8 @@ type Def struct {
 	// several.
 	Many func(arg Arg) bool
 	// Params are the params of an operation with Input Named, in the order
-	// they are shown.
+	// they are shown. An operation with Input Raw may have params too (see
+	// LineParams): its text is after the colon, its params on `- ` lines.
 	Params []Param
 	// ReadOnly, if set, reports whether a use of an operation with Effects
 	// only reads, such as an HTTP GET: previews run it without asking (and
@@ -163,9 +164,16 @@ var ErrNoSteps = errors.New("expects steps indented below it")
 // for one.
 func Always(Arg) bool { return true }
 
+// LineParams reports whether d takes its text after the colon, as written,
+// and its params on `- ` lines, one per line, as exec does.
+func (d Def) LineParams() bool { return d.Input == Raw && len(d.Params) > 0 }
+
 // ValueLinesError says why d takes no values on `- ` lines, or is nil if
 // it does.
 func (d Def) ValueLinesError() error {
+	if d.LineParams() {
+		return nil
+	}
 	switch d.Arity {
 	case NoValues:
 		return errors.New("takes no values")

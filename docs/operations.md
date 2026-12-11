@@ -13,7 +13,15 @@ together.
 
 Run a shell line per item and emit its stdout; the item is its stdin, $it, $ctx_\<name>, $def_\<name> and params are in its environment.
 
-Takes raw text, taken as written; has effects: previews ask before running it.
+Takes raw text, taken as written; takes params on the - lines below it, name = \<value>, one per line; has effects: previews ask before running it.
+
+| Param | Is |
+|---|---|
+| `args` | a list · the shell line's "$@", one argument per element, never split: ["--link-dest=" + dir, def.src] |
+| `ok` | a list · default [0] · the exit codes that count as success; any other stops the run |
+| `output` | one of stdout, full, pass · default "stdout" · stdout: the item becomes stdout; full: {status, stdout, stderr}; pass: stdout and stderr go on as written, and the item passes on unchanged |
+| `stdin` | any value · what the command reads, as text; by default the item (in a sidechain, what flows there); "" for nothing |
+| `timeout` | a duration such as "30s" · how long the command may run, such as "5m"; past it, the command is stopped and the run fails |
 
 ### http
 

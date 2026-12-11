@@ -651,6 +651,10 @@ func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 	if err != nil {
 		return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 	}
+	paramArgs := elements
+	if def.LineParams() {
+		elements, paramArgs = lineParams(s)
+	}
 	if def.Binds {
 		name, err := c.bindName(elements)
 		if err != nil {
@@ -678,9 +682,9 @@ func (c *compiler) step(s spec.Step) (st stream.Stage, nested bool, err error) {
 		}
 	}
 	a := &arg{step: s, elements: elements, c: c, scope: c.visible()}
-	if def.Input == op.Named {
+	if def.Input == op.Named || def.LineParams() {
 		missing := len(c.incomplete)
-		if a.params, err = c.bind(elements, def.Params, s.Op, s); err != nil {
+		if a.params, err = c.bind(paramArgs, def.Params, s.Op, s); err != nil {
 			return nil, false, &StepError{File: s.File, Line: s.Line, Op: s.Op, Err: err}
 		}
 		if len(c.incomplete) > missing {
@@ -833,6 +837,20 @@ func elementsOf(s spec.Step, input op.Input) ([]string, error) {
 		out = []string{s.Inline}
 	}
 	return append(out, s.Values...), nil
+}
+
+// lineParams splits the values of an operation that takes its text after
+// the colon and its params on `- ` lines (op.Def.LineParams): the text,
+// written after the colon or as a block value opened there, and the params.
+func lineParams(s spec.Step) (text, params []string) {
+	params = s.Values
+	switch {
+	case s.Block:
+		text, params = s.Values[:1], s.Values[1:]
+	case s.Inline != "":
+		text = []string{s.Inline}
+	}
+	return text, params
 }
 
 // located tags runtime errors with the step they come from, unless an

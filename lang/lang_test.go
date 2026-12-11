@@ -446,11 +446,12 @@ func TestValueLines(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"values": "", "set": "", "select": "", "ops.twice": "", "defs": "", "def": "", "unknown": "", "ops.unknown": "",
-		"count":    "count takes no values",
-		"flatten":  "flatten takes no values",
-		"ops.same": "ops.same takes no values: op same has no params",
-		"map":      "map takes one value, written after the colon (map: <expr>), not on - lines",
-		"exec":     `exec takes one value, written after the colon (exec: <shell line>, or several lines as a ''' value after the colon), not on - lines`,
+		"count":     "count takes no values",
+		"flatten":   "flatten takes no values",
+		"ops.same":  "ops.same takes no values: op same has no params",
+		"map":       "map takes one value, written after the colon (map: <expr>), not on - lines",
+		"exec":      "", // its params
+		"sidechain": `sidechain takes one value, written after the colon (sidechain: <name>, or several lines as a ''' value after the colon), not on - lines`,
 	} {
 		got := ""
 		if err := s.ValueLines(name); err != nil {
