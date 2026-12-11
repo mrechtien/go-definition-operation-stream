@@ -726,7 +726,7 @@ func TestIndents(t *testing.T) {
 	}{
 		{0, []int{0}, 0},
 		{2, []int{4, 0}, 0},    // below def: its value lines are no operations
-		{3, []int{4, 0}, 0},    // below range: its sub-chain, or the top
+		{3, []int{4, 0}, 4},    // below range, above its sub-chain: in it
 		{4, []int{8, 4, 0}, 4}, // in the sub-chain
 		{7, []int{8, 4, 0}, 4}, // below the block, still in the sub-chain
 		{8, []int{4, 0}, 0},    // below sum

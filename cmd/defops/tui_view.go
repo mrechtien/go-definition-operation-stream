@@ -669,8 +669,8 @@ const tuiHelp = `  Views (any time but during an edit or a move)
     ⏎ right after : ''' or - ''' opens the value's text and its closing '''
     .  at the start: the operations; after ctx: its names
     $  in an expression: the constants, def.<name>; in a shell line: $it, ctx, $def_<name>
-    ⇥  complete (operations, also on an empty line; ctx names; shell words)
-    ⇥  ⇧⇥  with nothing to complete: the unit's level; in a ''' text, the line's
+    ⇥  complete what is typed (operation names, ctx names, shell words)
+    ⇥  ⇧⇥  with nothing typed: the unit's level; in a ''' text, the line's
   Commands (:)
     :w [file]  :load <file>  :effects ask|on|off  :run  :clear  :q  :q!
     :value [name[=value]]  a constant's value for previews and ^R (name alone: none; nothing: list them)

@@ -397,8 +397,16 @@ const IndentStep = 4
 // first: one step below the operation above it (a sub-chain or its value
 // lines), that operation's own, then each enclosing level out to 0.
 func (s *Session) Indents() []int {
+	levels, _ := s.indents()
+	return levels
+}
+
+// indents is Indents, and the line of the operation right above the
+// point, or "".
+func (s *Session) indents() ([]int, string) {
 	var stack []int // indentation of the operations enclosing the point
-	consts := -1    // indentation of an open def: block, whose lines are values
+	above := ""
+	consts := -1 // indentation of an open def: block, whose lines are values
 	for _, u := range s.Units() {
 		if u.From >= s.point {
 			break
@@ -417,9 +425,10 @@ func (s *Session) Indents() []int {
 			stack = stack[:len(stack)-1]
 		}
 		stack = append(stack, w)
+		above = line
 	}
 	if len(stack) == 0 {
-		return []int{0}
+		return []int{0}, ""
 	}
 	levels := []int{stack[len(stack)-1] + IndentStep}
 	for i := len(stack) - 1; i >= 0; i-- {
@@ -428,11 +437,14 @@ func (s *Session) Indents() []int {
 	if levels[len(levels)-1] != 0 {
 		levels = append(levels, 0)
 	}
-	return levels
+	return levels, above
 }
 
 // Indent is the indentation a new line at the point starts with: that of
-// the operation above it.
+// the operation above it, or one step below it where the line can only go
+// there: below an operation that takes the steps indented below it (such
+// as sidechain or switch) or a clause (case, default), and above the
+// sub-chain the operation already has.
 func (s *Session) Indent() int {
 	if doc, pending, err := spec.ParseDraft(s.textBefore()); err == nil && doc.EndsInOps && pending.Block == 0 {
 		switch {
@@ -442,10 +454,39 @@ func (s *Session) Indent() int {
 			return doc.DefIndent + IndentStep // the body of the operation above
 		}
 	}
-	if levels := s.Indents(); len(levels) > 1 {
+	levels, above := s.indents()
+	if len(levels) > 1 && (s.takesBody(above) || s.subChainAt(width(above))) {
+		return levels[0]
+	}
+	if len(levels) > 1 {
 		return levels[1]
 	}
 	return 0
+}
+
+// takesBody reports whether the operation of line takes the steps indented
+// below it as its body, or is a clause of one, such as case: a step after
+// it goes there. peek with an operation line after its colon has that
+// line as its body.
+func (s *Session) takesBody(line string) bool {
+	name, rest, _ := strings.Cut(strings.TrimSpace(line), ":")
+	d, ok := s.reg.Lookup(strings.TrimSpace(name))
+	if !ok {
+		return false
+	}
+	return d.Under != "" || (d.Nested && !(d.Wraps && strings.TrimSpace(rest) != ""))
+}
+
+// subChainAt reports whether the first line at the point that is not
+// blank is indented deeper than indent: the sub-chain of the operation
+// above, which a line inserted at its level would take over.
+func (s *Session) subChainAt(indent int) bool {
+	for _, l := range s.lines[s.point:] {
+		if strings.TrimSpace(l) != "" {
+			return width(l) > indent
+		}
+	}
+	return false
 }
 
 // Deeper is the next indentation inward from current, as far as one step

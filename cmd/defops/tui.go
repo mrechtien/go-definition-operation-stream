@@ -1056,15 +1056,15 @@ func (t *tui) dollar() {
 	}
 }
 
-// tab completes: an operation (also on a new, empty line), a ctx name, a
-// shell word. Where there is nothing to complete, it indents, as long as no
-// text is before the cursor: in a line of a block value, the line within the
-// value (in its leading blanks, it always indents); anywhere else, the unit
-// one level in.
+// tab completes what is typed: an operation name, a ctx name, a shell word.
+// With no text before the cursor, it indents instead: in a line of a block
+// value, the line within the value; on an operation line, the unit one level
+// in (. lists the operations there). On a value line with nothing typed, it
+// completes, and indents only where there is nothing to complete.
 func (t *tui) tab() {
 	r := t.ed.cur()
 	blank := strings.TrimSpace(t.ed.typed()) == ""
-	if r.kind != contentRow || !blank {
+	if r.kind == valueRow || !blank {
 		if c := t.complete(); len(c.Candidates) > 0 {
 			t.tabComplete(c)
 			return

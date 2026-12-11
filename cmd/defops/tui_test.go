@@ -361,12 +361,16 @@ func TestTUICommentsOutUnits(t *testing.T) {
 
 func TestTUITabCompletesOrIndents(t *testing.T) {
 	m := newTestTUI(t, "set: ctx.n = 1")
-	// on a new line, tab lists the operations
+	// on a new, empty line, tab indents: . lists the operations there
 	m.press("a", "tab")
-	if m.menu == nil || m.ed.text() != "" || m.ed.rows[0].indent != 0 {
+	if m.menu != nil || m.ed.text() != "" || m.ed.rows[0].indent != 4 {
 		t.Fatalf("menu %v, text %q, indent %d", m.menu, m.ed.text(), m.ed.rows[0].indent)
 	}
-	m.press("esc", "ran", "tab")
+	m.press("tab")
+	if m.ed.rows[0].indent != 4 {
+		t.Errorf("not deeper than one step below the operation above: indent %d", m.ed.rows[0].indent)
+	}
+	m.press("shift+tab", "ran", "tab")
 	if m.ed.text() != "range: " || m.ed.rows[0].indent != 0 {
 		t.Fatalf("after text, tab completes: %q, indent %d", m.ed.text(), m.ed.rows[0].indent)
 	}
@@ -836,7 +840,7 @@ func TestTUIKeepsAParallelDraft(t *testing.T) {
 	if msg := m.messageLine(new(int), new(int), 0); !strings.Contains(msg, "line 2: parallel: expects the steps that run in lanes indented below it") {
 		t.Errorf("the focused line tells why: %q", msg)
 	}
-	m.press("a", "    map: it", "enter")
+	m.press("a", "map: it", "enter") // below parallel, a line starts in its body
 	wantLines(t, m, "values: 1", "parallel: lanes = 2", "    map: it")
 	if strings.Contains(screen(m), "✗") || len(m.invalid) != 0 {
 		t.Errorf("fixed by the steps below: %v\n%s", m.invalid, screen(m))
@@ -899,5 +903,44 @@ func TestPreviewValues(t *testing.T) {
 	m.do(m.preview())
 	if _, ok := m.s.Values["keep"]; ok {
 		t.Errorf("an empty value takes it away: %v", m.s.Values)
+	}
+}
+
+func TestTUINewLineGoesIntoABody(t *testing.T) {
+	m := newTestTUI(t, "range: 1..3")
+	m.press("a", "switch", "enter", "a")
+	if m.ed.rows[0].indent != 4 {
+		t.Fatalf("below switch, a line starts at its clauses: indent %d", m.ed.rows[0].indent)
+	}
+	m.press("c", "tab")
+	if m.ed.text() != "case: " {
+		t.Errorf("below switch, only its clauses complete: %q", m.ed.text())
+	}
+	m.press("esc", "a", "d", "tab")
+	if m.ed.text() != "default" {
+		t.Errorf("default completes: %q", m.ed.text())
+	}
+	m.press("esc", "a", "case: it > 1", "enter", "a")
+	if m.ed.rows[0].indent != 8 {
+		t.Errorf("below case, a line starts in its steps: indent %d", m.ed.rows[0].indent)
+	}
+	m.press("map: it * 10", "enter")
+	wantLines(t, m, "range: 1..3", "switch", "    case: it > 1", "        map: it * 10")
+	if !reflect.DeepEqual(m.previewValues(), []string{"1", "20", "30"}) {
+		t.Errorf("preview %v (%s)", m.previewValues(), m.msg)
+	}
+
+	m = newTestTUI(t, "range: 1..3", "sidechain: sq", "map: sq")
+	m.press("down", "a")
+	if m.ed.rows[0].indent != 4 {
+		t.Errorf("below sidechain, a line starts in its body: indent %d", m.ed.rows[0].indent)
+	}
+	m.press("map: it * it", "enter")
+	wantLines(t, m, "range: 1..3", "sidechain: sq", "    map: it * it", "map: sq")
+
+	m = newTestTUI(t, "range: 1..3", "peek: print: it")
+	m.press("G", "a")
+	if m.ed.rows[0].indent != 0 {
+		t.Errorf("peek with its line has its body: indent %d", m.ed.rows[0].indent)
 	}
 }
