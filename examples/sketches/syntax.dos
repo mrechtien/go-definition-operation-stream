@@ -37,8 +37,9 @@ fromYAML
 values: "abc"; "cde"; "xyz"
 set: ctx.key = it
 exec: mongo --quiet --eval "db.colAbc.insertOne({xxx: '$ctx_key', id: '$ctx_id'})" >/dev/null && echo true || echo false
-fanout:
-    filter: it == "true"
+# per item, the steps of the first case that holds, or of default
+switch
+    case: it == "true"
         print: "insert of {{ctx.key}} for id {{ctx.id}} succeeded"
-    filter: it != "true"
+    default
         print: "insert of {{ctx.key}} for id {{ctx.id}} failed!"

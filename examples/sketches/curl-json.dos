@@ -7,8 +7,8 @@
 
 def:
     base="http://hostname"
-    # a switch to make it complicated, switch=5 sets it
-    switch=0
+    # every id, not only the even ones: all=true
+    all=false
 
 # a shell line in one line: curl and jq as they are
 exec: curl -s "$def_base/users" | jq -c '.[]'
@@ -24,7 +24,7 @@ fromJSON
 
 # for a range of ids, GET each with http instead of curl
 range: 1..10
-filter: it % 2 == 0 || def.switch == 5
+filter: it % 2 == 0 || def.all
 http: url = "{{def.base}}/users/100{{it}}"; headers = {accept: "application/json"}
 fromJSON
 # keep the fields of interest, renamed

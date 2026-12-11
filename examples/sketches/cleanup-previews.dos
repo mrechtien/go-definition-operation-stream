@@ -72,19 +72,25 @@ prompt: ask = "remove {{it.name}} ({{int((now() - it.created).Hours() / 24)}} da
     - default = "n"
 filter: ctx.remove
 
-# 5. a dry run only tells, and stops here
-peek
-    filter: def.dry
-    print: "dry run: would remove {{it.name}}, its DNS record and nginx site"
-filter: !def.dry
+# 5. a dry run only tells what it would do, and goes no further
+switch
+    case: def.dry
+        print: "dry run: would remove {{it.name}}, its DNS record and nginx site"
+        filter: false
 
-# 6. remove: the container, the nginx site, the DNS record; each peek
-# starts from the item again (inside one, exec replaces it)
-# OPEN: one failed removal stops the whole run; wanted: report it, go on
-peek
+# 6. remove the container: a failure is told, and the run goes on with the
+# next preview (any exit status is ok; full output has it and stderr)
+sidechain: removed
     exec: docker stop "$it_name" && docker rm "$it_name"
-peek
-    exec: rm -f "/etc/nginx/sites-enabled/$it_branch.conf"
+        - ok = 0..255
+        - output = "full"
+switch
+    case: removed.status != 0
+        print: "could not remove {{it.name}}: {{removed.stderr}}"
+        filter: false
+# then its nginx site and its DNS record; each peek starts from the item
+# again (inside one, exec and http replace it)
+peek: exec: rm -f "/etc/nginx/sites-enabled/$it_branch.conf"
 peek
     # look up the record's id, then delete it
     http: url = def.dns + "/records"; query = {name: it.branch}; headers = def.dnsAuth
@@ -95,9 +101,7 @@ peek
 # 7. once at the end, if anything went: reload nginx, tell the team
 collect
 filter: len(it) > 0
-peek
-    exec: nginx -t && nginx -s reload
-peek
-    http: url = def.chat; method = "POST"
-        - body = {text: "removed stale previews: " + join(map(it, .name), ", ")}
+peek: exec: nginx -t && nginx -s reload
+peek: http: url = def.chat; method = "POST"
+    - body = {text: "removed stale previews: " + join(map(it, .name), ", ")}
 map: "removed {{len(it)}} previews"

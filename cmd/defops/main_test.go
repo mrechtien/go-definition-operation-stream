@@ -25,7 +25,7 @@ func defopsIn(t *testing.T, stdin string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), err
 }
 
-// The examples double as end-to-end tests; 05 and 11 need the network and are only
+// The examples double as end-to-end tests; 05 and 11 need the network, 14 rsync, and are only
 // checked.
 func TestExamples(t *testing.T) {
 	cases := []struct {
@@ -41,6 +41,7 @@ func TestExamples(t *testing.T) {
 		{[]string{"run", "../../examples/04-defs.dos", "-def", "size=2"}, "1: 1 2\n2: 2 4"},
 		{[]string{"check", "../../examples/05-curl-json.dos"}, "ok"},
 		{[]string{"check", "../../examples/11-http.dos"}, "ok"},
+		{[]string{"check", "../../examples/14-backup.dos"}, "ok"},
 		{[]string{"check", "../../examples/sketches/curl-json.dos"}, "ok"},
 		{[]string{"check", "../../examples/sketches/syntax.dos"}, "ok"},
 		{[]string{"check", "../../examples/sketches/input-from-a-command.dos"}, "ok"},

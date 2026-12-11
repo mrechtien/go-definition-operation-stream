@@ -1,0 +1,83 @@
+#
+# Rotating rsync backups: <dest>/<name>.0 is the newest, .1 the one before,
+# up to keep - 1. Unchanged files are hard links into the previous backup.
+#
+#   defops run examples/14-backup.dos src=/home/ dest=/backup/host name=home
+#   defops run examples/14-backup.dos src=me@host:/etc/ dest=/backup/host name=etc -- --dry-run
+#
+# Arguments after -- go to rsync as they are. The files next to the backups:
+# <name>.log (the last run; the one before is <name>.log.old) and
+# <name>.excludes (rsync's --exclude-from). The flags need rsync 3; the
+# openrsync of macOS lacks -A, -X and --open-noatime: flags='["-a", "--delete"]'
+# replaces them.
+#
+
+def:
+    # what to back up: a folder, or user@host:/folder over ssh
+    src
+    # the folder the backups go to, below def.root
+    dest
+    # the backups' name: <dest>/<name>.0, .1, ...
+    name
+    keep=3
+    root="/backup"
+    prefix=trimSuffix(def.dest, "/") + "/" + def.name
+    log=def.prefix + ".log"
+    # the arguments after --, for rsync
+    extra=$@
+    flags=["-avhAHXD", "--ignore-errors", "--numeric-ids", "--open-noatime", "--delete", "--delete-excluded", "--stats"]
+    ssh=def.src contains ":/" ? ["--rsh=ssh -p 22", "--rsync-path=ionice -c 3 nice -n 19 rsync"] : []
+
+ops:
+    # print a line and add it to this run's log
+    log: msg
+        peek
+            map: msg
+            print
+            write: path = def.log; lines = true
+
+# one item: the prefix of the backup's files
+values: def.prefix
+assert: predicate = hasPrefix(def.dest, def.root); message = "invalid destination {{def.dest}}: must start with {{def.root}}"
+
+# the folder, the last run's log kept as .old, an excludes file if there is none
+peek: exec: '''
+    set -e
+    mkdir -p "$def_dest"
+    if [ -f "$def_log" ]; then mv -f "$def_log" "$def_log.old"; fi
+    if [ ! -f "$it.excludes" ]; then : > "$it.excludes"; fi
+    '''
+ops.log: msg = "BACKUP {{def.src}} => {{it}}.0"
+
+# rotate the backups there are, the oldest first: those past keep go, the
+# others move up one
+peek
+    map: glob(it + ".[0-9]*")
+    flatten
+    map: trimPrefix(it, def.prefix + ".")
+    filter: it matches "^[0-9]+$"
+    map: int(it)
+    sort: -it
+    switch
+        case: it >= def.keep - 1
+            ops.log: msg = "DELETING oldest backup => {{def.prefix}}.{{it}}"
+            exec: rm -rf "$def_prefix.$it"
+        default
+            ops.log: msg = "rotating => {{def.prefix}}.{{it}} => {{def.prefix}}.{{it + 1}}"
+            exec: mv -f "$def_prefix.$it" "$def_prefix.$((it + 1))"
+
+# unchanged files become hard links into the previous backup, if there is one
+switch
+    case: isDir(it + ".1")
+        set: ctx.linkDest = ["--link-dest=" + it + ".1"]
+    default
+        set: ctx.linkDest = []
+
+# the backup: a remote source goes over ssh, at the lowest priority there;
+# rsync's output shows as it runs, and 24 (files vanished meanwhile) is fine
+ops.log: msg = "rsync {{join(def.flags, ' ')}} {{join(ctx.linkDest, ' ')}} {{def.src}} {{it}}.0"
+exec: rsync "$@"
+    - args = concat(def.ssh, def.flags, ["--log-file=" + def.log, "--exclude-from=" + it + ".excludes"], ctx.linkDest, def.extra, [def.src, it + ".0"])
+    - ok = [0, 24]
+    - output = "pass"
+map: "backup done => {{it}}.0"
